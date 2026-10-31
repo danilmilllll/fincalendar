@@ -1,0 +1,3499 @@
+{
+ "meta": {
+  "description": "Имитация ответа API банка для демо Финкалендаря. Структура условна; в реальном контуре данные приходят из АБС/процессинга банка, а не вводятся клиентом.",
+  "as_of": "2026-10-11",
+  "client_id": "demo-client-001",
+  "currency": "RUB",
+  "disclaimer": "Все суммы условные, персона вымышленная"
+ },
+ "client": {
+  "segment": "salary_client",
+  "age_band": "25-34",
+  "city": "Москва",
+  "salary_project": true,
+  "employer": "ООО «Техноцентр»",
+  "products": [
+   "debit_card",
+   "savings_account"
+  ],
+  "preapproved": {
+   "credit_limit": {
+    "amount": 80000,
+    "rate_apr": 0.29,
+    "grace_days": 0,
+    "product": "кредитный лимит к карте"
+   },
+   "installment": {
+    "max_amount": 150000,
+    "months": [
+     3,
+     6,
+     12
+    ]
+   }
+  }
+ },
+ "accounts": [
+  {
+   "id": "acc-main",
+   "type": "debit_card",
+   "balance": 24000
+  },
+  {
+   "id": "acc-save",
+   "type": "savings_account",
+   "balance": 15000,
+   "rate": 0.14
+  }
+ ],
+ "employer_schedule": {
+  "advance_day": 25,
+  "salary_day": 10,
+  "advance_rule": "пропорционально отработанным дням с 1 по 15 (норма рабочего времени по производственному календарю)",
+  "gross_monthly": 135000
+ },
+ "planned": [
+  {
+   "type": "vacation",
+   "from": "2026-12-21",
+   "to": "2027-01-10",
+   "vacation_pay_date": "2026-12-17",
+   "vacation_pay_estimate": 68000,
+   "source": "заявление на отпуск, кадровая система работодателя (зарплатный проект)"
+  },
+  {
+   "type": "recurring_bill",
+   "name": "Оплата обучения",
+   "amount": -120000,
+   "schedule": "раз в полгода, до 10 числа",
+   "next_dates": [
+    "2026-12-10",
+    "2027-06-10"
+   ],
+   "source": "обнаружено по истории платежей (июнь 2026) и реквизитам вуза"
+  }
+ ],
+ "transactions": [
+  {
+   "id": "tx1001",
+   "date": "2026-01-01",
+   "amount": 58725,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1061",
+   "date": "2026-01-01",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1062",
+   "date": "2026-01-02",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1063",
+   "date": "2026-01-03",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1064",
+   "date": "2026-01-04",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1065",
+   "date": "2026-01-05",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1066",
+   "date": "2026-01-06",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1067",
+   "date": "2026-01-07",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1068",
+   "date": "2026-01-08",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1069",
+   "date": "2026-01-09",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1070",
+   "date": "2026-01-10",
+   "amount": -2400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1071",
+   "date": "2026-01-11",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1072",
+   "date": "2026-01-12",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1073",
+   "date": "2026-01-13",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1074",
+   "date": "2026-01-14",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1005",
+   "date": "2026-01-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1075",
+   "date": "2026-01-15",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1076",
+   "date": "2026-01-16",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1077",
+   "date": "2026-01-17",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1078",
+   "date": "2026-01-18",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1079",
+   "date": "2026-01-19",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1004",
+   "date": "2026-01-20",
+   "amount": -7863,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1080",
+   "date": "2026-01-20",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1081",
+   "date": "2026-01-21",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1082",
+   "date": "2026-01-22",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1002",
+   "date": "2026-01-23",
+   "amount": 31320,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1083",
+   "date": "2026-01-23",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1084",
+   "date": "2026-01-24",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1085",
+   "date": "2026-01-25",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1003",
+   "date": "2026-01-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1086",
+   "date": "2026-01-26",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1087",
+   "date": "2026-01-27",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1088",
+   "date": "2026-01-28",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1089",
+   "date": "2026-01-29",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1090",
+   "date": "2026-01-30",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1091",
+   "date": "2026-01-31",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1092",
+   "date": "2026-02-01",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1093",
+   "date": "2026-02-02",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1094",
+   "date": "2026-02-03",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1095",
+   "date": "2026-02-04",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1096",
+   "date": "2026-02-05",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1097",
+   "date": "2026-02-06",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1098",
+   "date": "2026-02-07",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1099",
+   "date": "2026-02-08",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1100",
+   "date": "2026-02-09",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1006",
+   "date": "2026-02-10",
+   "amount": 86130,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1101",
+   "date": "2026-02-10",
+   "amount": -2400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1102",
+   "date": "2026-02-11",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1103",
+   "date": "2026-02-12",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1104",
+   "date": "2026-02-13",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1105",
+   "date": "2026-02-14",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1010",
+   "date": "2026-02-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1106",
+   "date": "2026-02-15",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1107",
+   "date": "2026-02-16",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1108",
+   "date": "2026-02-17",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1109",
+   "date": "2026-02-18",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1110",
+   "date": "2026-02-19",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1009",
+   "date": "2026-02-20",
+   "amount": -7508,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1111",
+   "date": "2026-02-20",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1112",
+   "date": "2026-02-21",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1113",
+   "date": "2026-02-22",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1114",
+   "date": "2026-02-23",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1115",
+   "date": "2026-02-24",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1007",
+   "date": "2026-02-25",
+   "amount": 61816,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1116",
+   "date": "2026-02-25",
+   "amount": -2400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1008",
+   "date": "2026-02-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1117",
+   "date": "2026-02-26",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1118",
+   "date": "2026-02-27",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1119",
+   "date": "2026-02-28",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1120",
+   "date": "2026-03-01",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1121",
+   "date": "2026-03-02",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1122",
+   "date": "2026-03-03",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1123",
+   "date": "2026-03-04",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1124",
+   "date": "2026-03-05",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1125",
+   "date": "2026-03-06",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1126",
+   "date": "2026-03-07",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1127",
+   "date": "2026-03-08",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1128",
+   "date": "2026-03-09",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1011",
+   "date": "2026-03-10",
+   "amount": 55634,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1129",
+   "date": "2026-03-10",
+   "amount": -2400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1130",
+   "date": "2026-03-11",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1131",
+   "date": "2026-03-12",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1132",
+   "date": "2026-03-13",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1133",
+   "date": "2026-03-14",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1015",
+   "date": "2026-03-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1134",
+   "date": "2026-03-15",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1135",
+   "date": "2026-03-16",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1136",
+   "date": "2026-03-17",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1137",
+   "date": "2026-03-18",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1138",
+   "date": "2026-03-19",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1014",
+   "date": "2026-03-20",
+   "amount": -8008,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1139",
+   "date": "2026-03-20",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1140",
+   "date": "2026-03-21",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1141",
+   "date": "2026-03-22",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1142",
+   "date": "2026-03-23",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1143",
+   "date": "2026-03-24",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1012",
+   "date": "2026-03-25",
+   "amount": 50336,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1144",
+   "date": "2026-03-25",
+   "amount": -3000,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1013",
+   "date": "2026-03-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1145",
+   "date": "2026-03-26",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1146",
+   "date": "2026-03-27",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1147",
+   "date": "2026-03-28",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1148",
+   "date": "2026-03-29",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1149",
+   "date": "2026-03-30",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1150",
+   "date": "2026-03-31",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1151",
+   "date": "2026-04-01",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1152",
+   "date": "2026-04-02",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1020",
+   "date": "2026-04-03",
+   "amount": -399,
+   "currency": "RUB",
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр",
+   "mcc": 4899
+  },
+  {
+   "id": "tx1153",
+   "date": "2026-04-03",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1154",
+   "date": "2026-04-04",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1155",
+   "date": "2026-04-05",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1156",
+   "date": "2026-04-06",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1157",
+   "date": "2026-04-07",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1158",
+   "date": "2026-04-08",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1159",
+   "date": "2026-04-09",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1016",
+   "date": "2026-04-10",
+   "amount": 67114,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1160",
+   "date": "2026-04-10",
+   "amount": -2400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1161",
+   "date": "2026-04-11",
+   "amount": -3000,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1162",
+   "date": "2026-04-12",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1163",
+   "date": "2026-04-13",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1164",
+   "date": "2026-04-14",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1021",
+   "date": "2026-04-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1165",
+   "date": "2026-04-15",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1166",
+   "date": "2026-04-16",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1167",
+   "date": "2026-04-17",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1168",
+   "date": "2026-04-18",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1169",
+   "date": "2026-04-19",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1019",
+   "date": "2026-04-20",
+   "amount": -8533,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1170",
+   "date": "2026-04-20",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1171",
+   "date": "2026-04-21",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1172",
+   "date": "2026-04-22",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1173",
+   "date": "2026-04-23",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1017",
+   "date": "2026-04-24",
+   "amount": 58725,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1174",
+   "date": "2026-04-24",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1175",
+   "date": "2026-04-25",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1018",
+   "date": "2026-04-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1176",
+   "date": "2026-04-26",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1177",
+   "date": "2026-04-27",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1178",
+   "date": "2026-04-28",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1179",
+   "date": "2026-04-29",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1180",
+   "date": "2026-04-30",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1181",
+   "date": "2026-05-01",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1182",
+   "date": "2026-05-02",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1026",
+   "date": "2026-05-03",
+   "amount": -399,
+   "currency": "RUB",
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр",
+   "mcc": 4899
+  },
+  {
+   "id": "tx1183",
+   "date": "2026-05-03",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1184",
+   "date": "2026-05-04",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1185",
+   "date": "2026-05-05",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1186",
+   "date": "2026-05-06",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1187",
+   "date": "2026-05-07",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1022",
+   "date": "2026-05-08",
+   "amount": 58725,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1188",
+   "date": "2026-05-08",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1189",
+   "date": "2026-05-09",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1190",
+   "date": "2026-05-10",
+   "amount": -3000,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1191",
+   "date": "2026-05-11",
+   "amount": -2400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1192",
+   "date": "2026-05-12",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1193",
+   "date": "2026-05-13",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1194",
+   "date": "2026-05-14",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1027",
+   "date": "2026-05-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1195",
+   "date": "2026-05-15",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1196",
+   "date": "2026-05-16",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1197",
+   "date": "2026-05-17",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1198",
+   "date": "2026-05-18",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1199",
+   "date": "2026-05-19",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1025",
+   "date": "2026-05-20",
+   "amount": -7298,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1200",
+   "date": "2026-05-20",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1201",
+   "date": "2026-05-21",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1202",
+   "date": "2026-05-22",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1203",
+   "date": "2026-05-23",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1204",
+   "date": "2026-05-24",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1023",
+   "date": "2026-05-25",
+   "amount": 55634,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1205",
+   "date": "2026-05-25",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1024",
+   "date": "2026-05-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1206",
+   "date": "2026-05-26",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1207",
+   "date": "2026-05-27",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1208",
+   "date": "2026-05-28",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1209",
+   "date": "2026-05-29",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1210",
+   "date": "2026-05-30",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1211",
+   "date": "2026-05-31",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1212",
+   "date": "2026-06-01",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1213",
+   "date": "2026-06-02",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1032",
+   "date": "2026-06-03",
+   "amount": -399,
+   "currency": "RUB",
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр",
+   "mcc": 4899
+  },
+  {
+   "id": "tx1214",
+   "date": "2026-06-03",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1215",
+   "date": "2026-06-04",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1216",
+   "date": "2026-06-05",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1217",
+   "date": "2026-06-06",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1218",
+   "date": "2026-06-07",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1219",
+   "date": "2026-06-08",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1058",
+   "date": "2026-06-09",
+   "amount": -120000,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "education",
+   "counterparty": "ВАВТ Минэкономразвития (оплата обучения)"
+  },
+  {
+   "id": "tx1220",
+   "date": "2026-06-09",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1028",
+   "date": "2026-06-10",
+   "amount": 61816,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1221",
+   "date": "2026-06-10",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1222",
+   "date": "2026-06-11",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1223",
+   "date": "2026-06-12",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1224",
+   "date": "2026-06-13",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1225",
+   "date": "2026-06-14",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1033",
+   "date": "2026-06-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1226",
+   "date": "2026-06-15",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1227",
+   "date": "2026-06-16",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1228",
+   "date": "2026-06-17",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1229",
+   "date": "2026-06-18",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1230",
+   "date": "2026-06-19",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1031",
+   "date": "2026-06-20",
+   "amount": -7348,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1231",
+   "date": "2026-06-20",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1232",
+   "date": "2026-06-21",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1233",
+   "date": "2026-06-22",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1234",
+   "date": "2026-06-23",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1235",
+   "date": "2026-06-24",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1029",
+   "date": "2026-06-25",
+   "amount": 55929,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1236",
+   "date": "2026-06-25",
+   "amount": -3000,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1030",
+   "date": "2026-06-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1237",
+   "date": "2026-06-26",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1238",
+   "date": "2026-06-27",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1239",
+   "date": "2026-06-28",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1240",
+   "date": "2026-06-29",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1241",
+   "date": "2026-06-30",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1040",
+   "date": "2026-07-01",
+   "amount": -2900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "sport",
+   "counterparty": "Фитнес-клуб",
+   "mcc": 7997
+  },
+  {
+   "id": "tx1242",
+   "date": "2026-07-01",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1243",
+   "date": "2026-07-02",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1038",
+   "date": "2026-07-03",
+   "amount": -399,
+   "currency": "RUB",
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр",
+   "mcc": 4899
+  },
+  {
+   "id": "tx1244",
+   "date": "2026-07-03",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1245",
+   "date": "2026-07-04",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1246",
+   "date": "2026-07-05",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1247",
+   "date": "2026-07-06",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1248",
+   "date": "2026-07-07",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1249",
+   "date": "2026-07-08",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1250",
+   "date": "2026-07-09",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1034",
+   "date": "2026-07-10",
+   "amount": 61521,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1251",
+   "date": "2026-07-10",
+   "amount": -2400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1252",
+   "date": "2026-07-11",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1253",
+   "date": "2026-07-12",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1254",
+   "date": "2026-07-13",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1255",
+   "date": "2026-07-14",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1039",
+   "date": "2026-07-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1256",
+   "date": "2026-07-15",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1257",
+   "date": "2026-07-16",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1059",
+   "date": "2026-07-17",
+   "amount": 64000,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "отпускные"
+  },
+  {
+   "id": "tx1258",
+   "date": "2026-07-17",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1259",
+   "date": "2026-07-18",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1260",
+   "date": "2026-07-19",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1037",
+   "date": "2026-07-20",
+   "amount": -8297,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1261",
+   "date": "2026-07-20",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1060",
+   "date": "2026-07-21",
+   "amount": -38500,
+   "currency": "RUB",
+   "type": "card",
+   "category": "travel",
+   "counterparty": "Авиабилеты / отель",
+   "mcc": 4511
+  },
+  {
+   "id": "tx1262",
+   "date": "2026-07-21",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1263",
+   "date": "2026-07-22",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1264",
+   "date": "2026-07-23",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1035",
+   "date": "2026-07-24",
+   "amount": 56172,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1265",
+   "date": "2026-07-24",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1266",
+   "date": "2026-07-25",
+   "amount": -3000,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1036",
+   "date": "2026-07-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1267",
+   "date": "2026-07-26",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1268",
+   "date": "2026-07-27",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1269",
+   "date": "2026-07-28",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1270",
+   "date": "2026-07-29",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1271",
+   "date": "2026-07-30",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1272",
+   "date": "2026-07-31",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1047",
+   "date": "2026-08-01",
+   "amount": -2900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "sport",
+   "counterparty": "Фитнес-клуб",
+   "mcc": 7997
+  },
+  {
+   "id": "tx1273",
+   "date": "2026-08-01",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1274",
+   "date": "2026-08-02",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1045",
+   "date": "2026-08-03",
+   "amount": -399,
+   "currency": "RUB",
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр",
+   "mcc": 4899
+  },
+  {
+   "id": "tx1275",
+   "date": "2026-08-03",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1276",
+   "date": "2026-08-04",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1277",
+   "date": "2026-08-05",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1278",
+   "date": "2026-08-06",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1279",
+   "date": "2026-08-07",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1280",
+   "date": "2026-08-08",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1281",
+   "date": "2026-08-09",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1041",
+   "date": "2026-08-10",
+   "amount": 61278,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1282",
+   "date": "2026-08-10",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1283",
+   "date": "2026-08-11",
+   "amount": -3000,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1284",
+   "date": "2026-08-12",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1285",
+   "date": "2026-08-13",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1286",
+   "date": "2026-08-14",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1046",
+   "date": "2026-08-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1287",
+   "date": "2026-08-15",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1288",
+   "date": "2026-08-16",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1289",
+   "date": "2026-08-17",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1290",
+   "date": "2026-08-18",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1291",
+   "date": "2026-08-19",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1044",
+   "date": "2026-08-20",
+   "amount": -7392,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1292",
+   "date": "2026-08-20",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1293",
+   "date": "2026-08-21",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1294",
+   "date": "2026-08-22",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1295",
+   "date": "2026-08-23",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1296",
+   "date": "2026-08-24",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1042",
+   "date": "2026-08-25",
+   "amount": 55929,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1297",
+   "date": "2026-08-25",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1043",
+   "date": "2026-08-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1298",
+   "date": "2026-08-26",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1299",
+   "date": "2026-08-27",
+   "amount": -400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1300",
+   "date": "2026-08-28",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1301",
+   "date": "2026-08-29",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1302",
+   "date": "2026-08-30",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1303",
+   "date": "2026-08-31",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1054",
+   "date": "2026-09-01",
+   "amount": -2900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "sport",
+   "counterparty": "Фитнес-клуб",
+   "mcc": 7997
+  },
+  {
+   "id": "tx1304",
+   "date": "2026-09-01",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1305",
+   "date": "2026-09-02",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1052",
+   "date": "2026-09-03",
+   "amount": -399,
+   "currency": "RUB",
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр",
+   "mcc": 4899
+  },
+  {
+   "id": "tx1306",
+   "date": "2026-09-03",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1307",
+   "date": "2026-09-04",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1308",
+   "date": "2026-09-05",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1309",
+   "date": "2026-09-06",
+   "amount": -2600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1310",
+   "date": "2026-09-07",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1311",
+   "date": "2026-09-08",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1312",
+   "date": "2026-09-09",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1048",
+   "date": "2026-09-10",
+   "amount": 61521,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1313",
+   "date": "2026-09-10",
+   "amount": -2400,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1314",
+   "date": "2026-09-11",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1315",
+   "date": "2026-09-12",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1316",
+   "date": "2026-09-13",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1317",
+   "date": "2026-09-14",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1053",
+   "date": "2026-09-15",
+   "amount": -550,
+   "currency": "RUB",
+   "type": "card",
+   "category": "telecom",
+   "counterparty": "Оператор связи",
+   "mcc": 4814
+  },
+  {
+   "id": "tx1318",
+   "date": "2026-09-15",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1319",
+   "date": "2026-09-16",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1320",
+   "date": "2026-09-17",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1321",
+   "date": "2026-09-18",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1322",
+   "date": "2026-09-19",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1051",
+   "date": "2026-09-20",
+   "amount": -7948,
+   "currency": "RUB",
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЕИРЦ / УК «Дом-Сервис»"
+  },
+  {
+   "id": "tx1323",
+   "date": "2026-09-20",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1324",
+   "date": "2026-09-21",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1325",
+   "date": "2026-09-22",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1326",
+   "date": "2026-09-23",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1327",
+   "date": "2026-09-24",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1049",
+   "date": "2026-09-25",
+   "amount": 58725,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "аванс"
+  },
+  {
+   "id": "tx1328",
+   "date": "2026-09-25",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1050",
+   "date": "2026-09-26",
+   "amount": -45000,
+   "currency": "RUB",
+   "type": "transfer",
+   "category": "rent",
+   "counterparty": "Перевод физлицу (арендодатель)"
+  },
+  {
+   "id": "tx1329",
+   "date": "2026-09-26",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1330",
+   "date": "2026-09-27",
+   "amount": -600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1331",
+   "date": "2026-09-28",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1332",
+   "date": "2026-09-29",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1333",
+   "date": "2026-09-30",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1057",
+   "date": "2026-10-01",
+   "amount": -2900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "sport",
+   "counterparty": "Фитнес-клуб",
+   "mcc": 7997
+  },
+  {
+   "id": "tx1334",
+   "date": "2026-10-01",
+   "amount": -700,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1335",
+   "date": "2026-10-02",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1056",
+   "date": "2026-10-03",
+   "amount": -399,
+   "currency": "RUB",
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр",
+   "mcc": 4899
+  },
+  {
+   "id": "tx1336",
+   "date": "2026-10-03",
+   "amount": -1600,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1337",
+   "date": "2026-10-04",
+   "amount": -2100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1338",
+   "date": "2026-10-05",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1339",
+   "date": "2026-10-06",
+   "amount": -1100,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1340",
+   "date": "2026-10-07",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1341",
+   "date": "2026-10-08",
+   "amount": -1300,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1055",
+   "date": "2026-10-09",
+   "amount": 58725,
+   "currency": "RUB",
+   "type": "income",
+   "category": "salary",
+   "counterparty": "ООО «Техноцентр» (работодатель)",
+   "note": "зарплата за вторую половину прошлого месяца"
+  },
+  {
+   "id": "tx1342",
+   "date": "2026-10-09",
+   "amount": -900,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1343",
+   "date": "2026-10-10",
+   "amount": -3000,
+   "currency": "RUB",
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  },
+  {
+   "id": "tx1344",
+   "date": "2026-10-11",
+   "amount": -1800,
+   "currency": "RUB",
+   "type": "card",
+   "category": "everyday",
+   "counterparty": "Супермаркет / кафе / транспорт",
+   "mcc": 5411
+  }
+ ]
+}
