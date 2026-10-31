@@ -1,0 +1,440 @@
+/* ==========================================================================
+   Финкалендарь — общий движок HTML-слайдов (decks/_shared/deck.css)
+   Канва 1920×1080, масштабирование под окно (deck.js), печать по слайду на страницу.
+   Стиль: docs/03-design-system.md — глубокий синий, голубой акцент, «жидкое стекло».
+   Шрифт Manrope подключается в <head> каждой презентации (Google Fonts) + fallback.
+   ========================================================================== */
+
+:root{
+  --font:'Manrope',system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;
+  /* палитра */
+  --bg-a:#2257E0;--bg-b:#0B2380;--bg-c:#06154D;--bg-d:#030B2E;
+  --c-text:#F4F7FF;--c-muted:#BCC9EF;--c-accent:#7FE3FF;--c-accent-2:#4CC3FF;
+  --c-warn:#FFC37A;--c-bad:#FF9AA8;--c-good:#8EF0C4;--c-ink:#061445;
+  --l-text:#0B1A4A;--l-muted:#4A5A85;--l-accent:#1557E6;
+  /* движение */
+  --ease-out:cubic-bezier(.2,.8,.2,1);
+  --ease-spring:cubic-bezier(.34,1.56,.64,1);
+  /* канва */
+  --pad-x:128px;--pad-top:104px;--pad-bottom:132px;
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  overflow:hidden;background:#020821;color:var(--c-text);font-family:var(--font);
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;
+  transition:background-color .5s var(--ease-out);
+}
+html[data-deck-theme="light"] body{background:#C9D6EE}
+
+/* --- канва ---------------------------------------------------------------- */
+.deck{
+  position:absolute;left:50%;top:50%;width:1920px;height:1080px;margin:-540px 0 0 -960px;
+  transform:scale(var(--deck-scale,1));transform-origin:50% 50%;
+}
+.slide{
+  position:absolute;inset:0;width:1920px;height:1080px;overflow:hidden;isolation:isolate;
+  padding:var(--pad-top) var(--pad-x) var(--pad-bottom);
+  display:flex;flex-direction:column;gap:36px;font-size:27px;line-height:1.42;
+  opacity:0;visibility:hidden;
+  transition:opacity .5s var(--ease-out),visibility 0s linear .5s;
+}
+.slide.is-active{opacity:1;visibility:visible;transition:opacity .5s var(--ease-out),visibility 0s}
+
+/* тёмный слайд: глубокий синий с орбами */
+.slide.dark{
+  --fg:var(--c-text);--mut:var(--c-muted);--acc:var(--c-accent);--acc2:var(--c-accent-2);
+  --line:rgba(255,255,255,.16);--num-grad:linear-gradient(90deg,#FFFFFF 0%,#7FE3FF 100%);
+  color:var(--fg);
+  background:radial-gradient(circle at var(--gx,78%) var(--gy,16%),#2257E0 0%,#0B2380 42%,#06154D 76%,#030B2E 100%);
+}
+/* светлый слайд: градиент из дизайн-системы */
+.slide.light{
+  --fg:var(--l-text);--mut:var(--l-muted);--acc:var(--l-accent);--acc2:#1FA8F0;
+  --line:rgba(11,26,74,.12);--num-grad:linear-gradient(90deg,#0A2896 0%,#1FA8F0 100%);
+  color:var(--fg);
+  background:radial-gradient(circle at var(--gx,88%) var(--gy,8%),#CFE0FF 0%,#EEF3FB 50%,#E7EEF9 100%);
+}
+.slide:not(.light):not(.dark){ /* по умолчанию — тёмный */
+  --fg:var(--c-text);--mut:var(--c-muted);--acc:var(--c-accent);--acc2:var(--c-accent-2);
+  --line:rgba(255,255,255,.16);--num-grad:linear-gradient(90deg,#FFFFFF 0%,#7FE3FF 100%);
+  color:var(--fg);
+  background:radial-gradient(circle at var(--gx,78%) var(--gy,16%),#2257E0 0%,#0B2380 42%,#06154D 76%,#030B2E 100%);
+}
+.slide[data-orbs="b"]{--gx:16%;--gy:24%}
+.slide[data-orbs="c"]{--gx:82%;--gy:82%}
+.slide[data-orbs="d"]{--gx:36%;--gy:0%}
+
+/* орбы — то, что преломляет стекло (вставляет deck.js) */
+.orbs{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.orb{position:absolute;display:block;border-radius:50%;filter:blur(48px);animation:deck-drift 28s ease-in-out infinite alternate}
+.orb.o1{width:760px;height:760px;background:radial-gradient(circle,rgba(76,195,255,.62) 0%,rgba(76,195,255,0) 70%)}
+.orb.o2{width:600px;height:560px;background:radial-gradient(circle,rgba(123,97,255,.5) 0%,rgba(123,97,255,0) 70%);animation-duration:34s}
+.orb.o3{width:640px;height:640px;background:radial-gradient(circle,rgba(42,99,240,.62) 0%,rgba(42,99,240,0) 70%);animation-duration:24s;animation-delay:-8s}
+.slide.light .orb.o1{background:radial-gradient(circle,rgba(76,140,255,.42) 0%,rgba(76,140,255,0) 70%)}
+.slide.light .orb.o2{background:radial-gradient(circle,rgba(76,195,255,.36) 0%,rgba(76,195,255,0) 70%)}
+.slide.light .orb.o3{background:radial-gradient(circle,rgba(123,97,255,.16) 0%,rgba(123,97,255,0) 70%)}
+.slide[data-orbs="a"] .o1{left:1100px;top:-140px}.slide[data-orbs="a"] .o2{left:640px;top:560px}.slide[data-orbs="a"] .o3{left:-180px;top:-60px}
+.slide[data-orbs="b"] .o1{left:-160px;top:300px}.slide[data-orbs="b"] .o2{left:1300px;top:500px}.slide[data-orbs="b"] .o3{left:920px;top:-280px}
+.slide[data-orbs="c"] .o1{left:1180px;top:360px}.slide[data-orbs="c"] .o2{left:140px;top:580px}.slide[data-orbs="c"] .o3{left:520px;top:-320px}
+.slide[data-orbs="d"] .o1{left:420px;top:-300px}.slide[data-orbs="d"] .o2{left:1400px;top:-100px}.slide[data-orbs="d"] .o3{left:-220px;top:540px}
+@keyframes deck-drift{to{transform:translate(70px,50px) scale(1.15)}}
+
+/* --- типографика (канва 1920×1080) ---------------------------------------- */
+.slide h1,.slide h2,.slide h3,.slide h4,.slide p,.slide ul,.slide ol,.slide figure,.slide blockquote,.slide table{margin:0}
+.slide ul,.slide ol{padding-left:1.1em}
+.slide li + li{margin-top:10px}
+.slide h1,.title-xl{font-size:112px;font-weight:800;line-height:1.02;letter-spacing:-3px}
+.slide h2,.title{font-size:64px;font-weight:800;line-height:1.08;letter-spacing:-2px;max-width:1600px;text-wrap:balance}
+.slide h2.title-sm,.title-sm{font-size:60px}
+.slide h3{font-size:34px;font-weight:800;line-height:1.18;letter-spacing:-.5px}
+.slide h4{font-size:28px;font-weight:700;line-height:1.25}
+.lead{font-size:30px;line-height:1.38;color:var(--mut);max-width:1480px}
+.text{font-size:27px;line-height:1.42}
+.caption,small{font-size:24px;line-height:1.35;color:var(--mut)}
+.slide b,.slide strong{font-weight:800}
+.slide a{color:inherit}
+.t-muted{color:var(--mut)}.t-accent{color:var(--acc)}.t-warn{color:var(--c-warn)}.t-bad{color:var(--c-bad)}.t-good{color:var(--c-good)}
+.slide.light .t-warn{color:#B86A00}.slide.light .t-bad{color:#C2334A}.slide.light .t-good{color:#0F8A5F}
+.nowrap{white-space:nowrap}
+.tnum{font-variant-numeric:tabular-nums}
+
+/* крупные цифры с градиентом */
+.num{
+  display:block;font-size:140px;font-weight:800;line-height:1.06;letter-spacing:-4px;padding-bottom:.04em;
+  background:var(--num-grad);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;
+  font-variant-numeric:tabular-nums;
+}
+.num.xl{font-size:160px}.num.md{font-size:120px}.num.sm{font-size:88px;letter-spacing:-2px}
+.num .u{font-size:.5em;letter-spacing:-1px}
+/* пометка «условно» / «допущение» рядом с цифрой */
+.cond{display:inline-block;vertical-align:middle;font-size:20px;font-weight:700;line-height:1;padding:7px 14px;border-radius:999px;
+  color:var(--c-warn);border:1px solid rgba(255,195,122,.65);background:rgba(255,195,122,.12);letter-spacing:.2px;white-space:nowrap}
+.slide.light .cond{color:#9A5800;border-color:rgba(184,106,0,.45);background:rgba(255,195,122,.22)}
+
+/* --- раскладка ------------------------------------------------------------- */
+.row{display:flex;gap:32px}
+.row > *{min-width:0}
+.col{display:flex;flex-direction:column;gap:20px;min-width:0}
+.grow{flex:1 1 0}
+.grid{display:grid;gap:32px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.stack{display:flex;flex-direction:column;gap:16px}
+.items-center{align-items:center}.items-end{align-items:flex-end}.items-start{align-items:flex-start}
+.mt-auto{margin-top:auto}
+.fill{flex:1 1 auto;min-height:0}
+.abs{position:absolute}
+
+/* --- жидкое стекло ---------------------------------------------------------- */
+.glass{
+  position:relative;isolation:isolate;border-radius:28px;padding:40px;
+  background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.06));
+  border:1px solid rgba(255,255,255,.32);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(255,255,255,.08),0 24px 60px rgba(2,8,40,.45);
+  backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);
+}
+.glass::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,0) 38%,rgba(255,255,255,0) 62%,rgba(255,255,255,.4));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;
+}
+.glass::after{ /* блик за указателем — под текстом карточки */
+  content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(320px circle at var(--mx,25%) var(--my,0%),rgba(255,255,255,.18),transparent 62%);
+}
+.glass.panel{border-radius:40px;padding:48px}
+.glass.tight{padding:28px 32px}
+.glass.pill{border-radius:999px;padding:14px 30px}
+/* выделенная карточка (голубая) */
+.glass.accent{
+  background:linear-gradient(150deg,rgba(76,195,255,.42),rgba(76,195,255,.12));
+  border:2px solid rgba(159,216,255,.9);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.6),0 0 60px rgba(76,195,255,.4),0 24px 60px rgba(2,8,40,.4);
+}
+.glass.warn{
+  background:linear-gradient(150deg,rgba(255,195,122,.34),rgba(255,195,122,.08));
+  border:2px solid rgba(255,195,122,.8);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.5),0 0 50px rgba(255,195,122,.25),0 24px 60px rgba(2,8,40,.4);
+}
+/* плоская подкарточка внутри стекла */
+.flat{border-radius:22px;padding:18px 24px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.16)}
+
+/* светлое стекло (на светлых слайдах — автоматически) */
+.slide.light .glass,.glass.light{
+  background:linear-gradient(150deg,rgba(255,255,255,.82),rgba(255,255,255,.42));
+  border:1px solid rgba(255,255,255,1);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,1),0 24px 60px rgba(20,50,140,.16);
+  backdrop-filter:blur(20px) saturate(160%);-webkit-backdrop-filter:blur(20px) saturate(160%);
+}
+.slide.light .glass::before{background:linear-gradient(135deg,rgba(255,255,255,1),rgba(255,255,255,0) 40%,rgba(255,255,255,0) 60%,rgba(21,87,230,.18))}
+.slide.light .glass::after{background:radial-gradient(320px circle at var(--mx,25%) var(--my,0%),rgba(255,255,255,.4),transparent 62%)}
+.slide.light .glass.accent{
+  background:linear-gradient(150deg,rgba(31,168,240,.24),rgba(21,87,230,.08));
+  border:2px solid rgba(21,87,230,.35);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.9),0 24px 60px rgba(20,50,140,.18);
+}
+.slide.light .glass.warn{background:linear-gradient(150deg,rgba(255,195,122,.45),rgba(255,195,122,.16));border:2px solid rgba(184,106,0,.35)}
+.slide.light .flat{background:rgba(255,255,255,.6);border-color:rgba(21,87,230,.14)}
+
+/* плашка-правило / вывод */
+.plate{
+  border-radius:24px;padding:24px 32px;font-size:27px;line-height:1.38;
+  background:rgba(76,195,255,.2);border:1px solid rgba(159,216,255,.6);
+}
+.slide.light .plate{background:rgba(21,87,230,.08);border-color:rgba(21,87,230,.25)}
+.statement{font-size:36px;font-weight:700;line-height:1.3;max-width:1560px;letter-spacing:-.5px}
+
+/* кнопка-ссылка (светлая пилюля) */
+.btn{
+  display:inline-flex;align-items:center;gap:14px;align-self:flex-start;padding:18px 34px;border-radius:999px;
+  font-size:26px;font-weight:700;line-height:1.2;text-decoration:none;color:var(--c-ink) !important;
+  background:linear-gradient(180deg,#FFFFFF,#CDEBFF);box-shadow:0 8px 20px rgba(76,195,255,.35),inset 0 -1px 0 rgba(6,20,69,.08);
+}
+.btn::after{content:"";width:14px;height:14px;border:solid currentColor;border-width:3px 3px 0 0;transform:rotate(45deg);margin-left:2px}
+.slide.light .btn{background:linear-gradient(180deg,#1F6BFF,#1557E6);color:#FFFFFF !important;box-shadow:0 10px 24px rgba(21,87,230,.3)}
+
+/* --- чипы ----------------------------------------------------------------- */
+.chip{
+  display:inline-flex;align-items:center;gap:12px;padding:10px 22px;border-radius:999px;
+  font-size:24px;font-weight:700;line-height:1.2;white-space:nowrap;color:var(--fg);
+  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.4);
+}
+.chip .dot,.chip::before{flex:none}
+.chip.in{background:rgba(142,240,196,.16);border-color:rgba(142,240,196,.6)}
+.chip.out{background:rgba(255,154,168,.14);border-color:rgba(255,154,168,.55)}
+.chip.warn{background:rgba(255,195,122,.18);border-color:rgba(255,195,122,.7)}
+.chip.accent{background:rgba(76,195,255,.26);border-color:rgba(159,216,255,.75)}
+.chip.solid{color:var(--c-ink);background:linear-gradient(180deg,#FFFFFF,#CDEBFF);border-color:rgba(255,255,255,.9);box-shadow:0 8px 20px rgba(76,195,255,.3)}
+.chip .amt{font-variant-numeric:tabular-nums}
+.chip.in .amt{color:var(--c-good)}.chip.out .amt{color:var(--c-bad)}
+.slide.light .chip{background:rgba(255,255,255,.72);border-color:rgba(21,87,230,.18);box-shadow:0 6px 18px rgba(20,50,140,.1)}
+.slide.light .chip.in{background:rgba(142,240,196,.42);border-color:rgba(15,138,95,.3)}
+.slide.light .chip.out{background:rgba(255,154,168,.3);border-color:rgba(194,51,74,.25)}
+.slide.light .chip.warn{background:rgba(255,195,122,.4);border-color:rgba(184,106,0,.3)}
+.slide.light .chip.accent{background:rgba(31,168,240,.18);border-color:rgba(21,87,230,.3)}
+.slide.light .chip.in .amt{color:#0F8A5F}.slide.light .chip.out .amt{color:#C2334A}
+.chips{display:flex;flex-wrap:wrap;gap:14px}
+
+/* --- таблицы на стекле -------------------------------------------------------- */
+.gtable{width:100%;border-collapse:separate;border-spacing:0;font-size:25px;line-height:1.3}
+.gtable th,.gtable td{padding:18px 22px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--line)}
+.gtable thead th{font-size:22px;font-weight:700;color:var(--mut);padding-top:4px;padding-bottom:16px}
+.gtable tbody tr:last-child td,.gtable tbody tr:last-child th{border-bottom:0}
+.gtable tbody th{font-weight:700}
+.gtable .c{text-align:center}
+.gtable .r{text-align:right;font-variant-numeric:tabular-nums}
+.gtable .hl{background:rgba(127,227,255,.12)}
+.gtable thead .hl{color:var(--acc);border-radius:16px 16px 0 0}
+.gtable tbody tr:last-child .hl{border-radius:0 0 16px 16px}
+.slide.light .gtable .hl{background:rgba(31,168,240,.1)}
+.gtable.compact th,.gtable.compact td{padding:13px 18px}
+.gtable.compact{font-size:23px}
+
+/* отметки ✓ / — / частично (без шрифтовых значков) */
+.mark{display:inline-block;width:34px;height:34px;border-radius:50%;vertical-align:middle;position:relative;flex:none}
+.mark.yes{background:linear-gradient(180deg,#8EF0C4,#4CC3FF);box-shadow:0 0 18px rgba(142,240,196,.45)}
+.mark.yes::after{content:"";position:absolute;left:12px;top:6px;width:9px;height:17px;border:solid #061445;border-width:0 4px 4px 0;transform:rotate(45deg)}
+.mark.no{background:rgba(255,255,255,.08);border:2px solid rgba(255,255,255,.28)}
+.mark.no::after{content:"";position:absolute;left:9px;top:14px;width:12px;height:3px;border-radius:2px;background:var(--mut)}
+.mark.part{background:conic-gradient(from 180deg,#7FE3FF 0 50%,rgba(255,255,255,.12) 50% 100%);border:2px solid rgba(159,216,255,.6)}
+.slide.light .mark.no{background:rgba(11,26,74,.05);border-color:rgba(11,26,74,.2)}
+.slide.light .mark.part{background:conic-gradient(from 180deg,#1FA8F0 0 50%,rgba(11,26,74,.06) 50% 100%);border-color:rgba(21,87,230,.35)}
+
+/* --- шкала месяца (стыки событий) ---------------------------------------------- */
+/* <div class="scale" style="--days:31"><div class="scale-track"></div>
+     <div class="scale-mark up" style="--d:10"><i class="dot"></i><b class="day">10</b><span class="label chip in">…</span></div></div> */
+.scale{position:relative;height:300px;margin:0 24px}
+.scale-track{position:absolute;left:-24px;right:-24px;top:50%;height:10px;margin-top:-5px;border-radius:999px;
+  background:linear-gradient(90deg,rgba(255,255,255,.16),rgba(127,227,255,.5) 50%,rgba(255,255,255,.16));box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+.slide.light .scale-track{background:linear-gradient(90deg,rgba(21,87,230,.12),rgba(31,168,240,.45) 50%,rgba(21,87,230,.12));box-shadow:none}
+.scale-mark{position:absolute;top:0;bottom:0;width:0;left:calc((var(--d) - 1) / (var(--days,31) - 1) * 100%)}
+.scale-mark::before{content:"";position:absolute;left:-1px;width:2px;height:var(--stem,80px);bottom:50%;background:linear-gradient(0deg,rgba(127,227,255,.7),rgba(127,227,255,.1))}
+.scale-mark.down::before{bottom:auto;top:50%;background:linear-gradient(180deg,rgba(127,227,255,.7),rgba(127,227,255,.1))}
+.slide.light .scale-mark::before{background:linear-gradient(0deg,rgba(21,87,230,.5),rgba(21,87,230,.06))}
+.slide.light .scale-mark.down::before{background:linear-gradient(180deg,rgba(21,87,230,.5),rgba(21,87,230,.06))}
+.scale-mark .dot{position:absolute;left:0;top:50%;width:26px;height:26px;transform:translate(-50%,-50%);border-radius:50%;
+  background:#F4F7FF;box-shadow:0 0 0 6px rgba(127,227,255,.28),0 0 22px rgba(127,227,255,.6)}
+.slide.light .scale-mark .dot{background:#FFFFFF;box-shadow:0 0 0 6px rgba(21,87,230,.16),0 6px 16px rgba(20,50,140,.2)}
+.scale-mark .day{position:absolute;left:0;top:calc(50% + 24px);transform:translateX(-50%);font-size:26px;font-weight:800;line-height:1.2;white-space:nowrap}
+.scale-mark .label{position:absolute;left:0;bottom:calc(50% + var(--stem,80px));transform:translateX(-50%)}
+.scale-mark.down .day{top:auto;bottom:calc(50% + 24px)}
+.scale-mark.down .label{bottom:auto;top:calc(50% + var(--stem,80px))}
+.scale-mark.start .label{transform:translateX(-28px)}
+.scale-mark.end .label{transform:translateX(calc(-100% + 28px))}
+.scale-mark.hot .dot{background:#FFC37A;box-shadow:0 0 0 8px rgba(255,195,122,.3),0 0 28px rgba(255,195,122,.7)}
+.scale-range{position:absolute;top:50%;height:48px;margin-top:-24px;border-radius:999px;
+  left:calc((var(--from) - 1) / (var(--days,31) - 1) * 100% - 24px);
+  width:calc((var(--to) - var(--from)) / (var(--days,31) - 1) * 100% + 48px);
+  background:rgba(255,195,122,.22);border:2px solid rgba(255,195,122,.85);box-shadow:0 0 30px rgba(255,195,122,.35)}
+
+/* --- шаги со стрелками ----------------------------------------------------------- */
+.steps{display:flex;align-items:stretch;gap:0}
+.steps > .step{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:14px}
+.steps > .arrow{flex:none;width:64px;position:relative;align-self:center;height:40px}
+.steps > .arrow::before{content:"";position:absolute;left:12px;right:20px;top:50%;height:4px;margin-top:-2px;border-radius:2px;background:var(--acc);opacity:.8}
+.steps > .arrow::after{content:"";position:absolute;right:14px;top:50%;width:18px;height:18px;margin-top:-9px;border:solid var(--acc);border-width:4px 4px 0 0;transform:rotate(45deg);opacity:.9}
+.step-n{display:inline-grid;place-items:center;width:60px;height:60px;border-radius:50%;flex:none;
+  font-size:28px;font-weight:800;color:var(--c-ink);background:linear-gradient(180deg,#FFFFFF,#CDEBFF);box-shadow:0 8px 20px rgba(76,195,255,.35)}
+.slide.light .step-n{color:#FFFFFF;background:linear-gradient(180deg,#1F6BFF,#1557E6);box-shadow:0 8px 20px rgba(21,87,230,.3)}
+
+/* --- дорожная карта с ромбами-гейтами ---------------------------------------------- */
+.roadmap{display:flex;align-items:stretch;gap:0}
+.roadmap > .stage{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:12px}
+.roadmap > .gate{flex:none;width:104px;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+.roadmap > .gate::before{content:"";position:absolute;left:0;right:0;top:50%;height:3px;margin-top:-1.5px;background:linear-gradient(90deg,rgba(127,227,255,.2),rgba(127,227,255,.8),rgba(127,227,255,.2))}
+.gate i{position:relative;display:block;width:36px;height:36px;border-radius:7px;transform:rotate(45deg);
+  background:linear-gradient(135deg,#FFFFFF,#7FE3FF);box-shadow:0 0 0 6px rgba(127,227,255,.2),0 0 26px rgba(127,227,255,.7)}
+.gate span{position:relative;font-size:20px;font-weight:700;color:var(--mut);white-space:nowrap;margin-top:14px}
+.slide.light .roadmap > .gate::before{background:linear-gradient(90deg,rgba(21,87,230,.15),rgba(21,87,230,.6),rgba(21,87,230,.15))}
+.slide.light .gate i{background:linear-gradient(135deg,#1FA8F0,#1557E6);box-shadow:0 0 0 6px rgba(21,87,230,.12),0 8px 20px rgba(21,87,230,.3)}
+.when{font-size:24px;font-weight:700;color:var(--acc)}
+
+/* --- столбцы (например, аванс по месяцам) ------------------------------------------- */
+/* <div class="bars" style="--max:62000;--h:380px"><div class="bar low" style="--v:31320">
+     <div class="bar-col"><span class="bar-val">31</span></div><b class="bar-x">Янв</b><small>4 / 15</small></div>…</div> */
+.bars{display:flex;align-items:flex-end;gap:18px}
+.bar{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:10px}
+.bar-col{
+  width:min(84px,100%);height:calc(var(--v) / var(--max) * var(--h,380px));min-height:56px;border-radius:18px;
+  display:flex;justify-content:center;align-items:flex-start;padding-top:12px;transform-origin:50% 100%;
+  background:linear-gradient(180deg,rgba(255,255,255,.32),rgba(255,255,255,.08));border:1px solid rgba(255,255,255,.35);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.5);
+}
+.bar-val{font-size:27px;font-weight:800;line-height:1.2;font-variant-numeric:tabular-nums}
+.bar-x{font-size:25px;font-weight:700}
+.bar small{font-size:22px}
+.bar.low .bar-col{background:linear-gradient(180deg,#8ADBFF,#2A7DFF);border-color:rgba(159,216,255,.9);box-shadow:0 0 30px rgba(76,195,255,.45)}
+.bar.low .bar-val{color:var(--c-ink)}
+.slide.light .bar-col{background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.55));border-color:rgba(21,87,230,.2);box-shadow:0 10px 24px rgba(20,50,140,.12)}
+.slide.light .bar.low .bar-col{background:linear-gradient(180deg,#1FA8F0,#1557E6);border-color:transparent}
+.slide.light .bar.low .bar-val{color:#FFFFFF}
+.bars .guide{position:absolute;left:0;right:0;border-top:2px dashed rgba(255,195,122,.75)}
+
+/* --- мини-сетка календаря (характер дня под числом) ----------------------------------- */
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px}
+.cal-h{font-size:22px;font-weight:700;color:var(--mut);text-align:center}
+.cal-d{position:relative;border-radius:14px;padding:12px 8px 10px;min-height:108px;display:flex;flex-direction:column;align-items:center;gap:6px;
+  background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14)}
+.cal-d b{font-size:30px;font-weight:800;line-height:1.1}
+.cal-d small{font-size:20px;line-height:1.2;color:var(--mut);text-align:center}
+.cal-d.off b{color:var(--mut)}
+.cal-d.pay{background:rgba(142,240,196,.16);border-color:rgba(142,240,196,.55)}
+.cal-d.busy{background:rgba(255,195,122,.16);border-color:rgba(255,195,122,.6)}
+.cal-d.risk{background:rgba(255,154,168,.16);border-color:rgba(255,154,168,.6)}
+.cal-d.today{box-shadow:0 0 0 3px #7FE3FF inset}
+.cal-d.empty{background:transparent;border-color:transparent}
+.slide.light .cal-d{background:rgba(255,255,255,.65);border-color:rgba(21,87,230,.12)}
+
+/* --- экран телефона (статичная стеклянная карточка демо) --------------------------------- */
+.device{
+  position:relative;width:500px;height:880px;border-radius:64px;padding:14px;flex:none;
+  background:linear-gradient(160deg,rgba(255,255,255,.38),rgba(255,255,255,.08));border:1px solid rgba(255,255,255,.62);
+  box-shadow:0 50px 110px rgba(2,8,40,.55),inset 0 1px 0 rgba(255,255,255,.75),inset 0 -1px 0 rgba(255,255,255,.15);
+}
+.device .screen{position:relative;height:100%;border-radius:52px;overflow:hidden;isolation:isolate;padding:44px 26px 26px;
+  display:flex;flex-direction:column;gap:14px;background:rgba(3,12,52,.4)}
+.device .screen::before{content:"";position:absolute;inset:0;z-index:-1;background:
+  radial-gradient(300px circle at 85% 8%,rgba(76,195,255,.55),transparent 70%),
+  radial-gradient(280px circle at 10% 45%,rgba(123,97,255,.45),transparent 70%),
+  radial-gradient(320px circle at 70% 85%,rgba(42,99,240,.6),transparent 70%)}
+.sheen{position:absolute;top:-40%;left:-80%;width:60%;height:180%;pointer-events:none;z-index:3;
+  background:linear-gradient(100deg,transparent,rgba(255,255,255,.18),transparent);transform:rotate(14deg);animation:deck-sheen 6s ease-in-out infinite}
+@keyframes deck-sheen{0%{left:-80%}55%,100%{left:140%}}
+.pulse{animation:deck-pulse 2.4s ease-in-out infinite}
+@keyframes deck-pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,195,122,.0)}50%{box-shadow:0 0 0 10px rgba(255,195,122,.18)}}
+
+/* --- Финик (SVG вставляет deck.js через window.finikSVG) ------------------------------- */
+.finik{display:block;width:280px;aspect-ratio:400/440;flex:none;pointer-events:none}
+.finik svg,.finik img{display:block;width:100%;height:100%;overflow:visible}
+.finik .fk-bob{animation:fk-bob 6s ease-in-out infinite}
+.finik .fk-shadow{transform-box:fill-box;transform-origin:50% 50%;animation:fk-shadow 6s ease-in-out infinite}
+.finik .fk-eyes{transform-box:fill-box;transform-origin:50% 50%;animation:fk-blink 5.5s ease-in-out infinite}
+.finik[data-mood="alert"] .fk-extra{transform-box:fill-box;transform-origin:0 100%;animation:fk-ping 2.6s ease-in-out infinite}
+@keyframes fk-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes fk-shadow{0%,100%{transform:scaleX(1);opacity:1}50%{transform:scaleX(.9);opacity:.75}}
+@keyframes fk-blink{0%,93%,100%{transform:scaleY(1)}95.5%{transform:scaleY(.1)}}
+@keyframes fk-ping{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.9)}}
+/* быстрые места для Финика */
+.finik.at-br{position:absolute;right:96px;bottom:96px}
+.finik.at-tr{position:absolute;right:96px;top:72px}
+.finik.at-bl{position:absolute;left:96px;bottom:96px}
+
+/* --- подвал и источники ------------------------------------------------------- */
+.slide-foot{position:absolute;left:var(--pad-x);right:var(--pad-x);bottom:46px;z-index:2;display:flex;justify-content:space-between;align-items:baseline;gap:40px;
+  font-size:22px;font-weight:600;line-height:1.3;color:var(--mut)}
+.slide-foot .foot-n{font-variant-numeric:tabular-nums;font-weight:700}
+.sources{margin-top:auto;font-size:19px;line-height:1.4;color:var(--mut);max-width:1664px}
+.sources b{font-weight:700;color:var(--fg)}
+.sources a{color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+
+/* --- анимации входа (лёгкие; выключены при reduced-motion, печати и автоматических скриншотах) --- */
+.slide.is-active .reveal{animation:deck-rise .6s var(--ease-out) both;animation-delay:calc(60ms + var(--i,0) * 70ms)}
+.slide.is-active .reveal.pop{animation-name:deck-pop;animation-timing-function:var(--ease-spring)}
+.slide.is-active .reveal.fade{animation-name:deck-fade}
+.slide.is-active .bars.grow-in .bar-col{animation:deck-grow .8s var(--ease-out) both;animation-delay:calc(120ms + var(--i,0) * 45ms)}
+@keyframes deck-rise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+@keyframes deck-pop{from{opacity:0;transform:scale(.9)}to{opacity:1;transform:none}}
+@keyframes deck-fade{from{opacity:0}to{opacity:1}}
+@keyframes deck-grow{from{transform:scaleY(.04)}to{transform:none}}
+
+@media (prefers-reduced-motion:reduce){
+  .slide,.slide.is-active{transition:none}
+  .slide *,.slide *::before,.slide *::after{animation:none !important}
+  .deck-progress i{transition:none}
+}
+html.deck-static .slide,html.deck-static .slide.is-active{transition:none}
+html.deck-static .slide *,html.deck-static .slide *::before,html.deck-static .slide *::after{animation:none !important}
+html.deck-static .deck-progress i{transition:none}
+
+/* --- элементы управления (вне канвы) ------------------------------------------------- */
+.deck-progress{position:fixed;left:0;right:0;bottom:0;height:4px;z-index:20;background:rgba(255,255,255,.08);pointer-events:none}
+.deck-progress i{display:block;height:100%;width:calc(var(--p,0) * 100%);background:linear-gradient(90deg,#4CC3FF,#7FE3FF);
+  box-shadow:0 0 12px rgba(127,227,255,.7);transition:width .45s var(--ease-out)}
+html[data-deck-theme="light"] .deck-progress{background:rgba(11,26,74,.08)}
+html[data-deck-theme="light"] .deck-progress i{background:linear-gradient(90deg,#1557E6,#1FA8F0);box-shadow:none}
+.deck-ui{
+  position:fixed;left:50%;bottom:14px;z-index:21;transform:translateX(-50%);
+  display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;
+  font:700 14px/1 var(--font);color:#F4F7FF;
+  background:rgba(6,20,69,.62);border:1px solid rgba(255,255,255,.22);box-shadow:0 10px 30px rgba(2,8,40,.35);
+  backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);
+  opacity:0;transition:opacity .35s var(--ease-out);
+}
+.deck-ui.show,.deck-ui:hover,.deck-ui:focus-within{opacity:1}
+.deck-ui button{width:34px;height:34px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;cursor:pointer;background:transparent;color:inherit}
+.deck-ui button:hover{background:rgba(255,255,255,.14)}
+.deck-ui button:focus-visible{outline:2px solid #7FE3FF;outline-offset:1px}
+.deck-ui button[disabled]{opacity:.35;cursor:default;background:transparent}
+.deck-ui svg{width:16px;height:16px}
+.deck-count{min-width:68px;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:.3px}
+.deck-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* --- печать: каждый слайд 1920×1080 на своей странице ---------------------------- */
+@page{size:1920px 1080px;margin:0}
+@media print{
+  html,body{width:1920px;height:auto !important;overflow:visible !important;background:none !important}
+  .deck{position:static !important;margin:0 !important;transform:none !important;width:1920px;height:auto}
+  .slide{
+    position:relative !important;inset:auto;opacity:1 !important;visibility:visible !important;
+    transition:none !important;break-after:page;page-break-after:always;break-inside:avoid;
+  }
+  .slide:last-child{break-after:auto;page-break-after:auto}
+  *,*::before,*::after{animation:none !important;transition:none !important;-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+  .deck-ui,.deck-progress,.deck-sr{display:none !important}
+  /* backdrop-filter при печати не работает — даём плотнее заливку стекла */
+  .glass,.deck .device,.chip{backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
+  .glass{background:linear-gradient(150deg,rgba(255,255,255,.26),rgba(255,255,255,.1))}
+  .glass.accent{background:linear-gradient(150deg,rgba(76,195,255,.5),rgba(76,195,255,.2))}
+  .glass.warn{background:linear-gradient(150deg,rgba(255,195,122,.4),rgba(255,195,122,.14))}
+  .slide.light .glass,.glass.light{background:linear-gradient(150deg,rgba(255,255,255,.94),rgba(255,255,255,.7))}
+  .slide.light .glass.accent{background:linear-gradient(150deg,rgba(31,168,240,.26),rgba(21,87,230,.12))}
+  /* маска кромки (mask-composite) в PDF не сохраняется и заливает карточку — в печати кромка = рамка */
+  .glass::before,.glass::after,.sheen{display:none !important}
+  .glass{border-color:rgba(255,255,255,.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 24px 60px rgba(2,8,40,.4)}
+  .slide.light .glass{border-color:#FFFFFF;box-shadow:inset 0 2px 0 #FFFFFF,0 24px 60px rgba(20,50,140,.16)}
+  .reveal{opacity:1 !important;transform:none !important}
+  a{text-decoration:none}
+}

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Финкалендарь — пример движка слайдов</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="deck.css">
+<style>
+  /* локальные правки примера — только раскладка */
+  .cover-text{width:860px;margin-top:auto;margin-bottom:auto;display:flex;flex-direction:column;gap:32px}
+  .cover-device{position:absolute;right:150px;top:110px;width:440px;height:820px}
+  .cover-finik{position:absolute;left:960px;top:500px;width:340px}
+  .ev{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:22px}
+  .ev b{font-size:22px}
+  .scr-title{font-size:30px;font-weight:800;letter-spacing:-.5px}
+  .scr-sub{font-size:19px;color:var(--mut)}
+  .scr-warn{font-size:19px;line-height:1.35;padding:14px 18px;border-radius:20px;background:rgba(255,195,122,.18);border:1px solid rgba(255,195,122,.7)}
+</style>
+</head>
+<body>
+<main class="deck">
+
+  <!-- 1. Обложка: Финик + стеклянный телефон -->
+  <section class="slide dark" data-foot="none" data-orbs="a">
+    <div class="cover-text">
+      <h1 class="reveal">Финкалендарь</h1>
+      <p class="lead reveal">Пример общего движка слайдов: обложка, жидкое стекло, Финик и экран телефона</p>
+      <span class="chip reveal" style="align-self:flex-start">Команда: [имя автора], ВАВТ</span>
+    </div>
+    <div class="finik cover-finik reveal pop" data-mood="calm" data-day="25"></div>
+    <div class="device cover-device reveal">
+      <div class="screen">
+        <i class="sheen"></i>
+        <div class="scr-title">Октябрь 2026</div>
+        <div class="scr-sub">Ближайшие денежные события</div>
+        <div class="flat ev"><span>25 · Аванс</span><b class="t-good">+58 725 ₽</b></div>
+        <div class="flat ev"><span>26 · Аренда</span><b>−45 000 ₽</b></div>
+        <div class="flat ev"><span>10 ноя · Зарплата</span><b class="t-good">+58 725 ₽</b></div>
+        <div class="scr-warn pulse">Аренда списывается на следующий день после аванса — держим сумму в резерве</div>
+        <span class="cond" style="align-self:flex-start;margin-top:auto">условно, данные демо</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Светлый слайд: столбцы по данным производственного календаря -->
+  <section class="slide light" data-section="пример: столбцы">
+    <h2 class="title-sm reveal" style="max-width:1320px">Аванс скачет вдвое при одной и той же зарплате</h2>
+    <p class="lead reveal" style="max-width:1320px">Доход 135 000 ₽ до НДФЛ, 117 450 ₽ на руки. Аванс — за рабочие дни с 1 по 15 число; тыс. ₽ на руки, 2026 <span class="cond">условно</span></p>
+    <div class="finik at-tr" data-mood="happy" data-day="10" style="width:220px;top:64px"></div>
+    <div class="glass panel reveal" style="padding:36px 40px 28px">
+      <div class="bars grow-in" style="--max:61816;--h:300px">
+        <div class="bar low" style="--v:31320"><div class="bar-col"><span class="bar-val">31</span></div><b class="bar-x">Янв</b><small>4 / 15</small></div>
+        <div class="bar" style="--v:61816"><div class="bar-col"><span class="bar-val">62</span></div><b class="bar-x">Фев</b><small>10 / 19</small></div>
+        <div class="bar low" style="--v:50336"><div class="bar-col"><span class="bar-val">50</span></div><b class="bar-x">Мар</b><small>9 / 21</small></div>
+        <div class="bar" style="--v:58725"><div class="bar-col"><span class="bar-val">59</span></div><b class="bar-x">Апр</b><small>11 / 22</small></div>
+        <div class="bar low" style="--v:55634"><div class="bar-col"><span class="bar-val">56</span></div><b class="bar-x">Май</b><small>9 / 19</small></div>
+        <div class="bar low" style="--v:55929"><div class="bar-col"><span class="bar-val">56</span></div><b class="bar-x">Июн</b><small>10 / 21</small></div>
+        <div class="bar low" style="--v:56172"><div class="bar-col"><span class="bar-val">56</span></div><b class="bar-x">Июл</b><small>11 / 23</small></div>
+        <div class="bar low" style="--v:55929"><div class="bar-col"><span class="bar-val">56</span></div><b class="bar-x">Авг</b><small>10 / 21</small></div>
+        <div class="bar" style="--v:58725"><div class="bar-col"><span class="bar-val">59</span></div><b class="bar-x">Сен</b><small>11 / 22</small></div>
+        <div class="bar" style="--v:58725"><div class="bar-col"><span class="bar-val">59</span></div><b class="bar-x">Окт</b><small>11 / 22</small></div>
+        <div class="bar low" style="--v:52852"><div class="bar-col"><span class="bar-val">53</span></div><b class="bar-x">Ноя</b><small>9 / 20</small></div>
+        <div class="bar" style="--v:58725"><div class="bar-col"><span class="bar-val">59</span></div><b class="bar-x">Дек</b><small>11 / 22</small></div>
+      </div>
+    </div>
+    <p class="sources">Синие — аванс меньше половины месячного дохода на руки; под месяцем — рабочие дни с 1 по 15 / за месяц. <b>Источник:</b> производственный календарь 2026 (постановление Правительства РФ от 24.09.2025 № 1466), расчёт — data/production-calendar-2026.json; НДФЛ распределён пропорционально — условно.</p>
+  </section>
+
+  <!-- 3. Тёмный слайд: шкала месяца, стык 25→26, шаги со стрелками, Финик alert -->
+  <section class="slide dark" data-section="пример: шкала и шаги" data-orbs="c">
+    <h2 class="reveal">Стык 25 → 26: аванс приходит за день до аренды</h2>
+    <div class="row items-center reveal">
+      <div class="glass panel grow" style="padding:30px 40px">
+        <div class="scale" style="--days:31;height:310px">
+          <div class="scale-track"></div>
+          <div class="scale-range" style="--from:25;--to:26"></div>
+          <div class="scale-mark down start" style="--d:3"><i class="dot"></i><b class="day">3</b><span class="label chip out">Подписка</span></div>
+          <div class="scale-mark" style="--d:10"><i class="dot"></i><b class="day">10</b><span class="label chip in">Зарплата <span class="amt">+58 725 ₽</span></span></div>
+          <div class="scale-mark" style="--d:20"><i class="dot"></i><b class="day">20</b><span class="label chip out">ЖКУ</span></div>
+          <div class="scale-mark" style="--d:25"><i class="dot"></i><b class="day">25</b><span class="label chip in">Аванс <span class="amt">+58 725 ₽</span></span></div>
+          <div class="scale-mark down hot" style="--d:26"><i class="dot"></i><b class="day">26</b><span class="label chip warn">Аренда <span class="amt">−45 000 ₽</span></span></div>
+        </div>
+      </div>
+      <div class="finik" data-mood="alert" data-day="26" style="width:260px"></div>
+    </div>
+    <div class="steps reveal">
+      <div class="step glass tight"><span class="step-n">1</span><h4>Данные из API банка</h4><p class="caption">операции, выплаты, остатки</p></div>
+      <i class="arrow" aria-hidden="true"></i>
+      <div class="step glass tight"><span class="step-n">2</span><h4>Регулярные операции</h4><p class="caption">аренда, ЖКУ, подписки</p></div>
+      <i class="arrow" aria-hidden="true"></i>
+      <div class="step glass tight"><span class="step-n">3</span><h4>Прогноз остатка</h4><p class="caption">по дням, с авансом</p></div>
+      <i class="arrow" aria-hidden="true"></i>
+      <div class="step glass tight accent"><span class="step-n">4</span><h4>Предложение</h4><p class="caption">в момент потребности</p></div>
+    </div>
+    <p class="sources">Суммы — условные данные демо (data/mock-bank-api.json): аванс и зарплата октября по производственному календарю 2026, аренда 26-го — регулярный перевод из истории операций.</p>
+  </section>
+
+  <!-- 4. Светлый слайд: таблица на стекле, отметки, дорожная карта с гейтами, Финик think -->
+  <section class="slide light" data-section="пример: таблица и этапы" data-orbs="b">
+    <h2 class="reveal">Таблица на стекле и этапы с гейтами</h2>
+    <div class="row items-center reveal">
+      <div class="glass panel grow" style="padding:24px 32px">
+        <table class="gtable compact">
+          <thead><tr><th>Возможность</th><th class="c hl">Финкалендарь</th><th class="c">Таблица</th><th class="c">Напоминания</th></tr></thead>
+          <tbody>
+            <tr><td>Данные из API банка, без ручного ввода</td><td class="c hl"><i class="mark yes"></i></td><td class="c"><i class="mark no"></i></td><td class="c"><i class="mark no"></i></td></tr>
+            <tr><td>Прогноз аванса по рабочим дням</td><td class="c hl"><i class="mark yes"></i></td><td class="c"><i class="mark part"></i></td><td class="c"><i class="mark no"></i></td></tr>
+            <tr><td>Предупреждение о нехватке до даты</td><td class="c hl"><i class="mark yes"></i></td><td class="c"><i class="mark no"></i></td><td class="c"><i class="mark part"></i></td></tr>
+            <tr><td>Оффер с ценой в рублях и бесплатной альтернативой</td><td class="c hl"><i class="mark yes"></i></td><td class="c"><i class="mark no"></i></td><td class="c"><i class="mark no"></i></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="finik" data-mood="think" data-day="25" style="width:250px"></div>
+    </div>
+    <div class="roadmap reveal">
+      <div class="stage glass tight accent"><span class="when">этап 1</span><h4>Проверка ценности</h4><p class="caption">опрос и интервью</p></div>
+      <div class="gate"><i></i><span>гейт 1</span></div>
+      <div class="stage glass tight"><span class="when">этап 2</span><h4>MVP на данных API</h4><p class="caption">тестовый контур банка</p></div>
+      <div class="gate"><i></i><span>гейт 2</span></div>
+      <div class="stage glass tight"><span class="when">этап 3</span><h4>Пилот</h4><p class="caption">A/B с контрольной группой</p></div>
+    </div>
+    <p class="sources">Пример вёрстки компонентов: отметки в таблице показывают вид компонента и не являются сравнением продуктов.</p>
+  </section>
+
+</main>
+<script src="finik.js"></script>
+<script src="deck.js"></script>
+</body>
+</html>
