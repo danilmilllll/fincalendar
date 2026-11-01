@@ -8,3 +8,6 @@ __pycache__/
 
 # Скриншоты слайдов пересоздаются командой qa/tools/shoot.py deck (≈ 33 МБ)
 qa/screenshots/decks/
+
+# Архивы для передачи
+dist/
