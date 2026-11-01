@@ -5,3 +5,6 @@ Thumbs.db
 qa/screenshots/*.tmp
 __pycache__/
 *.pyc
+
+# Скриншоты слайдов пересоздаются командой qa/tools/shoot.py deck (≈ 33 МБ)
+qa/screenshots/decks/
