@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Палитра docs/03-design-system.md: светлая тема устройства -->
+<resources>
+    <!-- Фон B — основной синий: окно до загрузки страницы -->
+    <color name="fc_bg">#FF0B2380</color>
+    <!-- Фон A — верх градиента: строка состояния -->
+    <color name="fc_bar_top">#FF2257E0</color>
+    <!-- Фон C — низ градиента: панель навигации -->
+    <color name="fc_bar_bottom">#FF06154D</color>
+    <!-- Акцент системных диалогов -->
+    <color name="fc_accent">#FF1557E6</color>
+</resources>

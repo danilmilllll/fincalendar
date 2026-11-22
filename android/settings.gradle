@@ -1,0 +1,21 @@
+// Android-оболочка Финкалендаря: один модуль app, без сторонних библиотек.
+// Плагин сборки (Android Gradle Plugin) берётся только из официальных репозиториев Google и Maven Central.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    // Модули не могут добавлять свои репозитории: все зависимости сборки — из списка ниже
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'Finkalendar'
+include ':app'

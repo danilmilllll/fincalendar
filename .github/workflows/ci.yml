@@ -1,0 +1,303 @@
+# Непрерывная проверка Финкалендаря — на каждый push и pull request.
+#
+#   web       тесты (npm test), сборка app/index.html и сверка с закоммиченным файлом, проверка офлайн-режима
+#             (npm run check: политика CSP и ни одного внешнего адреса). Node 18, 20, 22 и 24 на Linux,
+#             18 и 24 на Windows — те же команды, что в README для установки на ПК.
+#   browser   приложение открывается в Google Chrome без сети: с диска (file://) и через локальный сервер
+#             (tools/serve.mjs, как npm start); ни одного внешнего запроса, ни одной ошибки в консоли;
+#             сервер не отдаёт файлы вне app/ и отклоняет чужой Host. Скриншоты — артефакт сборки.
+#   contract  контракт сервиса календаря docs/tech/openapi.yaml: валидный OpenAPI 3.0, примеры ответов и демо-данные
+#             data/mock-bank-api.json соответствуют схемам.
+#
+# Android-приложение (APK) собирает отдельный конвейер android.yml.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  web:
+    name: Тесты и сборка · Node ${{ matrix.node }} · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: ['18', '20', '22', '24']
+        include:
+          - os: windows-latest
+            node: '18'
+          - os: windows-latest
+            node: '24'
+    steps:
+      - name: Переводы строк — как в репозитории (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Версии
+        run: node --version && npm --version
+
+      - name: Синтаксис модулей и служебных скриптов (node --check)
+        run: |
+          shopt -s globstar nullglob
+          n=0
+          for f in app/build.mjs app/src/**/*.js tools/**/*.mjs tools/**/*.js; do
+            node --check "$f"
+            n=$((n + 1))
+          done
+          echo "Проверено файлов: $n"
+
+      - name: Тесты — модель, категории, импорт выписок, маскирование (npm test)
+        run: npm test
+
+      - name: Сборка app/index.html (npm run build)
+        run: npm run build
+
+      - name: Собранный файл совпадает с закоммиченным
+        run: |
+          changes="$(git status --porcelain --untracked-files=all -- app)"
+          if [ -n "$changes" ]; then
+            echo "::error file=app/index.html::После тестов и сборки в app/ есть изменения: запустите npm test и npm run build и закоммитьте результат"
+            echo "$changes"
+            git --no-pager diff --stat -- app
+            exit 1
+          fi
+          echo "app/index.html совпадает со сборкой, тесты не оставили файлов в app/"
+
+      - name: Офлайн-режим — CSP и ни одного внешнего адреса (npm run check)
+        run: npm run check
+
+  browser:
+    name: Запуск в Chrome без сети
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Синтаксис служебных скриптов Python
+        run: python -m compileall -q tools qa decks
+
+      - name: Playwright для Python (браузер — Google Chrome из образа раннера)
+        run: python -m pip install --disable-pip-version-check --no-input playwright==1.64.1
+
+      - name: Открыть app/index.html с диска и через локальный сервер
+        env:
+          SHOTS: ci-screenshots
+          PORT: '8787'
+        run: |
+          python - <<'PY'
+          # Финкалендарь в Chrome без сети: с диска (file://) и через локальный сервер (tools/serve.mjs).
+          import os, pathlib, subprocess, sys, time, urllib.error, urllib.request
+          from playwright.sync_api import sync_playwright
+
+          root = pathlib.Path.cwd()
+          app = root / 'app'
+          shots = root / os.environ.get('SHOTS', 'ci-screenshots')
+          shots.mkdir(parents=True, exist_ok=True)
+          port = int(os.environ.get('PORT', '8787'))
+          base = f'http://127.0.0.1:{port}/'
+          problems = []
+
+          def problem(msg):
+              problems.append(msg)
+              print(f'::error::{msg}' if os.environ.get('GITHUB_ACTIONS') else f'ошибка: {msg}')
+
+          def http(path, host=None):
+              req = urllib.request.Request(base.rstrip('/') + path)
+              if host:
+                  req.add_header('Host', host)
+              try:
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      return r.status, r.headers.get('Content-Type', '')
+              except urllib.error.HTTPError as e:
+                  return e.code, e.headers.get('Content-Type', '')
+
+          server = subprocess.Popen(['node', 'tools/serve.mjs', '--no-open', '--port', str(port)])
+          try:
+              for _ in range(100):
+                  try:
+                      urllib.request.urlopen(base, timeout=1).close()
+                      break
+                  except Exception:
+                      time.sleep(0.2)
+              else:
+                  problem('локальный сервер не ответил за 20 секунд')
+
+              expected = {'/': 'text/html', '/index.html': 'text/html'}
+              if (app / 'manifest.webmanifest').exists():
+                  expected['/manifest.webmanifest'] = 'application/manifest+json'
+              if (app / 'sw.js').exists():
+                  expected['/sw.js'] = 'text/javascript'
+              for path, ctype in expected.items():
+                  status, got = http(path)
+                  if status != 200 or not got.startswith(ctype):
+                      problem(f'сервер: {path} — ожидался 200 и {ctype}, получено {status} {got}')
+              for path in ['/../package.json', '/%2e%2e/package.json', '/..%2fpackage.json', '/.git/config']:
+                  status, _ = http(path)
+                  if status not in (400, 403, 404):
+                      problem(f'сервер: {path} — отдан файл вне app/ (код {status})')
+              status, _ = http('/index.html', host=f'example.org:{port}')
+              if status != 403:
+                  problem(f'сервер: запрос с чужим Host — ожидался 403, получено {status}')
+
+              with sync_playwright() as p:
+                  browser = p.chromium.launch(channel='chrome')
+                  for label, url, own in [('disk', (app / 'index.html').as_uri(), ()), ('server', base, (base,))]:
+                      ctx = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
+                      page = ctx.new_page()
+                      requests, errors = [], []
+                      page.on('request', lambda r: requests.append(r.url))
+                      page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+                      page.on('pageerror', lambda e: errors.append(str(e)))
+                      page.goto(url, wait_until='load')
+                      page.wait_for_timeout(3000)
+                      allowed = ('file:', 'data:', 'blob:', 'about:') + own
+                      external = sorted({u for u in requests if not u.startswith(allowed)})
+                      for u in external:
+                          problem(f'{label}: сетевой запрос {u[:150]}')
+                      for e in errors:
+                          problem(f'{label}: ошибка в консоли — {e[:300]}')
+                      if label == 'server' and not page.query_selector('link[rel="manifest"]'):
+                          problem('server: на странице нет <link rel="manifest"> — установка как приложения недоступна')
+                      if len(page.inner_text('body').strip()) < 20:
+                          problem(f'{label}: страница пустая')
+                      page.screenshot(path=str(shots / f'{label}-390x844.png'))
+                      page.set_viewport_size({'width': 1440, 'height': 900})
+                      page.wait_for_timeout(500)
+                      page.screenshot(path=str(shots / f'{label}-1440x900.png'))
+                      print(f'{label}: {url} — запросов {len(requests)}, внешних {len(external)}, ошибок в консоли {len(errors)}')
+                      ctx.close()
+                  browser.close()
+          finally:
+              server.terminate()
+              try:
+                  server.wait(timeout=10)
+              except subprocess.TimeoutExpired:
+                  server.kill()
+
+          print('Итог: ' + ('ошибок нет' if not problems else f'ошибок — {len(problems)}'))
+          sys.exit(1 if problems else 0)
+          PY
+
+      - name: Скриншоты — артефакт
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: ci-screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  contract:
+    name: Контракт API (OpenAPI 3.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Валидатор OpenAPI
+        run: python -m pip install --disable-pip-version-check --no-input openapi-spec-validator==0.9.0 "PyYAML>=6,<7"
+
+      - name: docs/tech/openapi.yaml — валидный документ OpenAPI
+        run: python -m openapi_spec_validator docs/tech/openapi.yaml
+
+      - name: Примеры и демо-данные соответствуют схемам
+        run: |
+          python - <<'PY'
+          # Каждый пример запроса и ответа и демо-данные data/mock-bank-api.json проверяются по схемам контракта.
+          import json, sys
+          import yaml
+          from jsonschema import FormatChecker
+          from openapi_schema_validator import OAS30Validator
+
+          SPEC = 'docs/tech/openapi.yaml'
+          spec = yaml.safe_load(open(SPEC, encoding='utf-8'))
+          comps = spec.get('components', {})
+          failed, checked = [], 0
+
+          def deref(node):
+              while isinstance(node, dict) and '$ref' in node:
+                  section, name = node['$ref'].split('/')[-2:]
+                  node = comps[section][name]
+              return node
+
+          def check(instance, schema, where):
+              global checked
+              checked += 1
+              root = dict(deref(schema), components=comps)
+              errors = sorted(OAS30Validator(root, format_checker=FormatChecker()).iter_errors(instance), key=lambda e: list(e.path))
+              for e in errors[:5]:
+                  path = '/'.join(str(x) for x in e.path) or '(корень)'
+                  print(f'::error file={SPEC}::{where}: {path}: {e.message[:300]}')
+              if errors:
+                  failed.append(where)
+
+          def media_examples(media, where):
+              if 'schema' not in media:
+                  return
+              if 'example' in media:
+                  check(media['example'], media['schema'], where)
+              for name, ex in (media.get('examples') or {}).items():
+                  ex = deref(ex)
+                  if 'value' in ex:
+                      check(ex['value'], media['schema'], f'{where}, пример «{name}»')
+
+          for path, item in spec['paths'].items():
+              for method, op in item.items():
+                  if method not in ('get', 'put', 'post', 'patch', 'delete'):
+                      continue
+                  title = f'{method.upper()} {path}'
+                  body = deref(op.get('requestBody', {}))
+                  for ctype, media in (body.get('content') or {}).items():
+                      media_examples(media, f'{title} — запрос')
+                  for code, resp in (op.get('responses') or {}).items():
+                      for ctype, media in (deref(resp).get('content') or {}).items():
+                          media_examples(media, f'{title} — ответ {code}')
+
+          mock = json.load(open('data/mock-bank-api.json', encoding='utf-8'))
+          check(mock, {'$ref': '#/components/schemas/BankDataSnapshot'}, 'data/mock-bank-api.json')
+
+          print(f'Проверено примеров и наборов данных: {checked}, с ошибками: {len(failed)}')
+          if checked < 10:
+              print(f'::error file={SPEC}::слишком мало примеров для проверки ({checked})')
+              sys.exit(1)
+          sys.exit(1 if failed else 0)
+          PY

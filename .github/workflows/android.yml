@@ -1,0 +1,138 @@
+# Сборка Android-приложения Финкалендаря (APK) — на каждый push и pull request.
+#
+#   apk       статическая проверка оболочки (tools/android/check_shell.py), сборка веб-части и APK
+#             (tools/android/build_apk.py): manifest без разрешений, подпись, выравнивание, веб-часть внутри APK.
+#             APK и его контрольная сумма — артефакт сборки «Finkalendar-apk».
+#   release   на тег v* — релиз GitHub с APK и контрольной суммой.
+#
+# Инструменты: JDK 17 (actions/setup-java), Android SDK из образа раннера (platforms;android-34 и build-tools;34.0.0
+# в образе ubuntu-24.04 уже есть), Gradle 8.7 — обёртка android/gradlew: дистрибутив сверяется по distributionSha256Sum,
+# gradle-wrapper.jar — по официальной контрольной сумме (проверка в check_shell.py).
+#
+# Подпись: по умолчанию — демо-ключ android/keystore/fincalendar-demo.p12 (открытый, только для демо: APK из CI
+# и локальной сборки ставятся поверх друг друга). На тег, если в настройках репозитория заданы секреты
+# FINCAL_RELEASE_KEYSTORE_BASE64, FINCAL_RELEASE_STORE_PASSWORD, FINCAL_RELEASE_KEY_ALIAS и FINCAL_RELEASE_KEY_PASSWORD, —
+# продакшен-ключ (docs/tech/android.md, раздел «Подпись»).
+#
+# Веб-часть проверяет конвейер ci.yml; этот конвейер только собирает из неё APK.
+name: Android
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  apk:
+    name: Сборка APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HAS_RELEASE_KEY: ${{ secrets.FINCAL_RELEASE_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Пакеты Android SDK
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "Android SDK: $sdk"
+          missing=()
+          [ -f "$sdk/platforms/android-34/android.jar" ] || missing+=("platforms;android-34")
+          [ -d "$sdk/build-tools/34.0.0" ] || missing+=("build-tools;34.0.0")
+          if [ ${#missing[@]} -eq 0 ]; then
+            echo "platforms;android-34 и build-tools;34.0.0 уже есть в образе раннера"
+          else
+            echo "Устанавливаю: ${missing[*]}"
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "${missing[@]}" < /dev/null
+          fi
+
+      - name: Статическая проверка оболочки (manifest, ресурсы, Java, Gradle, обёртка, ключ)
+        run: python3 tools/android/check_shell.py --strict
+
+      - name: Продакшен-ключ подписи (только тег и заданные секреты)
+        if: startsWith(github.ref, 'refs/tags/v') && env.HAS_RELEASE_KEY == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FINCAL_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          echo "FINCAL_RELEASE_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
+      - name: Сборка веб-части и APK, проверка APK
+        env:
+          FINCAL_RELEASE_STORE_PASSWORD: ${{ secrets.FINCAL_RELEASE_STORE_PASSWORD }}
+          FINCAL_RELEASE_KEY_ALIAS: ${{ secrets.FINCAL_RELEASE_KEY_ALIAS }}
+          FINCAL_RELEASE_KEY_PASSWORD: ${{ secrets.FINCAL_RELEASE_KEY_PASSWORD }}
+        run: python3 tools/android/build_apk.py --use-wrapper
+
+      - name: Удалить продакшен-ключ с раннера
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: APK — артефакт
+        uses: actions/upload-artifact@v7
+        with:
+          name: Finkalendar-apk
+          path: |
+            release/Finkalendar-*.apk
+            release/Finkalendar-*.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Релиз с APK
+    needs: apk
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Finkalendar-apk
+          path: release
+
+      - name: Опубликовать релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -l release
+          cat > notes.md <<'EOF'
+          Android-приложение Финкалендаря: файл Finkalendar-3.0.0.apk, контрольная сумма — в файле .sha256.
+
+          Установка: скачайте APK на телефон, разрешите установку из этого источника и откройте файл.
+          Приложение не запрашивает ни одного разрешения и не выходит в интернет.
+          Подробности — docs/tech/android.md.
+          EOF
+          gh release create "$TAG" release/Finkalendar-*.apk release/Finkalendar-*.apk.sha256 \
+            --repo "$REPO" --title "Финкалендарь $TAG" --notes-file notes.md

@@ -1,0 +1,20 @@
+{
+  "name": "fincalendar",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Финкалендарь — календарь денежных событий клиента: прогноз остатка, регулярные платежи, категории трат, импорт выписок другого банка на устройстве. Один веб-код для браузера, ПК и Android, без сетевых запросов и без зависимостей.",
+  "author": "Команда Kaizen",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node -e \"const fs=require('fs'),cp=require('child_process'),d='app/test',a=process.argv.slice(1),o=a.filter(x=>x.startsWith('-')),p=a.filter(x=>!x.startsWith('-'));const f=p.length?p:fs.readdirSync(d).filter(n=>n.endsWith('.test.mjs')||n.endsWith('.test.js')).sort().map(n=>d+'/'+n);if(!f.length){console.error('npm test: в '+d+' нет файлов *.test.mjs');process.exit(1)}const r=cp.spawnSync(process.execPath,['--test',...o,...f],{stdio:'inherit'});process.exit(r.status===null?1:r.status)\"",
+    "build": "node app/build.mjs",
+    "start": "node tools/serve.mjs",
+    "check": "node tools/serve.mjs --check",
+    "verify": "npm test && npm run build && npm run check",
+    "statement": "node tools/statement-cli.mjs",
+    "android": "python tools/android/build_apk.py"
+  }
+}

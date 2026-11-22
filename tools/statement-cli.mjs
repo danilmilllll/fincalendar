@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+// Импорт выписок из командной строки: файл → JSON без персональных данных (тот же код, что в приложении).
+//
+//   node tools/statement-cli.mjs <файл|папка>… [--today 2026-10-11] [--password …] [--known data/mock-bank-api.json]
+//                                [--pretty] [--summary] [--out <папка>]
+//   node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json и метрики разбора
+//                                                  (по умолчанию app/samples/statements)
+//
+// Пакетная проверка и серверный сценарий: каждый файл разбирается отдельно, в --out пишется <имя>.json.
+// Исходный файл и его текст никуда не сохраняются. Node 18+, без зависимостей (pdf.js — из app/vendor/pdfjs).
+import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+import { importStatement } from '../app/src/statement/index.js';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+export const SAMPLES_DIR = join(ROOT, 'app', 'samples', 'statements');
+const PDFJS_DIR = join(ROOT, 'app', 'vendor', 'pdfjs');
+
+let pdfjsCache = null;
+
+/**
+ * pdf.js 3.11.174 (legacy) для Node: библиотека и воркер исполняются как UMD-скрипты, воркер работает
+ * в основном потоке (globalThis.pdfjsWorker) — так же, как запасной режим в браузере. Предупреждения
+ * pdf.js о рисовании (canvas в Node нет) при загрузке подавляются: для чтения текста он не нужен.
+ */
+export function loadPdfjs() {
+  if (pdfjsCache) return pdfjsCache;
+  const run = (file) => {
+    const path = join(PDFJS_DIR, file);
+    const code = readFileSync(path, 'utf8');
+    const module = { exports: {} };
+    vm.runInThisContext(`(function (module, exports) {${code}\n})`, { filename: path })(module, module.exports);
+    return module.exports;
+  };
+  const log = console.log;
+  const warn = console.warn;
+  console.log = () => {};
+  console.warn = () => {};
+  try {
+    if (!globalThis.pdfjsWorker) globalThis.pdfjsWorker = run('pdf.worker.min.js');
+    pdfjsCache = run('pdf.min.js');
+  } finally {
+    console.log = log;
+    console.warn = warn;
+  }
+  return pdfjsCache;
+}
+
+const MIME = { '.pdf': 'application/pdf', '.csv': 'text/csv', '.txt': 'text/plain' };
+
+/** Разобрать файл с диска. opts — как у importStatement (pdfjs подставляется сам). */
+export async function importFile(path, opts = {}) {
+  const bytes = new Uint8Array(readFileSync(path));
+  return importStatement({ bytes, name: basename(path), mime: MIME[extname(path).toLowerCase()] || '' }, { pdfjs: loadPdfjs(), ...opts });
+}
+
+// ---------------------------------------------------------------------
+// Сверка с эталоном (*.truth.json) — для тестов и метрик
+// ---------------------------------------------------------------------
+
+export const normText = (s) => String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"„“”']/g, '').replace(/[   \s]+/g, ' ').trim();
+const digits = (s) => String(s ?? '').replace(/\D+/g, '');
+
+function strings(value, out = []) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) for (const v of value) strings(v, out);
+  else if (value && typeof value === 'object') for (const v of Object.values(value)) strings(v, out);
+  return out;
+}
+
+/**
+ * Утечки ПДн: значения из truth.pii (и их токены), найденные в результате.
+ * Текст — без учёта регистра и «ё»; номера — по цифрам (≥ 6 цифр) в каждой строке результата.
+ */
+export function findPiiLeaks(result, truth) {
+  const all = strings(result);
+  const text = normText(all.join(' \u0001 '));
+  const digitRuns = all.map(digits).filter((d) => d.length >= 6);
+  const leaks = [];
+  for (const p of truth.pii || []) {
+    const v = normText(p.value);
+    if (v.length >= 4 && text.includes(v)) { leaks.push({ type: p.type, what: 'value' }); continue; }
+    const d = digits(p.value);
+    if (d.length >= 6 && digitRuns.some((r) => r.includes(d))) { leaks.push({ type: p.type, what: 'digits' }); continue; }
+    for (const tok of p.tokens || []) {
+      const t = normText(tok);
+      if (t.length < 3) continue;
+      const re = new RegExp(`(^|[^а-яa-z])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^а-яa-z])`);
+      if (re.test(text)) { leaks.push({ type: p.type, what: 'token' }); break; }
+    }
+  }
+  return leaks;
+}
+
+const kopOf = (x) => Math.round(Number(x) * 100);
+
+/** Метрики одного файла относительно эталона. */
+export function evaluateResult(result, truth) {
+  const m = { file: truth.file, ok: result.ok, expectedOk: truth.expect ? truth.expect.ok !== false : true, errors: [] };
+  m.piiLeaks = findPiiLeaks(result, truth);
+  if (!m.expectedOk) {
+    m.errorCode = result.error ? result.error.code : null;
+    m.errorMatch = !result.ok && m.errorCode === truth.expect.error;
+    if (!m.errorMatch) m.errors.push(`ожидалась ошибка ${truth.expect.error}, получено ${result.ok ? 'ok' : m.errorCode}`);
+    return m;
+  }
+  if (!result.ok) { m.errors.push(`ошибка ${result.error && result.error.code}: ${result.error && result.error.reason}`); m.truthOps = (truth.operations || []).length; m.parsedOps = 0; m.matched = 0; return m; }
+  const parsed = result.operations.map((op, i) => ({ op, i, used: false }));
+  const tOps = truth.operations || [];
+  let matched = 0;
+  let wrongSign = 0;
+  let typeOk = 0;
+  let typeN = 0;
+  let catOk = 0;
+  let catN = 0;
+  let cpOk = 0;
+  let cpN = 0;
+  const misses = [];
+  for (const t of tOps) {
+    const k = kopOf(t.amount);
+    let hit = parsed.find((p) => !p.used && p.op.date === t.date && kopOf(p.op.amount) === k);
+    if (!hit) {
+      const flipped = parsed.find((p) => !p.used && p.op.date === t.date && kopOf(p.op.amount) === -k);
+      if (flipped) { wrongSign++; flipped.used = true; misses.push(`${t.date} ${t.amount}: знак`); continue; }
+      misses.push(`${t.date} ${t.amount}: нет`);
+      continue;
+    }
+    hit.used = true;
+    matched++;
+    if (t.type) { typeN++; if (hit.op.type === t.type) typeOk++; else misses.push(`${t.date} ${t.amount}: тип ${hit.op.type} ≠ ${t.type}`); }
+    if (t.category) { catN++; if (hit.op.category === t.category) catOk++; else misses.push(`${t.date} ${t.amount}: категория ${hit.op.category} ≠ ${t.category}`); }
+    if (t.counterparty) { cpN++; if (normText(hit.op.counterparty).includes(normText(t.counterparty))) cpOk++; else misses.push(`${t.date} ${t.amount}: контрагент «${hit.op.counterparty}» ≠ «${t.counterparty}»`); }
+  }
+  const extra = parsed.filter((p) => !p.used).map((p) => `${p.op.date} ${p.op.amount} ${p.op.counterparty}`);
+  Object.assign(m, {
+    truthOps: tOps.length, parsedOps: result.operations.length, matched, wrongSign, extra: extra.length,
+    typeOk, typeN, catOk, catN, cpOk, cpN,
+    recall: tOps.length ? matched / tOps.length : 1,
+    precision: result.operations.length ? matched / result.operations.length : 1,
+  });
+  if (misses.length) m.misses = misses.slice(0, 30);
+  if (extra.length) m.extraOps = extra.slice(0, 20);
+  const tt = truth.totals || {};
+  if (tt.income != null && kopOf(tt.income) !== kopOf(result.checks.incomeTotal)) m.errors.push(`поступления ${result.checks.incomeTotal} ≠ ${tt.income}`);
+  if (tt.expense != null && kopOf(tt.expense) !== kopOf(result.checks.expenseTotal)) m.errors.push(`списания ${result.checks.expenseTotal} ≠ ${tt.expense}`);
+  if (tt.totalsMatch !== undefined && result.checks.totalsMatch !== tt.totalsMatch) m.errors.push(`totalsMatch ${result.checks.totalsMatch} ≠ ${tt.totalsMatch}`);
+  if (tt.balanceChain !== undefined && result.checks.balanceChain !== tt.balanceChain) m.errors.push(`balanceChain ${result.checks.balanceChain} ≠ ${tt.balanceChain}`);
+  const ts = truth.statement || {};
+  for (const key of ['periodFrom', 'periodTo', 'accountMask']) if (ts[key] !== undefined && result.statement[key] !== ts[key]) m.errors.push(`${key} ${result.statement[key]} ≠ ${ts[key]}`);
+  for (const key of ['openingBalance', 'closingBalance']) if (ts[key] !== undefined && kopOf(result.statement[key]) !== kopOf(ts[key])) m.errors.push(`${key} ${result.statement[key]} ≠ ${ts[key]}`);
+  // регулярные операции
+  m.recurringExpected = (truth.recurring || []).length;
+  m.recurringFound = 0;
+  for (const r of truth.recurring || []) {
+    const hit = result.recurring.find((c) => c.direction === r.direction && (!r.kind || c.kind === r.kind) && (!r.dayOfMonth || Math.abs(c.dayOfMonth - r.dayOfMonth) <= 2) && (!r.amount || Math.abs(Math.abs(c.amount) - Math.abs(r.amount)) <= Math.abs(r.amount) * 0.2) && (!r.nextDate || c.nextDate === r.nextDate) && (!r.titleIncludes || normText(c.title).includes(normText(r.titleIncludes))));
+    if (hit) m.recurringFound++;
+    else m.errors.push(`нет регулярной операции ${r.kind || ''} ${r.direction} ~${r.amount} ${r.dayOfMonth || ''}-го`);
+  }
+  // отчёт «Что мы удалили»
+  m.redactionExpected = truth.redaction || {};
+  m.redactionFound = Object.fromEntries((result.redaction.removed || []).map((r) => [r.type, r.count]));
+  for (const [type, n] of Object.entries(m.redactionExpected)) if ((m.redactionFound[type] || 0) < n) m.errors.push(`удалено ${type}: ${m.redactionFound[type] || 0} < ${n}`);
+  return m;
+}
+
+/** Сверка всех эталонов папки → { files, summary }. */
+export async function evaluateDir(dir = SAMPLES_DIR, opts = {}) {
+  const files = [];
+  for (const name of readdirSync(dir).filter((n) => n.endsWith('.truth.json')).sort()) {
+    const truth = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+    const path = join(dir, truth.file);
+    const t0 = Date.now();
+    const result = await importFile(path, { today: truth.today, password: truth.password, knownOps: truth.knownOps, ...opts });
+    const ms = Date.now() - t0;
+    files.push({ ...evaluateResult(result, truth), ms, layout: result.statement.layout });
+  }
+  const pos = files.filter((f) => f.expectedOk);
+  const neg = files.filter((f) => !f.expectedOk);
+  const sum = (k) => pos.reduce((s, f) => s + (f[k] || 0), 0);
+  const summary = {
+    files: files.length,
+    positive: pos.length,
+    negative: neg.length,
+    operations: sum('truthOps'),
+    parsed: sum('parsedOps'),
+    matched: sum('matched'),
+    wrongSign: sum('wrongSign'),
+    recall: sum('truthOps') ? sum('matched') / sum('truthOps') : 1,
+    precision: sum('parsedOps') ? sum('matched') / sum('parsedOps') : 1,
+    typeAccuracy: sum('typeN') ? sum('typeOk') / sum('typeN') : null,
+    categoryAccuracy: sum('catN') ? sum('catOk') / sum('catN') : null,
+    counterpartyAccuracy: sum('cpN') ? sum('cpOk') / sum('cpN') : null,
+    recurring: `${sum('recurringFound')}/${sum('recurringExpected')}`,
+    negativesCorrect: `${neg.filter((f) => f.errorMatch).length}/${neg.length}`,
+    filesWithoutErrors: `${files.filter((f) => !f.errors.length).length}/${files.length}`,
+    piiLeaks: files.reduce((s, f) => s + f.piiLeaks.length, 0),
+    msTotal: files.reduce((s, f) => s + f.ms, 0),
+  };
+  return { files, summary };
+}
+
+// ---------------------------------------------------------------------
+// Командная строка
+// ---------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const a = { files: [], pretty: false, summary: false, eval: false };
+  for (let i = 0; i < argv.length; i++) {
+    const v = argv[i];
+    if (v === '--pretty') a.pretty = true;
+    else if (v === '--summary') a.summary = true;
+    else if (v === '--eval') a.eval = true;
+    else if (v === '--today') a.today = argv[++i];
+    else if (v === '--password') a.password = argv[++i];
+    else if (v === '--known') a.known = argv[++i];
+    else if (v === '--out') a.out = argv[++i];
+    else if (v === '--help' || v === '-h') a.help = true;
+    else a.files.push(v);
+  }
+  return a;
+}
+
+const HELP = `Импорт выписок: файл → JSON без персональных данных.
+  node tools/statement-cli.mjs <файл|папка>… [--today ГГГГ-ММ-ДД] [--password …] [--known data/mock-bank-api.json]
+                               [--pretty] [--summary] [--out <папка>]
+  node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json (по умолчанию app/samples/statements)`;
+
+function expand(paths) {
+  const out = [];
+  for (const p of paths) {
+    if (existsSync(p) && statSync(p).isDirectory()) {
+      for (const n of readdirSync(p).sort()) if (/\.(pdf|csv|txt)$/i.test(n)) out.push(join(p, n));
+    } else out.push(p);
+  }
+  return out;
+}
+
+function shortSummary(name, r) {
+  if (!r.ok) return `${name}: ошибка ${r.error.code} — ${r.error.message}`;
+  const red = r.redaction.removed.map((x) => `${x.type} ${x.count}`).join(', ') || 'нет';
+  return `${name}: ${r.statement.layout}, ${r.statement.periodFrom}…${r.statement.periodTo}, операций ${r.checks.rowsParsed} (пропущено ${r.checks.rowsSkipped}), `
+    + `поступления ${r.checks.incomeTotal}, списания ${r.checks.expenseTotal}, итоги ${r.checks.totalsMatch}, цепочка ${r.checks.balanceChain}, `
+    + `регулярных ${r.recurring.length}, удалено ПДн ${r.redaction.total} (${red})`;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help || (!args.eval && !args.files.length)) { console.log(HELP); return args.help ? 0 : 2; }
+  if (args.eval) {
+    const dir = args.files[0] ? resolve(args.files[0]) : SAMPLES_DIR;
+    const { files, summary } = await evaluateDir(dir);
+    if (args.summary) {
+      for (const f of files) console.log(`${f.errors.length ? '✗' : '✓'} ${f.file} — ${f.expectedOk ? `${f.matched}/${f.truthOps} операций` : `ошибка ${f.errorCode}`}${f.errors.length ? `: ${f.errors.join('; ')}` : ''}`);
+      console.log(JSON.stringify(summary, null, 2));
+    } else {
+      console.log(JSON.stringify({ summary, files }, null, args.pretty ? 2 : 0));
+    }
+    return files.every((f) => !f.errors.length && !f.piiLeaks.length) ? 0 : 1;
+  }
+  let knownOps;
+  if (args.known) {
+    const k = JSON.parse(readFileSync(args.known, 'utf8'));
+    knownOps = Array.isArray(k) ? k : k.transactions;
+  }
+  const list = expand(args.files);
+  if (args.out) mkdirSync(args.out, { recursive: true });
+  let code = 0;
+  for (const file of list) {
+    const r = await importFile(file, { today: args.today, password: args.password, knownOps });
+    if (!r.ok) code = 1;
+    const json = JSON.stringify(r, null, args.pretty ? 2 : 0);
+    if (args.out) writeFileSync(join(args.out, `${basename(file).replace(/\.[^.]+$/, '')}.json`), `${json}\n`);
+    if (args.summary || args.out) console.log(shortSummary(basename(file), r));
+    else console.log(json);
+  }
+  return code;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().then((code) => { process.exitCode = code; }, (e) => { console.error(`statement-cli: ${e && e.message}`); process.exitCode = 1; });
+}

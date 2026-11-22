@@ -1,0 +1,118 @@
+{
+ "file": "export-cp1251.csv",
+ "title": "CSV в кодировке Windows-1251: запятая, кавычки, колонки «Приход» и «Расход», остаток, строка «Итого»",
+ "today": "2026-10-11",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-10-01",
+  "periodTo": "2026-10-09"
+ },
+ "totals": {
+  "totalsMatch": true,
+  "income": 41000,
+  "expense": 15916.75
+ },
+ "operations": [
+  {
+   "date": "2026-10-01",
+   "amount": 41000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Вектор Плюс»"
+  },
+  {
+   "date": "2026-10-01",
+   "amount": -1543.2,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-10-02",
+   "amount": -410,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-10-03",
+   "amount": -1100,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Метро и автобусы: пополнение проездного"
+  },
+  {
+   "date": "2026-10-04",
+   "amount": -4590,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-10-05",
+   "amount": -372.55,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-10-06",
+   "amount": -2211,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-10-07",
+   "amount": -890,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-10-08",
+   "amount": -1800,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-10-09",
+   "amount": -2000,
+   "type": "cash",
+   "category": "cash",
+   "counterparty": "Снятие наличных"
+  },
+  {
+   "date": "2026-10-09",
+   "amount": -1000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  }
+ ],
+ "recurring": [],
+ "redaction": {
+  "person_name": 1,
+  "phone": 1
+ },
+ "pii": [
+  {
+   "type": "person_name",
+   "value": "Смолина Т. А.",
+   "tokens": [
+    "смолин"
+   ]
+  },
+  {
+   "type": "phone",
+   "value": "8-999-000-12-34"
+  }
+ ],
+ "keep": [
+  "ООО «Вектор Плюс»",
+  "Магазин обуви «Шаг»"
+ ]
+}

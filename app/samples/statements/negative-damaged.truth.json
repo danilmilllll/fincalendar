@@ -1,0 +1,14 @@
+{
+ "file": "negative-damaged.pdf",
+ "title": "Повреждённый PDF: файл обрезан",
+ "expect": {
+  "ok": false,
+  "error": "not_supported"
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Ким Даниил Олегович"
+  }
+ ]
+}

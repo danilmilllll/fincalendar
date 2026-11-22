@@ -1,0 +1,255 @@
+{
+ "file": "layout-date-groups.pdf",
+ "title": "Даты заголовками групп, у операций только время, «+» у поступлений, новые операции сверху",
+ "today": "2026-10-11",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-09-01",
+  "periodTo": "2026-09-30",
+  "accountMask": "••7788"
+ },
+ "totals": {
+  "income": 103200,
+  "expense": 43919.08
+ },
+ "operations": [
+  {
+   "date": "2026-09-01",
+   "amount": -1534.41,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-02",
+   "amount": -2146.17,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-03",
+   "amount": -1736.61,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-04",
+   "amount": -1427.85,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-06",
+   "amount": -1650.45,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-07",
+   "amount": -1100,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Метро и автобусы: пополнение проездного"
+  },
+  {
+   "date": "2026-09-08",
+   "amount": -1312.79,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-10",
+   "amount": 61200,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Лесной проект»"
+  },
+  {
+   "date": "2026-09-10",
+   "amount": -1696.34,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-11",
+   "amount": -886.96,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -250.44,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": 2000,
+   "type": "transfer",
+   "category": "income",
+   "counterparty": "Перевод от физлица"
+  },
+  {
+   "date": "2026-09-14",
+   "amount": -10000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод между своими счетами"
+  },
+  {
+   "date": "2026-09-14",
+   "amount": -1944.92,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-15",
+   "amount": -2219.54,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-16",
+   "amount": -2016.61,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-18",
+   "amount": -1100,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Метро и автобусы: пополнение проездного"
+  },
+  {
+   "date": "2026-09-19",
+   "amount": -911.9,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-20",
+   "amount": -2576.47,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-20",
+   "amount": -1500,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-09-22",
+   "amount": -1027.3,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-23",
+   "amount": -2028.53,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-24",
+   "amount": -913.87,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-25",
+   "amount": 40000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Лесной проект»"
+  },
+  {
+   "date": "2026-09-26",
+   "amount": -1753.09,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-27",
+   "amount": -1084.83,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-28",
+   "amount": -1100,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Метро и автобусы: пополнение проездного"
+  }
+ ],
+ "recurring": [],
+ "redaction": {
+  "fio": 3,
+  "card": 1,
+  "phone": 1
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Семёнов Пётр Ильич",
+   "tokens": [
+    "семенов",
+    "семёнов"
+   ]
+  },
+  {
+   "type": "fio",
+   "value": "SEMENOV PETR",
+   "tokens": [
+    "semenov"
+   ]
+  },
+  {
+   "type": "phone",
+   "value": "+7 916 123-45-67"
+  },
+  {
+   "type": "person_name",
+   "value": "Кузьмина Ольга Петровна",
+   "tokens": [
+    "кузьмин",
+    "петровн"
+   ]
+  },
+  {
+   "type": "person_name",
+   "value": "Белова-Сафина Е.Р.",
+   "tokens": [
+    "сафина"
+   ]
+  }
+ ],
+ "keep": [
+  "ООО «Лесной проект»",
+  "Кофейня «Ветка»",
+  "Пекарня «Тёплый хлеб»"
+ ]
+}

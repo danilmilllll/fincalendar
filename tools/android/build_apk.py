@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Сборка APK Финкалендаря: веб-часть → Gradle → release/ → проверка APK.
+
+  python tools/android/build_apk.py                     # release, подпись демо-ключом → release/Finkalendar-3.0.0.apk
+  python tools/android/build_apk.py --debug             # отладочная сборка ru.kaizen.fincalendar.debug
+  python tools/android/build_apk.py --skip-web-build    # не пересобирать app/index.html, взять текущий файл
+  python tools/android/build_apk.py --clean             # собрать с нуля (после переименования папок ресурсов)
+  python tools/android/build_apk.py --verify-only       # только проверить release/Finkalendar-3.0.0.apk
+  python tools/android/build_apk.py --verify-only путь/к/файлу.apk
+
+Шаги:
+  1. node app/build.mjs — сборка веб-части app/index.html (пропуск: --skip-web-build);
+  2. Gradle :app:assembleRelease (или assembleDebug): задача copyWebApp кладёт app/index.html в assets/www;
+  3. копия в release/Finkalendar-3.0.0.apk и файл контрольной суммы release/Finkalendar-3.0.0.apk.sha256;
+  4. проверка APK: пакет, версия, minSdk/targetSdk, ни одного разрешения, allowBackup=false,
+     usesCleartextTraffic=false, наружу открыта только главная activity; подпись (apksigner) и отпечаток
+     демо-ключа; выравнивание (zipalign); assets/www/index.html совпадает с app/index.html; мост FinNative в коде.
+
+Инструменты ищутся по порядку: ключи --java-home/--sdk-dir → android/.toolchain/android-toolchain.json
+(пишет setup_toolchain.py) → переменные JAVA_HOME и ANDROID_HOME → стандартные папки установки.
+Gradle: установленный Gradle 8.7, иначе обёртка android/gradlew (--use-wrapper — только обёртка).
+Продакшен-подпись: переменные FINCAL_RELEASE_KEYSTORE, FINCAL_RELEASE_STORE_PASSWORD, FINCAL_RELEASE_KEY_ALIAS,
+FINCAL_RELEASE_KEY_PASSWORD (см. docs/tech/android.md).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+ANDROID = ROOT / "android"
+WEB_APP = ROOT / "app" / "index.html"
+RELEASE_DIR = ROOT / "release"
+DEFAULT_STATE_DIR = ANDROID / ".toolchain"
+DEMO_FINGERPRINT = ANDROID / "keystore" / "fincalendar-demo.sha256"
+PACKAGE = "ru.kaizen.fincalendar"
+VERSION = "3.0.0"
+VERSION_CODE = "30000"
+GRADLE_VERSION = "8.7"
+BUILD_TOOLS = "34.0.0"
+PLATFORM = "android-34"
+EXE = ".exe" if os.name == "nt" else ""
+BAT = ".bat" if os.name == "nt" else ""
+HOME = pathlib.Path.home()
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import check_shell  # noqa: E402 — правила manifest общие со статической проверкой
+
+
+def log(message: str) -> None:
+    print(time.strftime("%H:%M:%S"), message, flush=True)
+
+
+def fail(message: str, code: int = 1):
+    print(f"ошибка: {message}", file=sys.stderr, flush=True)
+    raise SystemExit(code)
+
+
+def sha256(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# ----------------------------------------------------------------------------------------------
+# Инструменты
+# ----------------------------------------------------------------------------------------------
+
+def load_state(state_dir: pathlib.Path) -> dict:
+    path = state_dir / "android-toolchain.json"
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        log(f"не удалось прочитать {path}, ищу инструменты в окружении")
+        return {}
+
+
+def java_major(java_home: pathlib.Path) -> int | None:
+    java = java_home / "bin" / ("java" + EXE)
+    if not java.exists():
+        return None
+    try:
+        r = subprocess.run([str(java), "-version"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r'version "(?:1\.)?(\d+)', r.stderr + r.stdout)
+    return int(m.group(1)) if m else None
+
+
+def pick_java(args, state: dict) -> pathlib.Path:
+    candidates = [args.java_home, state.get("java_home"), os.environ.get("JAVA_HOME"), HOME / ".jdks" / "temurin-17"]
+    seen = []
+    for c in candidates:
+        if not c:
+            continue
+        path = pathlib.Path(c)
+        major = java_major(path)
+        seen.append(f"{path} ({'нет java' if major is None else 'Java ' + str(major)})")
+        if major is not None and 17 <= major <= 21:
+            if major != 17:
+                log(f"внимание: Java {major}; сборка проверялась на JDK 17")
+            return path
+    fail("не найден JDK 17. Установите его командой python tools/android/setup_toolchain.py или укажите --java-home. "
+         "Проверено: " + "; ".join(seen or ["ничего"]))
+
+
+def pick_sdk(args, state: dict) -> pathlib.Path:
+    candidates = [args.sdk_dir, state.get("android_sdk_root"), os.environ.get("ANDROID_HOME"),
+                  os.environ.get("ANDROID_SDK_ROOT"), HOME / "Android" / "Sdk"]
+    if os.environ.get("LOCALAPPDATA"):
+        candidates.append(pathlib.Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk")
+    candidates.append(HOME / "Library" / "Android" / "sdk")
+    for c in candidates:
+        if not c:
+            continue
+        path = pathlib.Path(c)
+        if (path / "platforms" / PLATFORM / "android.jar").exists() and (path / "build-tools" / BUILD_TOOLS).exists():
+            return path
+    fail(f"не найден Android SDK с {PLATFORM} и build-tools {BUILD_TOOLS}. "
+         "Установите их командой python tools/android/setup_toolchain.py или укажите --sdk-dir")
+
+
+def gradle_version_of(launcher: pathlib.Path, env: dict) -> str | None:
+    lib = launcher.resolve().parent.parent / "lib"
+    if (lib / f"gradle-launcher-{GRADLE_VERSION}.jar").exists():
+        return GRADLE_VERSION
+    try:
+        r = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=env, timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"^Gradle (\S+)", r.stdout, re.M)
+    return m.group(1) if m else None
+
+
+def pick_gradle(args, state: dict, env: dict) -> list[str]:
+    wrapper = ANDROID / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    if not args.use_wrapper:
+        candidates = [state.get("gradle_bin"), HOME / "Android" / "gradle" / f"gradle-{GRADLE_VERSION}" / "bin" / ("gradle" + BAT),
+                      shutil.which("gradle")]
+        for c in candidates:
+            if c and pathlib.Path(c).exists():
+                version = gradle_version_of(pathlib.Path(c), env)
+                if version == GRADLE_VERSION:
+                    return [str(c)]
+                log(f"пропускаю Gradle {version or '?'} ({c}): нужен {GRADLE_VERSION}")
+        if args.no_wrapper:
+            fail(f"не найден Gradle {GRADLE_VERSION}; уберите --no-wrapper, чтобы собрать обёрткой android/gradlew")
+    if not wrapper.exists():
+        fail("нет обёртки android/gradlew и установленного Gradle 8.7: запустите python tools/android/setup_toolchain.py")
+    if os.name != "nt":
+        return ["sh", str(wrapper)]  # sh: не зависит от бита исполнения после git clone
+    return [str(wrapper)]
+
+
+def tool_env(java_home: pathlib.Path, sdk: pathlib.Path) -> dict:
+    env = dict(os.environ)
+    env["JAVA_HOME"] = str(java_home)
+    env["ANDROID_HOME"] = str(sdk)
+    env["ANDROID_SDK_ROOT"] = str(sdk)
+    env["PATH"] = str(java_home / "bin") + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def run(cmd: list[str], env: dict, cwd: pathlib.Path) -> None:
+    log("запуск: " + " ".join(cmd))
+    try:
+        result = subprocess.run(cmd, env=env, cwd=cwd)
+    except OSError as e:
+        fail(f"не удалось запустить {cmd[0]}: {e}")
+    if result.returncode != 0:
+        fail(f"команда завершилась с кодом {result.returncode}: {' '.join(cmd)}")
+
+
+def capture(cmd: list[str], env: dict) -> tuple[int, str]:
+    try:
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+    return r.returncode, r.stdout + r.stderr
+
+
+# ----------------------------------------------------------------------------------------------
+# Проверка APK
+# ----------------------------------------------------------------------------------------------
+
+class Checks:
+    def __init__(self) -> None:
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+
+    def ok(self, cond: bool, message: str, warn: bool = False) -> bool:
+        print(f"  [{'ok' if cond else ('??' if warn else '!!')}] {message}", flush=True)
+        if not cond:
+            (self.warnings if warn else self.errors).append(message)
+        return cond
+
+
+def parse_xmltree(text: str) -> list[dict]:
+    """Разбор вывода aapt2 dump xmltree: список элементов {tag, depth, attrs, parent}."""
+    elements: list[dict] = []
+    stack: list[dict] = []
+    for line in text.splitlines():
+        m = re.match(r"^(\s*)E: (\S+)", line)
+        if m:
+            depth = len(m.group(1))
+            while stack and stack[-1]["depth"] >= depth:
+                stack.pop()
+            el = {"tag": m.group(2), "depth": depth, "attrs": {}, "parent": stack[-1] if stack else None}
+            elements.append(el)
+            stack.append(el)
+            continue
+        m = re.match(r"^\s*A: (?:http://schemas\.android\.com/apk/res/android:)?([\w:]+)(?:\(0x[0-9a-f]+\))?=(.*)$", line)
+        if m and stack:
+            value = m.group(2).strip()
+            value = re.sub(r'\s*\(Raw: .*\)$', "", value)
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+            stack[-1]["attrs"][m.group(1)] = value
+    return elements
+
+
+def verify_apk(apk: pathlib.Path, sdk: pathlib.Path, env: dict, debug: bool, expect_demo_key: bool,
+               compare_web: bool) -> Checks:
+    checks = Checks()
+    build_tools = sdk / "build-tools" / BUILD_TOOLS
+    aapt2 = build_tools / ("aapt2" + EXE)
+    apksigner = build_tools / ("apksigner" + BAT)
+    zipalign = build_tools / ("zipalign" + EXE)
+    package = PACKAGE + (".debug" if debug else "")
+    print(f"Проверка {apk} ({apk.stat().st_size / 1e6:.2f} МБ, SHA-256 {sha256(apk)})")
+
+    # Содержимое архива
+    with zipfile.ZipFile(apk) as z:
+        names = set(z.namelist())
+        checks.ok({"AndroidManifest.xml", "classes.dex", "resources.arsc", "assets/www/index.html"} <= names,
+                  "в APK есть manifest, код, ресурсы и веб-часть assets/www/index.html")
+        checks.ok(not any(n.startswith("lib/") for n in names), "нет нативных библиотек (lib/)")
+        web = z.read("assets/www/index.html") if "assets/www/index.html" in names else b""
+        dex = b"".join(z.read(n) for n in names if re.fullmatch(r"classes\d*\.dex", n))
+    checks.ok(len(web) > 10_000 and b"<html" in web[:4096].lower(), f"веб-часть в APK: {len(web)} байт")
+    if WEB_APP.exists():
+        same = hashlib.sha256(web).hexdigest() == sha256(WEB_APP)
+        checks.ok(same, "assets/www/index.html совпадает с app/index.html" if same else
+                  "assets/www/index.html отличается от текущего app/index.html (APK собран из другой версии)",
+                  warn=not compare_web)
+    for needle, what in [(b"Lru/kaizen/fincalendar/NativeBridge;", "класс моста NativeBridge"),
+                         (b"Landroid/webkit/JavascriptInterface;", "аннотации @JavascriptInterface"),
+                         (b"openBankApps", "метод openBankApps"), (b"FinNative", "имя объекта FinNative"),
+                         (b"appassets.androidplatform.net", "адрес страницы оболочки")]:
+        checks.ok(needle in dex, f"в коде приложения (classes.dex): {what}")
+
+    # Пакет и manifest
+    code, badging = capture([str(aapt2), "dump", "badging", str(apk)], env)
+    if checks.ok(code == 0, "aapt2 dump badging"):
+        m = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
+        checks.ok(bool(m) and m.group(1) == package, f"пакет {package}")
+        checks.ok(bool(m) and m.group(2) == VERSION_CODE and m.group(3).startswith(VERSION),
+                  f"версия {VERSION} (код {VERSION_CODE}): {m.group(3) if m else '?'}")
+        checks.ok("sdkVersion:'26'" in badging and "targetSdkVersion:'34'" in badging, "minSdk 26, targetSdk 34")
+        checks.ok("application-label:'Финкалендарь'" in badging, "название «Финкалендарь»")
+        perms = re.findall(r"uses-permission(?:-sdk-23)?: name='([^']+)'", badging)
+        checks.ok(not perms, "ни одного разрешения (нет INTERNET)" if not perms else f"разрешения: {perms}")
+        checks.ok(("application-debuggable" in badging) == debug,
+                  "отладка в release выключена" if not debug else "отладочная сборка помечена debuggable")
+    code, tree_text = capture([str(aapt2), "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk)], env)
+    if checks.ok(code == 0, "aapt2 dump xmltree AndroidManifest.xml"):
+        elements = parse_xmltree(tree_text)
+        app = next((e for e in elements if e["tag"] == "application"), None)
+        attrs = app["attrs"] if app else {}
+        checks.ok(attrs.get("allowBackup") == "false", "allowBackup=false")
+        checks.ok(attrs.get("usesCleartextTraffic") == "false", "usesCleartextTraffic=false")
+        checks.ok("dataExtractionRules" in attrs, "правила dataExtractionRules (Android 12+: без резервных копий и переноса)")
+        components = [e for e in elements if e["tag"] in ("activity", "activity-alias", "service", "receiver", "provider")]
+        exported = [e["attrs"].get("name") for e in components if e["attrs"].get("exported") == "true"]
+        checks.ok(exported == [PACKAGE + ".MainActivity"], f"наружу открыта только MainActivity: {exported}")
+        checks.ok(not any(e["tag"] in ("service", "receiver", "provider") for e in components),
+                  "нет служб, приёмников и провайдеров данных")
+        mimes = {e["attrs"].get("mimeType") for e in elements if e["tag"] == "data" and e["attrs"].get("mimeType")}
+        checks.ok(mimes == check_shell.STATEMENT_TYPES, f"приём выписок: {sorted(mimes)}")
+        actions = {e["attrs"].get("name") for e in elements if e["tag"] == "action"}
+        checks.ok({"android.intent.action.SEND", "android.intent.action.VIEW", "android.intent.action.MAIN"} <= actions,
+                  "фильтры MAIN, SEND и VIEW")
+
+    # Подпись и выравнивание
+    code, signer = capture([str(apksigner), "verify", "--verbose", "--print-certs", str(apk)], env)
+    checks.ok(code == 0 and "Verified using v2 scheme (APK Signature Scheme v2): true" in signer,
+              "подпись APK Signature Scheme v2 проверена (apksigner)")
+    m = re.search(r"Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})", signer)
+    digest = m.group(1) if m else "?"
+    demo = DEMO_FINGERPRINT.read_text(encoding="utf-8").split()[0] if DEMO_FINGERPRINT.exists() else ""
+    if debug:
+        checks.ok(bool(m), f"отладочная подпись: {digest}")
+    elif expect_demo_key:
+        checks.ok(digest == demo, f"подписан демо-ключом android/keystore/fincalendar-demo.p12: {digest}")
+    else:
+        checks.ok(bool(m) and digest != demo, f"подписан продакшен-ключом: {digest}")
+    dn = re.search(r"Signer #1 certificate DN: (.+)", signer)
+    checks.ok(not debug and bool(dn) and "Android Debug" not in dn.group(1) or debug,
+              f"сертификат: {dn.group(1).strip() if dn else '?'}")
+    code, _ = capture([str(zipalign), "-c", "-p", "4", str(apk)], env)
+    checks.ok(code == 0, "zipalign: архив выровнен")
+    return checks
+
+
+def find_merged_manifest(variant: str) -> pathlib.Path | None:
+    base = ANDROID / "app" / "build" / "intermediates"
+    for folder in ("merged_manifests", "merged_manifest", "packaged_manifests"):
+        found = sorted((base / folder / variant).rglob("AndroidManifest.xml")) if (base / folder / variant).exists() else []
+        if found:
+            return found[0]
+    return None
+
+
+# ----------------------------------------------------------------------------------------------
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Сборка и проверка APK Финкалендаря.")
+    parser.add_argument("--debug", action="store_true", help="отладочная сборка (assembleDebug)")
+    parser.add_argument("--skip-web-build", action="store_true", help="не запускать node app/build.mjs")
+    parser.add_argument("--use-wrapper", action="store_true", help="собирать только обёрткой android/gradlew")
+    parser.add_argument("--no-wrapper", action="store_true", help="собирать только установленным Gradle 8.7")
+    parser.add_argument("--secure-screen", action="store_true", help="запрет снимков и записи экрана (FLAG_SECURE)")
+    parser.add_argument("--clean", action="store_true",
+                        help="очистить результаты прошлой сборки (нужно после переименования папок ресурсов)")
+    parser.add_argument("--verify-only", nargs="?", const="", metavar="APK", help="только проверить готовый APK")
+    parser.add_argument("--java-home", type=pathlib.Path, help="папка JDK 17")
+    parser.add_argument("--sdk-dir", type=pathlib.Path, help="папка Android SDK")
+    parser.add_argument("--state-dir", type=pathlib.Path,
+                        default=pathlib.Path(os.environ.get("FINCAL_STATE_DIR") or DEFAULT_STATE_DIR),
+                        help="папка с android-toolchain.json (по умолчанию android/.toolchain)")
+    parser.add_argument("--out", type=pathlib.Path, default=RELEASE_DIR, help="куда положить APK (по умолчанию release/)")
+    parser.add_argument("--gradle-arg", action="append", default=[], help="дополнительный аргумент Gradle (можно несколько)")
+    args = parser.parse_args()
+    if args.use_wrapper and args.no_wrapper:
+        fail("--use-wrapper и --no-wrapper вместе не используются")
+
+    state = load_state(args.state_dir.expanduser().resolve())
+    java_home = pick_java(args, state)
+    sdk = pick_sdk(args, state)
+    env = tool_env(java_home, sdk)
+    variant = "debug" if args.debug else "release"
+    name = f"Finkalendar-{VERSION}{'-debug' if args.debug else ''}.apk"
+    production = bool(os.environ.get("FINCAL_RELEASE_KEYSTORE")) and not args.debug
+    log(f"JDK: {java_home}; Android SDK: {sdk}")
+
+    if args.verify_only is not None:
+        apk = pathlib.Path(args.verify_only) if args.verify_only else args.out / name
+        if not apk.exists():
+            fail(f"нет файла {apk}")
+        checks = verify_apk(apk.resolve(), sdk, env, args.debug, not production, compare_web=False)
+    else:
+        if not args.skip_web_build:
+            node = shutil.which("node")
+            if not node:
+                fail("не найден Node.js 18+ для сборки app/index.html; установите его или запустите с --skip-web-build")
+            run([node, str(ROOT / "app" / "build.mjs")], env, ROOT)
+        if not WEB_APP.exists() or WEB_APP.stat().st_size == 0:
+            fail("нет app/index.html: соберите веб-часть командой node app/build.mjs")
+        log(f"веб-часть: app/index.html, {WEB_APP.stat().st_size} байт, SHA-256 {sha256(WEB_APP)}")
+        gradle = pick_gradle(args, state, env)
+        task = f":app:assemble{variant.capitalize()}"
+        extra = list(args.gradle_arg) + (["-Pfincal.secureScreen=true"] if args.secure_screen else [])
+        run(gradle + ["--no-daemon", "--console=plain"] + (["clean"] if args.clean else []) + [task] + extra, env, ANDROID)
+        built = ANDROID / "app" / "build" / "outputs" / "apk" / variant / f"app-{variant}.apk"
+        if not built.exists():
+            fail(f"Gradle не создал {built}")
+        args.out.mkdir(parents=True, exist_ok=True)
+        apk = args.out / name
+        shutil.copyfile(built, apk)
+        (args.out / (name + ".sha256")).write_text(f"{sha256(apk)}  {name}\n", encoding="utf-8")
+        log(f"APK: {apk}")
+        checks = verify_apk(apk, sdk, env, args.debug, not production, compare_web=True)
+        merged = find_merged_manifest(variant)
+        if merged:
+            report = check_shell.Report()
+            check_shell.check_manifest(report, ET.parse(merged), "итоговый manifest", merged=True, release=not args.debug,
+                                       package=PACKAGE + (".debug" if args.debug else ""))
+            checks.ok(not report.errors, f"итоговый manifest сборки по правилам check_shell.py ({report.passed} проверок)"
+                      + ("" if not report.errors else ": " + "; ".join(report.errors)))
+        else:
+            checks.ok(False, "итоговый manifest сборки не найден — проверен только manifest из APK", warn=True)
+
+    print(f"Итог: ошибок {len(checks.errors)}, предупреждений {len(checks.warnings)}")
+    return 1 if checks.errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

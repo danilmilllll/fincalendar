@@ -1,0 +1,6 @@
+# Скрипты обёртки Gradle: gradlew — с переводами строк LF (запуск в Linux и macOS), gradlew.bat — CRLF
+gradlew text eol=lf
+*.bat text eol=crlf
+# Двоичные файлы: обёртка Gradle и демо-ключ подписи
+*.jar binary
+*.p12 binary

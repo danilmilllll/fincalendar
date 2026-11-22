@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Тема без панели действий: экран целиком занимает веб-часть. Системные диалоги — в светлой теме устройства. -->
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/fc_bg</item>
+        <item name="android:colorPrimaryDark">@color/fc_bar_top</item>
+        <item name="android:colorAccent">@color/fc_accent</item>
+        <item name="android:windowBackground">@color/fc_bg</item>
+        <item name="android:statusBarColor">@color/fc_bar_top</item>
+        <item name="android:navigationBarColor">@color/fc_bar_bottom</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

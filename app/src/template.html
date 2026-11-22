@@ -2,16 +2,15 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="@CSP@">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="{{app.subtitle}}">
 <title>{{app.title}}&nbsp;— демо v2</title>
-<!-- Собрано demo/build.mjs из demo/model.js, demo/src/*, demo/copy.md и data/*.json. Не править вручную — правьте исходники и запустите «node demo/build.mjs». -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&amp;display=swap" rel="stylesheet">
+<!-- Собрано app/build.mjs из app/src/*, app/copy.md, data/*.json и app/vendor/*. Не править вручную — правьте исходники и запустите «npm run build». -->
 <script>window.__fcEvents = window.__fcEvents || [];</script>
 <style>
+/*@FONTS@*/
 /*@CSS@*/
 </style>
 </head>
@@ -51,6 +50,7 @@
 <script type="application/json" id="bank-api">@BANK_API@</script>
 <script type="application/json" id="calendar-2026">@CALENDAR@</script>
 <script type="application/json" id="copy-ru">@COPY@</script>
+<!--@VENDOR@-->
 <script type="module">/*@SCRIPT@*/</script>
 </body>
 </html>

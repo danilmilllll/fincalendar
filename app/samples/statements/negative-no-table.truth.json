@@ -1,0 +1,18 @@
+{
+ "file": "negative-no-table.pdf",
+ "title": "Справка об остатке: слова выписки есть, таблицы операций нет",
+ "expect": {
+  "ok": false,
+  "error": "no_table"
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Яковлева Нина Павловна"
+  },
+  {
+   "type": "account",
+   "value": "40817810000000007777"
+  }
+ ]
+}

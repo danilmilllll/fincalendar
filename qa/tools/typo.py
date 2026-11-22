@@ -3,22 +3,23 @@
   python -X utf8 qa/tools/typo.py --check        # отчёт по .md и .html
   python -X utf8 qa/tools/typo.py --fix          # правка .md (HTML только проверяется)
 
-Почему так: некоторые редакторы при сохранении заменяют U+00A0 обычным пробелом, поэтому в тексте
-стоят сущности &nbsp;. В .md они превращаются в настоящий U+00A0 (вне блоков кода и `кода`),
-и обычный пробел заменяется неразрывным: между цифрой и ₽ / %, внутри разрядов числа перед
-₽ / млн / млрд / трлн / тыс. В HTML правки делать нельзя вслепую (там код), поэтому для HTML
+Почему так: некоторые редакторы и инструменты записи теряют символ U+00A0, поэтому в .md неразрывный
+пробел пишется сущностью &nbsp; (правило проекта). --fix вне блоков кода и `кода` ставит &nbsp; вместо
+обычного пробела между цифрой и ₽ / %, внутри разрядов числа перед ₽ / млн / млрд / трлн / тыс;
+уже стоящие U+00A0 и &nbsp; не трогает. В HTML правки делать нельзя вслепую (там код), поэтому для HTML
 выводятся только места в видимом тексте, где перед ₽ стоит обычный пробел, и прямые кавычки.
 """
 import argparse, html, pathlib, re, sys
 from html.parser import HTMLParser
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-NB = " "
-MD_GLOBS = ["README.md", "docs/**/*.md", "research/**/*.md", "demo/**/*.md", "decks/**/*.md", "qa/**/*.md"]
-HTML_FILES = ["demo/index.html", "decks/product/index.html", "decks/evidence/index.html"]
+NB = "\u00a0"
+MD_GLOBS = ["README.md", "docs/**/*.md", "research/**/*.md", "app/**/*.md", "decks/**/*.md", "qa/**/*.md"]
+HTML_FILES = ["app/index.html", "decks/project/index.html", "decks/product/index.html", "decks/evidence/index.html"]
+NB_OUT = "&nbsp;"  # что ставит --fix в .md
 
 UNIT = r"(?:₽|руб|млн|млрд|трлн|тыс)"
-RE_GROUPS = re.compile(r"(?<![\d.,])\d{1,3}(?:[  ]\d{3})+(?=(?:,\d+)?[  ]?" + UNIT + ")")
+RE_GROUPS = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0]\d{3})+(?=(?:,\d+)?(?:[ \u00a0]|&nbsp;)?" + UNIT + ")")
 RE_RUB = re.compile(r"(\d|[−-]\d*|\})[ ](₽)")
 RE_PCT = re.compile(r"(\d)[ ](%)")
 RE_STRAIGHT = re.compile(r'"[А-Яа-яЁё][^"\n]{0,80}"')
@@ -34,10 +35,9 @@ def split_code(text):
 
 
 def fix_prose(s):
-    s = s.replace("&nbsp;", NB)
-    s = RE_GROUPS.sub(lambda m: m.group(0).replace(" ", NB), s)
-    s = RE_RUB.sub(lambda m: m.group(1) + NB + m.group(2), s)
-    s = RE_PCT.sub(lambda m: m.group(1) + NB + m.group(2), s)
+    s = RE_GROUPS.sub(lambda m: m.group(0).replace(" ", NB_OUT), s)
+    s = RE_RUB.sub(lambda m: m.group(1) + NB_OUT + m.group(2), s)
+    s = RE_PCT.sub(lambda m: m.group(1) + NB_OUT + m.group(2), s)
     return s
 
 
@@ -58,8 +58,6 @@ def check_md(p):
         for rx, name in ((RE_RUB, "обычный пробел перед ₽"), (RE_PCT, "обычный пробел перед %"), (RE_STRAIGHT, "прямые кавычки")):
             for m in rx.finditer(chunk):
                 issues.append(f"{name}: …{chunk[max(0, m.start() - 20):m.end() + 5].strip()}…")
-        if "&nbsp;" in chunk:
-            issues.append(f"сущностей &nbsp;: {chunk.count('&nbsp;')} (будут заменены на U+00A0)")
     return issues
 
 

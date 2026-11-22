@@ -1,0 +1,235 @@
+// =====================================================================
+// Импорт выписок: направление (поступление / списание), тип операции, контрагент, категория.
+// Направление: колонки «приход/расход» → знак суммы → режим документа (знак только у одной стороны)
+// → цепочка остатков → ключевые слова → по умолчанию списание (с низкой уверенностью).
+// Контрагент — без персональных данных (docs/security/pii-redaction-spec.md, раздел 6): переводы людям —
+// «Перевод физлицу» / «Перевод от физлица», организации и магазины — по названию.
+// =====================================================================
+
+import { cleanText, foldText, toKop, findDates } from './text.js';
+import { ORG_RE, hasOrganization, maskLast4 } from './pii.js';
+import { explainCategory } from '../categories.js';
+
+const NW = '(?<![а-яёa-z0-9])';
+const NWA = '(?![а-яёa-z0-9])';
+const INCOME_KW = /зачислени|поступлени|пополнени|возврат|перевод от|от отправител|входящ\S* перевод|заработн|зарплат|аванс|кешб[эе]к|кэшб[эе]к|cashback|бонус|начислени\S* процент|проценты на|выплат|пособи|пенси|стипенди|refund|внесени\S* налич|получен\S* перевод/;
+const EXPENSE_KW = /оплата|покупка|списани|сняти|выдач\S* налич|перевод (для|на|в|клиенту|физ|по номеру|с карты)|исходящ\S* перевод|комисси|плата за|погашени|платеж|оплачено|абонентск/;
+const CASH_OUT = /сняти\S* (наличн|в банкомат|со сч)|выдач\S* наличн|наличн\S* в банкомат|\batm\b|cash ?withdrawal/;
+const CASH_IN = /внесени\S* наличн|взнос наличн|пополнени\S* (через|в) банкомат|cash ?deposit/;
+const FEE = /комисси|плата за (обслуживание|уведомлени|смс|sms|пакет|выпуск|перевыпуск|информировани)|обслуживани\S* (карт|счет)|смс-информ|sms-информ|абонентск\S* плат\S* (за|банк)/;
+const REFUND = /возврат|отмена (покупки|операции|оплаты)|refund|chargeback|возмещени/;
+const CASHBACK = /кешб[эе]к|кэшб[эе]к|cashback|бонус|баллы|вознагражд/;
+const INTEREST = /процент\S* (на остаток|по вкладу|по счету|за пользование остатком)|начислени\S* процент|выплата процент|капитализац/;
+const OWN = /между (своими|собственными) счет|на свой счет|со своего|своего счета|своей карты|на свою карту|собственн\S* средств|перевод себе|между счетами клиента/;
+const LOAN = /погашени|кредитн\S* карт|по кредит|кредит\S* договор|задолженност|ипотек|рассрочк|микрозайм|займ|заём|минимальн\S* платеж/;
+const TRANSFER = new RegExp(`перевод|p2p|card2card|c2c|с карты на карту|по номеру телефона|${NW}сбп${NWA}|система быстрых платежей|отправител|получател`);
+const SALARY = /заработн|зарплат|аванс|оплата труда|оклад|премия|отпускн/;
+const BILL = new RegExp(`${NW}жку${NWA}|${NW}жкх${NWA}|коммунальн|квартплат|управляющ|еирц|электроэнерг|энергосбыт|водоканал|теплоснаб|газоснабж|капремонт|домофон|услуг\\S* связи|оператор связи|мобильн\\S* связ|интернет|телевидени|налог|штраф|госпошлин|обучени|образовани|детск\\S* сад|страхов|оплата услуг|по счету №|по квитанци`);
+const TELECOM = /услуг\S*\s+(?:мобильной\s+|сотовой\s+)?связи|оператор\S*\s+связи|мобильн\S*\s+связ|сотов\S*\s+связ/;
+const SHOP_WORDS = /кафе|ресторан|магазин|аптек|супермаркет/;
+
+const PREFIX_RE = /^(оплата товаров(\s+и|\/)?\s*услуг|оплата по qr-?коду|оплата qr|безналичная оплата|безналичн\S* покупк\S*|покупка товаров|оплата покупки|оплата|покупка|списание( средств)?|операция по карте|операция|retail|pos|card|платеж|платёж|возврат покупки|возврат|отмена покупки|в магазине)\s*[.:,\-–—]?\s*/i;
+const LETTER = 'A-Za-zА-Яа-яЁё';
+const NOISE_RES = Object.freeze([
+  /(?<![A-Za-z])mcc\s*[:№]?\s*\d{4}(?!\d)/gi,
+  /(код авторизации|авт\.?\s*код|код авт\.?|rrn|arn|референс|ref)\s*[:№]?\s*[\dA-Za-z]{4,}/gi,
+  /(по\s+)?карт[аеыу]?\s*(№\s*)?••\d{4}/gi,
+  /(по\s+)?сч[её]т[ау]?\s*(№\s*)?••\d{4}/gi,
+  /••\d{4}/g,
+  new RegExp(`(?<![\\d.,])\\d{1,3}(?:[  ]\\d{3})*(?:[.,]\\d{2})\\s*(?:RUB|USD|EUR|CNY|KZT|BYN|GBP|TRY|AED|₽|руб\\.?)(?![${LETTER}])`, 'gi'),
+  /(?<![А-Яа-яЁё])(г\.|город)\s*[А-ЯЁ][а-яё\-]+(?:[ \-][А-ЯЁ][а-яё\-]+)?/g,
+  new RegExp(`(?<![${LETTER}])(?:RUS|RU|РФ|Россия|Российская Федерация|MOSCOW|MOSKVA|SANKT[- ]PETERBURG|ST[- ]PETERSBURG|МОСКВА|САНКТ-ПЕТЕРБУРГ)(?![${LETTER}])`, 'gi'),
+  /(?<![\d.])\d{1,2}:\d{2}(:\d{2})?(?!\d)/g,
+  /(?<!\d)\d{6,}(?!\d)/g,
+]);
+
+/** Подписи контрагента без персональных данных (раздел 6 правил маскирования). */
+export const LABELS = Object.freeze({
+  pay: 'Оплата', income: 'Поступление', p2pIn: 'Перевод от физлица', p2pOut: 'Перевод физлицу', own: 'Перевод между своими счетами',
+  cashOut: 'Снятие наличных', cashIn: 'Внесение наличных', fee: 'Комиссия банка', refund: 'Возврат покупки', cashback: 'Кешбэк',
+  interest: 'Проценты на остаток', creditCard: 'Погашение кредитной карты', loan: 'Платёж по кредиту', telecom: 'Оплата услуг связи', salary: 'Зарплата',
+});
+
+/** Строка контрагента для интерфейса: без «<», «>», меток и управляющих символов, не длиннее 64 знаков. */
+export function safeCounterparty(s, fallback) {
+  let t = cleanText(String(s ?? '').replace(/[<>⟦⟧]/g, ' '));
+  if (t.length > 64) {
+    t = t.slice(0, 64);
+    const cut = t.lastIndexOf(' ');
+    if (cut > 40) t = t.slice(0, cut);
+    t = t.replace(/[\s,.;:\-–—«]+$/, '');
+    if ((t.match(/«/g) || []).length > (t.match(/»/g) || []).length) t = `${t.slice(0, 63)}»`;
+  }
+  return t || fallback || LABELS.pay;
+}
+
+/** Первая организация в тексте: «ООО «Студия Вектор»», «ООО Ромашка». */
+export function firstOrganization(text) {
+  ORG_RE.lastIndex = 0;
+  const m = ORG_RE.exec(String(text ?? ''));
+  ORG_RE.lastIndex = 0;
+  if (!m) return null;
+  const form = m[0].match(/^\S+/)[0];
+  if (m[1] != null) return cleanText(`${form} «${cleanText(m[1])}»`);
+  const name = stripNoise(m[2] || '');
+  return name ? cleanText(`${form} ${name}`) : null;
+}
+
+function stripNoise(s) {
+  let t = s;
+  for (const re of NOISE_RES) t = t.replace(re, ' ');
+  for (const d of findDates(t).reverse()) t = t.slice(0, d.index) + ' ' + t.slice(d.end);
+  return cleanText(t);
+}
+
+/** Описание покупки → название магазина (персональные данные redactor уже убрал). */
+function merchantName(desc) {
+  let s = stripNoise(desc);
+  for (let k = 0; k < 4; k++) {
+    const next = s.replace(PREFIX_RE, '');
+    if (next === s) break;
+    s = next;
+  }
+  const segs = s.split(/(?:\.\s+|;\s*|\s+\|\s+|\s+\/\s+|,\s+(?=[А-ЯЁA-Z]))/).map((x) => cleanText(x.replace(/^[\s.,:;\-–—]+|[\s.,:;\-–—]+$/g, ''))).filter((x) => /[А-Яа-яЁёA-Za-z]{2,}/.test(x));
+  const quoted = segs.find((x) => /[«"]/.test(x));
+  let pick = quoted || segs[0] || '';
+  // после названия в кавычках часто идут город и страна заглавными — отрезаем
+  pick = pick.replace(/»[\s\dA-ZА-ЯЁ.,\-]*$/, '»');
+  return cleanText(pick).replace(/[\s,.;:\-–—]+$/, '');
+}
+
+/**
+ * Строки таблицы → суммы со знаком. Возвращает { items: [{ row, kop, balanceKop, dirSource }], mode, newestFirst }.
+ * mode: 'in-out' | 'signed' | 'plus' | 'both' | 'unsigned'.
+ */
+export function resolveDirections(rows, hint) {
+  const inOut = rows.some((r) => (r.income && r.income.value > 0) || (r.expense && r.expense.value > 0));
+  const single = rows.filter((r) => r.amount && !(r.income && r.income.value > 0) && !(r.expense && r.expense.value > 0));
+  const neg = single.filter((r) => r.amount.sign < 0).length;
+  const pos = single.filter((r) => r.amount.sign > 0).length;
+  let mode = inOut ? 'in-out' : neg && pos ? 'both' : neg ? 'signed' : pos ? 'plus' : 'unsigned';
+  if (inOut && hint && hint.debitCredit) mode = 'in-out';
+  const items = rows.map((row) => {
+    let kop = null;
+    let dirSource = 'default';
+    const inc = row.income && row.income.value > 0 ? row.income : null;
+    const exp = row.expense && row.expense.value > 0 ? row.expense : null;
+    if (inc || exp) {
+      kop = (inc ? toKop(inc.value) : 0) - (exp ? toKop(exp.value) : 0);
+      dirSource = 'columns';
+    } else if (row.amount) {
+      const v = toKop(row.amount.value);
+      if (row.amount.sign < 0) { kop = -v; dirSource = 'sign'; } else if (row.amount.sign > 0) { kop = v; dirSource = 'sign'; } else if (mode === 'signed') { kop = v; dirSource = 'mode'; } else if (mode === 'plus') { kop = -v; dirSource = 'mode'; } else {
+        const f = foldText(`${row.description} ${row.extCategory}`);
+        const inK = INCOME_KW.test(f);
+        const exK = EXPENSE_KW.test(f);
+        if (inK && !exK) { kop = v; dirSource = 'keyword'; } else if (exK && !inK) { kop = -v; dirSource = 'keyword'; } else { kop = -v; dirSource = 'default'; }
+      }
+    }
+    const balanceKop = row.balance ? (row.balance.sign < 0 ? -toKop(row.balance.value) : toKop(row.balance.value)) : null;
+    return { row, kop, balanceKop, dirSource };
+  }).filter((x) => x.kop != null);
+  // порядок документа: новые сверху → разворачиваем в хронологический
+  let newestFirst = false;
+  if (items.length >= 2) {
+    const first = items[0].row.date;
+    const last = items[items.length - 1].row.date;
+    if (first > last) newestFirst = true;
+  }
+  if (newestFirst) items.reverse();
+  // цепочка остатков уточняет знак там, где он не задан явно
+  let prevBal = null;
+  let sinceKop = 0;
+  for (const it of items) {
+    if (it.balanceKop != null && prevBal != null) {
+      const diff = it.balanceKop - prevBal - sinceKop;
+      if (Math.abs(diff) === Math.abs(it.kop) && diff !== it.kop && it.dirSource !== 'columns' && it.dirSource !== 'sign') { it.kop = diff; it.dirSource = 'chain'; } else if (diff === it.kop) it.chainOk = true;
+    }
+    if (it.balanceKop != null) { prevBal = it.balanceKop; sinceKop = 0; } else sinceKop += it.kop;
+  }
+  return { items, mode, newestFirst };
+}
+
+/**
+ * Тип, контрагент и служебные признаки операции. redactor — из pii.js (описание уже без ПДн на выходе).
+ * → { type, counterparty, kind, mcc }; kind — для регулярных операций и подсчёта (own, loan, p2p_in, org…).
+ */
+export function classifyOperation(row, kop, redactor) {
+  const raw = cleanText(`${row.description}`);
+  const f = foldText(`${row.description} ${row.extCategory}`);
+  const income = kop > 0;
+  const transfer = TRANSFER.test(f) || /^переводы?$/.test(foldText(row.extCategory));
+  const red = redactor.redact(raw, { count: false, transfer });
+  const cleaned = redactor.cleanTail(red.text);
+  const ownByName = red.found.includes('fio');
+  const org = firstOrganization(cleaned);
+  const mccM = raw.match(/(?<![A-Za-z])mcc\s*[:№]?\s*(\d{4})(?!\d)/i);
+  const mcc = row.mcc != null ? row.mcc : mccM ? Number(mccM[1]) : null;
+  const card = (raw.match(/(?:кредитн\S*\s+карт\S*|карт\S*)\s*(?:№\s*)?((?:\d{4}[ \-]?){3}\d{4}|\d{4,6}[*xхX•·]+\d{4}|[*xхX•·]{1,}\s?\d{4}|••\d{4})/i) || [])[1];
+  const clean = (s) => redactor.cleanTail(redactor.redact(s, { count: false, transfer }).text);
+  let type;
+  let counterparty;
+  let kind = income ? 'income' : 'spend';
+  if (CASH_OUT.test(f) && !income) { type = 'cash'; counterparty = LABELS.cashOut; kind = 'cash'; } else if (CASH_IN.test(f) && income) { type = 'cash'; counterparty = LABELS.cashIn; kind = 'cash'; } else if (FEE.test(f) && !income && !LOAN.test(f)) {
+    type = 'fee';
+    kind = 'fee';
+    counterparty = LABELS.fee;
+  } else if (income && REFUND.test(f)) {
+    type = 'refund';
+    kind = 'refund';
+    const name = merchantName(clean(raw.replace(/возврат\S*(\s+(покупки|средств|оплаты|по операции))?\s*[:.\-–]?\s*/i, '')));
+    counterparty = name ? `Возврат: ${name}` : LABELS.refund;
+  } else if (income && CASHBACK.test(f)) { type = 'income'; counterparty = LABELS.cashback; kind = 'cashback'; } else if (income && INTEREST.test(f)) { type = 'income'; counterparty = LABELS.interest; kind = 'interest'; } else if (OWN.test(f) || (transfer && ownByName)) {
+    type = 'transfer';
+    counterparty = LABELS.own;
+    kind = 'own';
+  } else if (!income && LOAN.test(f)) {
+    type = 'payment';
+    kind = 'loan';
+    const mask = card ? maskLast4(card) : null;
+    counterparty = /карт/.test(f) ? `${LABELS.creditCard}${mask ? ` ${mask}` : ''}` : (org || LABELS.loan);
+  } else if (transfer) {
+    const ip = /(?<![А-Яа-яЁё])(ип|индивидуальн\S* предпринимател\S*)(?![А-Яа-яЁё])/i.test(raw);
+    if (hasOrganization(cleaned) && !ip) {
+      type = income ? 'income' : 'payment';
+      counterparty = org || merchantName(cleaned);
+      kind = income ? (SALARY.test(f) ? 'salary' : 'org') : 'org';
+    } else {
+      type = 'transfer';
+      counterparty = income ? LABELS.p2pIn : LABELS.p2pOut;
+      kind = income ? 'p2p_in' : 'p2p_out';
+    }
+  } else if (income) {
+    type = 'income';
+    if (org) { counterparty = org; kind = SALARY.test(f) ? 'salary' : 'org'; } else if (SALARY.test(f)) { counterparty = LABELS.salary; kind = 'salary'; } else { counterparty = merchantName(cleaned) || LABELS.income; kind = 'other_in'; }
+  } else if (BILL.test(f) && !SHOP_WORDS.test(f)) {
+    type = 'payment';
+    kind = 'bill';
+    counterparty = org || (TELECOM.test(f) ? LABELS.telecom : merchantName(cleaned)) || LABELS.pay;
+  } else {
+    type = 'card';
+    counterparty = org || merchantName(cleaned) || LABELS.pay;
+  }
+  const fallback = income ? LABELS.income : LABELS.pay;
+  counterparty = safeCounterparty(counterparty, fallback);
+  if (redactor.leaks(counterparty)) counterparty = fallback;
+  return { type, counterparty, kind, transfer, mcc: Number.isInteger(mcc) && mcc >= 0 && mcc <= 9999 ? mcc : null };
+}
+
+/** Категория операции выписки (правил клиента здесь нет — они применяются в интерфейсе через categorize). */
+export function categoryForStatement(op, row) {
+  return explainCategory({ amount: op.amount, type: op.type, counterparty: op.counterparty, mcc: op.mcc, note: `${row.description} ${row.extCategory}` }, []);
+}
+
+/** Уверенность разбора строки 0…1. */
+export function rowConfidence(item, row, cat) {
+  let c = 0.95;
+  if (item.dirSource === 'mode') c = 0.9;
+  if (item.dirSource === 'keyword') c = 0.75;
+  if (item.dirSource === 'default') c = 0.5;
+  if (item.chainOk || item.dirSource === 'chain') c = Math.min(1, c + 0.05);
+  if (!row.description) c -= 0.1;
+  if (row.loose) c -= 0.1;
+  if (cat && cat.source === 'default') c -= 0.05;
+  return Math.max(0, Math.min(1, Math.round(c * 100) / 100));
+}

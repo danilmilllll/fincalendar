@@ -1,4 +1,4 @@
-"""Сценарии приёмки HTML-демо Финкалендаря (docs/09-acceptance.md, раздел «Демо») в headless Chrome.
+"""Сценарии приёмки веб-приложения Финкалендаря (app/index.html, интерфейс MVP v2) в headless Chrome.
 
 Использует установленный Google Chrome через playwright (channel="chrome"), браузеры playwright не скачиваются.
 Запуск из корня репозитория:
@@ -6,21 +6,22 @@
   python -X utf8 qa/tools/demo_flows.py --no-shots # без скриншотов
 
 Печатает PASS/FAIL по каждому пункту и итог. Код возврата 1, если есть FAIL.
-Скриншоты (qa/screenshots/): demo-390x844.png, demo-1440x900.png, demo-390-offers.png, demo-390-day.png,
-demo-390-offer-sheet.png, demo-1440-api.png, demo-390-dec-gap.png (разрыв 20 декабря без вариантов),
-demo-390-savings-gap.png (копилка не по силам), demo-390-insurance-sheet.png (лист страховки),
-demo-390-savings-reduce.png (после «Откладывать по 500 ₽»: лимит без взноса в копилку).
+Приложение не делает ни одного сетевого запроса: любой запрос не к file:/data:/blob: — FAIL, как и нарушение CSP.
+Скриншоты (qa/screenshots/): app-390x844.png, app-1440x900.png, app-390-offers.png, app-390-day.png,
+app-390-offer-sheet.png, app-1440-api.png, app-390-dec-gap.png (разрыв 20 декабря без вариантов),
+app-390-savings-gap.png (копилка не по силам), app-390-insurance-sheet.png (лист страховки),
+app-390-savings-reduce.png (после «Откладывать по 500 ₽»: лимит без взноса в копилку).
 """
-import argparse, base64, json, pathlib, re, sys
+import argparse, base64, functools, http.server, json, pathlib, re, sys, threading
 
 from playwright.sync_api import sync_playwright
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from shoot import JS_DEMO_CHECKS, FONT_HOSTS  # те же проверки вёрстки, что и в shoot.py  # noqa: E402
+from shoot import JS_DEMO_CHECKS, JS_CSP_LISTENER, JS_FONTS, LOCAL_SCHEMES  # те же проверки, что и в shoot.py  # noqa: E402
 
-URL = (ROOT / "demo" / "index.html").resolve().as_uri()
+URL = (ROOT / "app" / "index.html").resolve().as_uri()
 SHOTS = ROOT / "qa" / "screenshots"
 RESULTS = []
 CONSOLE = []
@@ -32,12 +33,24 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'}  {name}{tail}", flush=True)
 
 
-def open_page(browser, w, h):
-    pg = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+def watch(pg, w, local=()):
+    """Ошибки консоли, внешние запросы (local — адреса локального сервера сценария) и нарушения CSP."""
+    pg.add_init_script(JS_CSP_LISTENER)
     pg.on("console", lambda m: CONSOLE.append(f"{w}: {m.type}: {m.text}") if m.type in ("error", "warning") else None)
     pg.on("pageerror", lambda e: CONSOLE.append(f"{w}: pageerror: {e}"))
-    pg.on("request", lambda r: (not r.url.startswith(("file:", "data:", "blob:", "about:")) and not r.url.startswith(FONT_HOSTS)) and CONSOLE.append(f"{w}: внешний запрос {r.url}"))
+    pg.on("request", lambda r: (not r.url.startswith(LOCAL_SCHEMES + tuple(local))) and CONSOLE.append(f"{w}: внешний запрос {r.url}"))
     return pg
+
+
+def csp_violations(pg):
+    """Нарушения CSP на странице (собирает JS_CSP_LISTENER); вызывать перед pg.close()."""
+    v = pg.evaluate("() => window.__cspViolations || []")
+    CONSOLE.extend(f"нарушение CSP: {x}" for x in v)
+    return v
+
+
+def open_page(browser, w, h):
+    return watch(browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1), w)
 
 
 def goto(pg, wait=True):
@@ -173,6 +186,71 @@ def contrast_check(pg, theme):
     return res
 
 
+# ---------- без сети: встроенный pdf.js, локальный сервер для проверки «как в оболочке» ----------
+def make_pdf():
+    """Небольшой PDF с текстовым слоем (base64) — проверка запуска pdf.js, не разбора выписок."""
+    try:
+        import pymupdf
+        doc = pymupdf.open()
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 100), "Statement 2026-10-11 income 58725.00 expense 45000.00", fontsize=11)
+        data = doc.tobytes()
+        doc.close()
+    except ImportError:  # без PyMuPDF — минимальный PDF вручную
+        nl = bytes([10])
+        body = b"BT /F1 11 Tf 72 742 Td (Statement 2026-10-11 income 58725.00 expense 45000.00) Tj ET"
+        objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>",
+                b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", b"<</Length %d>>stream" % len(body) + nl + body + nl + b"endstream"]
+        data, offs = b"%PDF-1.4" + nl, []
+        for i, o in enumerate(objs, 1):
+            offs.append(len(data))
+            data += b"%d 0 obj" % i + o + b"endobj" + nl
+        xref = len(data)
+        data += b"xref" + nl + b"0 %d" % (len(objs) + 1) + nl + b"0000000000 65535 f " + nl + b"".join(b"%010d 00000 n " % o + nl for o in offs)
+        data += b"trailer<</Root 1 0 R/Size %d>>" % (len(objs) + 1) + nl + b"startxref" + nl + b"%d" % xref + nl + b"%%EOF" + nl
+    return base64.b64encode(data).decode()
+
+
+# Разбор PDF встроенным pdf.js: как его будет вызывать импорт выписок (isEvalSupported: false — в CSP нет unsafe-eval).
+JS_PDF = """async (b64) => {
+  const lib = globalThis.pdfjsLib;
+  if (!lib) return {error: 'нет pdfjsLib'};
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const t0 = performance.now(), out = {version: lib.version};
+  try {
+    const task = lib.getDocument({data: bytes, isEvalSupported: false});
+    const doc = await task.promise;
+    const tc = await (await doc.getPage(1)).getTextContent();
+    out.text = tc.items.map((i) => i.str).join(' ');
+    out.pages = doc.numPages;
+    const port = lib.GlobalWorkerOptions.workerPort;
+    out.worker = port ? 'port:' + port.constructor.name : (task._worker && task._worker._webWorker ? 'src:' + task._worker._webWorker.constructor.name : 'нет');
+    out.src = String(lib.GlobalWorkerOptions.workerSrc || '').slice(0, 5);
+    await doc.destroy();
+  } catch (e) { out.error = String((e && e.message) || e); }
+  out.ms = Math.round(performance.now() - t0);
+  return out;
+}"""
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/favicon"):
+            self.send_response(204); self.end_headers(); return
+        super().do_GET()
+
+
+def start_server():
+    """http://127.0.0.1:<порт> с папкой app/ — источник не «null», как у оболочки и установленного приложения."""
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(ROOT / "app")))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-shots", action="store_true")
@@ -200,7 +278,7 @@ def main():
         check("Скелетон → данные: api_request → api_loaded (600–900 мс + рендер), строка «Данные из банка на 11 октября»",
               nm[:2] == ["api_request", "api_loaded"] and 600 <= loaded.get("ms", 0) <= 1400 and "Данные из банка на 11\u00a0октября" in hero and loaded.get("transactions") == 344,
               f"ms={loaded.get('ms')}, события: {nm[:5]}")
-        shot(pg, "demo-390x844.png")
+        shot(pg, "app-390x844.png")
         check("После загрузки: view_open{month} и month_open{2026-10, load}", any(e["name"] == "view_open" and e.get("view") == "month" for e in ev) and any(e["name"] == "month_open" and e.get("month") == "2026-10" and e.get("from") == "load" for e in ev))
 
         sg = pg.evaluate("""() => [...document.querySelectorAll('#scroll .sg-card')].map(c => c.innerText)""")
@@ -251,7 +329,7 @@ def main():
         d20 = text(pg, '#scroll section[data-group="gap:2026-12-20"]')
         pg.locator('#scroll section[data-group="gap:2026-12-20"]').scroll_into_view_if_needed()
         pg.wait_for_timeout(150)
-        shot(pg, "demo-390-dec-gap.png")
+        shot(pg, "app-390-dec-gap.png")
         check("Декабрь: разрыв 20 декабря — без лимита трат на 74 дня и без кредита; честная строка «вариантов без кредита нет … с 17 декабря»",
               "Вариантов без кредита нет" in d20 and "с 17\u00a0декабря" in d20 and "Тратить до" not in d20 and "Кредитный лимит" not in d20, d20.replace("\n", " ")[:260])
         collect_layout(pg, "Месяц: декабрь")
@@ -273,7 +351,7 @@ def main():
         collect_layout(pg, "Месяц: июнь")
         # «Предложения»
         click(pg, '[data-act="view"][data-v="offers"]')
-        shot(pg, "demo-390-offers.png")
+        shot(pg, "app-390-offers.png")
         grp = pg.evaluate("""() => { const g = document.querySelector('#scroll [data-group="income:2026-12-17"]'); if (!g) return null;
           return {head: g.querySelector('h3').innerText, ctx: (g.querySelector('.ctx') || {}).innerText || '', chips: [...g.querySelectorAll('.tags .chip:first-child')].map(c => c.innerText), items: [...g.querySelectorAll('.item h4')].map(h => h.innerText)}; }""")
         check("«Предложения»: отпускные 17 декабря → партнёрские офферы, без кредита",
@@ -300,11 +378,12 @@ def main():
         check("Лента: рассрочка без тавтологии «оплатит оплату»", "оплатит оплату" not in inst_feed and "Банк оплатит 120\u00a0000\u00a0₽ 10\u00a0декабря" in inst_feed, inst_feed.replace("\n", " ")[:160])
         click(pg, '#scroll [data-act="offer-open"][data-id="insurance:2026-12-17"]', 600)
         ins = text(pg, "#sheet .eff")
-        shot(pg, "demo-390-insurance-sheet.png")
+        shot(pg, "app-390-insurance-sheet.png")
         check("Лист страховки: «было → станет» — «Прогноз на 17 декабря: 1 726 ₽ вместо 3 226 ₽»", ins == "Прогноз на 17\u00a0декабря: 1\u00a0726\u00a0₽ вместо 3\u00a0226\u00a0₽", ins)
         collect_layout(pg, "Лист оффера: страховка")
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(400)
+        csp_violations(pg)
         pg.close()
 
         # ---------- 2. Карточка нехватки, лист оффера, принятие лимита (390×844) ----------
@@ -337,7 +416,7 @@ def main():
         btns = pg.evaluate("""() => [...document.querySelectorAll('#sheet .sacts .btn')].map(b => { const r = b.getBoundingClientRect(); return [b.innerText, Math.round(r.width), Math.round(r.height), Math.round(r.top)]; })""")
         check("Кнопки листа: «Подключить лимит на 13 000 ₽» и «Не сейчас» одной высоты, в одну строку на 390 px",
               len(btns) == 2 and btns[0][0] == "Подключить лимит на 13\u00a0000\u00a0₽" and btns[1][0] == "Не сейчас" and btns[0][2] == btns[1][2] and btns[0][3] == btns[1][3] and btns[0][2] >= 40, str(btns))
-        shot(pg, "demo-390-offer-sheet.png")
+        shot(pg, "app-390-offer-sheet.png")
         collect_layout(pg, "Лист оффера: лимит")
         click(pg, '#sheet [data-act="sheet-accept"]', 700)
         after = pg.evaluate("""() => ({min: document.querySelector('.hero .sub').innerText, d: document.querySelector('.hero svg.spark path:last-of-type').getAttribute('d'),
@@ -358,6 +437,7 @@ def main():
         click(pg, '[data-act="prev"]', 200)
         counts2["2026-10"] = credit_on_screen(pg)
         check("После лимита на «Месяце» всё ещё ≤ 1 кредитного оффера; в слот октября пришла рассрочка", all(len(v) <= 1 for v in counts2.values()) and counts2["2026-10"] == ["installment:2026-12-10"], json.dumps(counts2))
+        csp_violations(pg)
         pg.close()
 
         # ---------- 3. Обучение 10 декабря: рассрочка и копилка ----------
@@ -382,6 +462,7 @@ def main():
         toast = text(pg, "#toast")
         check("Принятие рассрочки меняет прогноз декабря; карточка-статус с графиком платежей",
               min_before != min_after and "Рассрочка на 3 месяца: 41\u00a0949\u00a0₽ в месяц" in st and "41\u00a0949" in toast, f"{min_before} → {min_after}")
+        csp_violations(pg)
         pg.close()
 
         pg = open_page(b, 390, 844)
@@ -400,7 +481,7 @@ def main():
         red = text(pg, '#scroll section[data-group^="gap:2026-10-26"] .var')
         pg.locator('#scroll section[data-group^="gap:2026-10-26"]').scroll_into_view_if_needed()
         pg.wait_for_timeout(150)
-        shot(pg, "demo-390-savings-gap.png")
+        shot(pg, "app-390-savings-gap.png")
         check("«Копилка не по силам: минус с 26 октября»; «Откладывать по 500 ₽» не обещает «минуса не будет» и называет минус с 1 ноября",
               "Копилка не по силам: минус с 26\u00a0октября" in sgap and "Минуса не будет" not in red and "накопится только 1\u00a0500\u00a0₽ из 120\u00a0000\u00a0₽" in red and "Минус с 1\u00a0ноября останется" in red,
               red.replace("\n", " ")[:220])
@@ -430,7 +511,7 @@ def main():
               and "Остаток не уйдёт в минус" not in oct_["lim"], oct_["lim"].replace("\n", " ")[:260])
         pg.locator('#scroll section[data-group="gap:2026-11-01"]').scroll_into_view_if_needed()
         pg.wait_for_timeout(150)
-        shot(pg, "demo-390-savings-reduce.png")
+        shot(pg, "app-390-savings-reduce.png")
         collect_layout(pg, "Месяц: октябрь после «Откладывать по 500 ₽»")
         click(pg, '[data-act="view"][data-v="offers"]', 500)
         sav_item = pg.evaluate("""() => { const b = document.querySelector('#scroll [data-act="offer-cancel"][data-id="savings:2026-12-10"]'); const it = b ? b.closest('.item') : null; return it ? it.innerText : ''; }""")
@@ -455,6 +536,7 @@ def main():
         audit2 = pg.evaluate("() => window.__fc.audit()")
         miss2 = pg.evaluate("() => window.__fc.missing()")
         check("Сценарий копилки: аудит «аккуратно» = 0 нарушений, все тексты найдены", audit2 == [] and miss2 == [], f"audit={audit2}, missing={miss2[:5]}")
+        csp_violations(pg)
         pg.close()
 
         # ---------- 4. Клавиатура, Esc, фокус, лист дня ----------
@@ -472,7 +554,7 @@ def main():
               ds["text"].replace("\n", " ")[:260])
         do = [e for e in events(pg) if e["name"] == "day_open"]
         check("day_open{date, character}", do and do[-1].get("date") == "2026-10-17" and do[-1].get("character") == "busy", json.dumps(do[-1:], ensure_ascii=False))
-        shot(pg, "demo-390-day.png")
+        shot(pg, "app-390-day.png")
         collect_layout(pg, "Лист дня")
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(450)
@@ -596,13 +678,14 @@ def main():
         audit = pg.evaluate("() => window.__fc.audit()")
         miss = pg.evaluate("() => window.__fc.missing()")
         check("Аудит «аккуратно» по журналу сеанса = 0 нарушений; все тексты найдены в copy.md", audit == [] and miss == [], f"audit={audit}, missing={miss[:5]}")
+        csp_violations(pg)
         pg.close()
 
         # ---------- 5. Десктоп 1440×900: рамка телефона, панель, ответ API ----------
         pg = open_page(b, 1440, 900)
         goto(pg)
         pg.wait_for_timeout(900)
-        shot(pg, "demo-1440x900.png")
+        shot(pg, "app-1440x900.png")
         lay = pg.evaluate("""() => { const d = document.querySelector('.device').getBoundingClientRect(), p = document.querySelector('.intro').getBoundingClientRect(), a = document.querySelector('.app').getBoundingClientRect();
           return {device: [Math.round(d.width), Math.round(d.height)], app: Math.round(a.width), panel: [Math.round(p.width), Math.round(p.height)], left: p.right <= d.left, info: getComputedStyle(document.querySelector('[data-act=about]')).display,
             forms: window.__fcCharForms, legend: [...document.querySelectorAll('.cal .legend b')].map(b => b.textContent)}; }""")
@@ -622,13 +705,14 @@ def main():
           pre: document.querySelector('#apiPanel pre').innerText.slice(0, 400), font: getComputedStyle(document.querySelector('#apiPanel pre')).fontSize, maxh: getComputedStyle(document.querySelector('#apiPanel pre')).maxHeight})""")
         check("«Показать ответ API» раскрывает JSON (2 пробела, 12 px, прокрутка) и меняет кнопку на «Скрыть ответ API»",
               not ap_["hidden"] and ap_["exp"] == "true" and ap_["btn"] == "Скрыть ответ API" and '\n  "meta": {' in ap_["pre"] and ap_["font"] == "12px" and "api_json_open" in names(pg), json.dumps({k: ap_[k] for k in ("btn", "font", "maxh")}, ensure_ascii=False))
-        shot(pg, "demo-1440-api.png")
+        shot(pg, "app-1440-api.png")
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(200)
         check("Esc скрывает панель с ответом API", pg.evaluate("() => document.getElementById('apiPanel').hidden"))
         r = pg.evaluate(JS_DEMO_CHECKS, False)
         check("1440×900: нет горизонтальной прокрутки и обрезанного текста", not r["hscroll"] and not r["clipped"], json.dumps(r, ensure_ascii=False)[:300])
         DASH.extend(f"1440: {s}" for s in pg.evaluate(JS_DASH))
+        csp_violations(pg)
         pg.close()
 
         # ---------- 6. Ошибка загрузки (?api=fail) и повтор ----------
@@ -642,7 +726,44 @@ def main():
         nm = names(pg)
         check("?api=fail: карточка ошибки с «Повторить» и «Заполнить вручную»; повтор загружает данные (api_error → api_request → api_loaded)",
               "Не удалось получить данные из банка" in err and "Заполнить вручную" in err and nm[:4] == ["api_request", "api_error", "api_request", "api_loaded"], str(nm[:6]))
+        csp_violations(pg)
         pg.close()
+
+        # ---------- 8. Без сети: офлайн, CSP, встроенный шрифт, pdf.js в Blob-воркере ----------
+        pdf_b64 = make_pdf()
+        logs = []
+        octx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=1, offline=True)
+        pg = watch(octx.new_page(), "офлайн")
+        pg.on("console", lambda m: logs.append(m.text))
+        goto(pg)
+        f = pg.evaluate(JS_FONTS)
+        check("Без сети (offline): приложение открывается с диска, Manrope встроен (data:, все подмножества loaded) и применён",
+              f["manrope"] and all(x == "loaded" for x in f["manrope"]) and f["check"] and f["used"] == "Manrope", json.dumps({k: f[k] for k in ("manrope", "check", "used")}))
+        csp = f["csp"]
+        check("CSP в <meta>: default-src 'none'; скрипты только по хешам (без unsafe-inline и unsafe-eval); connect-src — 'self' blob: data: и адрес оболочки",
+              "default-src 'none'" in csp and "unsafe-eval" not in csp and re.search(r"script-src (?:'sha256-[A-Za-z0-9+/=]+' ?)+;", csp)
+              and "connect-src 'self' blob: data: https://appassets.androidplatform.net;" in csp, csp[:150])
+        r = pg.evaluate(JS_PDF, pdf_b64)
+        fake = [x for x in logs if "fake worker" in x.lower()]
+        check("pdf.js с диска (file://): встроенная библиотека 3.11.174, текст PDF извлечён в Blob-воркере (готовый порт), без запасного режима",
+              r.get("text", "").startswith("Statement 2026-10-11") and r.get("worker") == "port:Worker" and r.get("version") == "3.11.174" and not fake and not r.get("error"), json.dumps(r, ensure_ascii=False))
+        csp_violations(pg)
+        octx.close()
+        srv, base = start_server()
+        try:
+            logs.clear()
+            pg = watch(b.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=1), "localhost", local=(base,))
+            pg.on("console", lambda m: logs.append(m.text))
+            pg.goto(base + "/index.html", wait_until="domcontentloaded")
+            pg.wait_for_selector('#scroll[aria-busy="false"] .hero', timeout=6000)
+            r = pg.evaluate(JS_PDF, pdf_b64)
+            fake = [x for x in logs if "fake worker" in x.lower()]
+            check("pdf.js по http://127.0.0.1 (источник как у оболочки и установленного приложения): Blob-воркер по workerSrc, текст извлечён",
+                  r.get("text", "").startswith("Statement 2026-10-11") and r.get("worker") == "src:Worker" and r.get("src") == "blob:" and not fake and not r.get("error"), json.dumps(r, ensure_ascii=False))
+            csp_violations(pg)
+            pg.close()
+        finally:
+            srv.shutdown()
 
         # ---------- 7. Вёрстка на 390×844 по всем экранам и листам ----------
         bad = []
@@ -654,7 +775,7 @@ def main():
                 bad.append(f"{label}: горизонтальная прокрутка {res['hscroll']}")
         check(f"390×844: текст ≥ 12 px, кнопки ≥ 40 px, ничего не обрезано — {len(LAYOUT)} экранов и листов", not bad, "; ".join(bad[:8]))
         check(f"Перед «—» неразрывный пробел: в тексте, aria-label и заголовке — {len(LAYOUT)} экранов и листов и панель 1440 px (C-41)", not DASH, "; ".join(DASH[:6]))
-        check("Ни одной ошибки консоли и внешних запросов (кроме Google Fonts) за все сценарии", not CONSOLE, "; ".join(CONSOLE[:5]))
+        check("Ни одной ошибки консоли, ни одного сетевого запроса и нарушения CSP за все сценарии", not CONSOLE, "; ".join(CONSOLE[:5]))
         b.close()
 
     ok = sum(RESULTS)

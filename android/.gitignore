@@ -1,0 +1,15 @@
+# Результаты сборки и локальные настройки Android Studio / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+.cxx/
+.kotlin/
+# Ключ продакшен-подписи в репозиторий не попадает (только демо-ключ из keystore/)
+*.jks
+release-keystore.*
+# Пути к установленным JDK, Android SDK и Gradle (пишет tools/android/setup_toolchain.py)
+.toolchain/

@@ -3,20 +3,37 @@
 Использует установленный в системе Google Chrome (channel="chrome"), браузеры playwright не скачиваются.
 
 Примеры:
-  python qa/tools/shoot.py demo                         # demo/index.html: 390×844 и 1440×900
-  python qa/tools/shoot.py deck decks/product/index.html --name product [--pdf decks/product/deck.pdf]
-  python qa/tools/shoot.py svg assets/mascot/finik-calm.svg --png out.png --size 400x440
+  python -X utf8 qa/tools/shoot.py app                  # app/index.html: qa/screenshots/app-390x844.png и app-1440x900.png
+  python -X utf8 qa/tools/shoot.py deck decks/project/index.html --name project [--pdf decks/project/deck.pdf]
+  python -X utf8 qa/tools/shoot.py svg assets/mascot/finik-calm.svg --png out.png --size 400x440
+(режим demo — прежнее имя режима app.)
 
-Выводит JSON-отчёт: ошибки консоли, внешние запросы (кроме Google Fonts), переполнения,
-текст мельче 12 px и мелкие кнопки (для демо на 390 px), переполнение карточек (для слайдов).
-Код возврата 0 — даже при найденных проблемах (смотрите поле "problems").
+Выводит JSON-отчёт: ошибки консоли, внешние запросы, нарушения CSP, загрузку шрифта Manrope, переполнения,
+текст мельче 12 px и мелкие кнопки (для приложения на 390 px), переполнение карточек (для слайдов).
+Приложение не делает ни одного сетевого запроса (шрифт встроен); презентациям разрешён только Google Fonts.
+Код возврата 0 — даже при найденных проблемах (смотрите поля отчёта).
 """
 import argparse, json, pathlib, sys
 
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-FONT_HOSTS = ("https://fonts.googleapis.com/", "https://fonts.gstatic.com/")
+FONT_HOSTS = ("https://fonts.googleapis.com/", "https://fonts.gstatic.com/")  # только для презентаций
+LOCAL_SCHEMES = ("file:", "data:", "blob:", "about:")
+
+# Нарушения CSP собираются до запуска скриптов страницы (скрипт инициализации playwright CSP не подчиняется).
+JS_CSP_LISTENER = """document.addEventListener('securitypolicyviolation', (e) => {
+  (window.__cspViolations = window.__cspViolations || []).push(e.violatedDirective + ' ' + (e.blockedURI || ''));
+});"""
+
+# Шрифт Manrope: начертания, загруженные документом (встроенный woff2 — data:, без сети).
+JS_FONTS = r"""() => ({
+  manrope: [...document.fonts].filter(f => f.family.replace(/['"]/g, '') === 'Manrope').map(f => f.status),
+  check: document.fonts.check('700 16px Manrope') && document.fonts.check('400 14px Manrope'),
+  used: getComputedStyle(document.body).fontFamily.split(',')[0].replace(/['"]/g, '').trim(),
+  csp: (document.querySelector('meta[http-equiv="Content-Security-Policy"]') || {}).content || '',
+  violations: window.__cspViolations || []
+})"""
 
 # --- проверки, выполняемые внутри страницы ---------------------------------
 JS_DEMO_CHECKS = r"""
@@ -76,17 +93,18 @@ JS_SLIDE_CHECKS = r"""
 """
 
 
-def attach_listeners(page, log):
+def attach_listeners(page, log, allow=()):
+    """allow — внешние адреса, которые разрешены (для презентаций — Google Fonts); приложению — ни одного."""
     page.on("console", lambda m: log["console"].append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None)
     page.on("pageerror", lambda e: log["console"].append(f"pageerror: {e}"))
-    page.on("request", lambda r: (not r.url.startswith(("file:", "data:", "blob:", "about:")) and not r.url.startswith(FONT_HOSTS)) and log["external"].append(r.url))
+    page.on("request", lambda r: (not r.url.startswith(LOCAL_SCHEMES) and not (allow and r.url.startswith(allow))) and log["external"].append(r.url))
 
 
 def url_of(path):
     return (ROOT / path).resolve().as_uri()
 
 
-def shoot_demo(args):
+def shoot_app(args):
     outdir = ROOT / "qa" / "screenshots"; outdir.mkdir(parents=True, exist_ok=True)
     report = {"file": args.html, "viewports": {}}
     with sync_playwright() as p:
@@ -94,11 +112,14 @@ def shoot_demo(args):
         for w, h in ((390, 844), (1440, 900)):
             log = {"console": [], "external": []}
             pg = b.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+            pg.add_init_script(JS_CSP_LISTENER)
             attach_listeners(pg, log)
             pg.goto(url_of(args.html)); pg.wait_for_timeout(args.wait)
             shot = outdir / f"{args.prefix}-{w}x{h}.png"; pg.screenshot(path=str(shot))
             checks = pg.evaluate(JS_DEMO_CHECKS, w < 768)
-            report["viewports"][f"{w}x{h}"] = {"screenshot": str(shot.relative_to(ROOT)), **log, **checks}
+            fonts = pg.evaluate(JS_FONTS)
+            report["viewports"][f"{w}x{h}"] = {"screenshot": str(shot.relative_to(ROOT)), **log, **checks,
+                                              "font": {k: fonts[k] for k in ("manrope", "check", "used")}, "csp_violations": fonts["violations"]}
             pg.close()
         b.close()
     print(json.dumps(report, ensure_ascii=False, indent=1))
@@ -112,7 +133,7 @@ def shoot_deck(args):
         for w, h in ((1920, 1080), (1280, 720)):
             log = {"console": [], "external": []}
             pg = b.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
-            attach_listeners(pg, log)
+            attach_listeners(pg, log, allow=FONT_HOSTS)
             pg.goto(url_of(args.html)); pg.wait_for_timeout(800)
             n = pg.evaluate("(window.deck && window.deck.count) || document.querySelectorAll('section.slide, .deck > section').length")
             report["count"] = n
@@ -152,10 +173,10 @@ def shoot_svg(args):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["demo", "deck", "svg"])
-    ap.add_argument("html", nargs="?", default="demo/index.html")
+    ap.add_argument("mode", choices=["app", "demo", "deck", "svg"])
+    ap.add_argument("html", nargs="?", default="app/index.html")
     ap.add_argument("--name", default="deck")
-    ap.add_argument("--prefix", default="demo")
+    ap.add_argument("--prefix", default="app")
     ap.add_argument("--pdf")
     ap.add_argument("--png")
     ap.add_argument("--size", default="400x440")
@@ -164,4 +185,4 @@ if __name__ == "__main__":
     a = ap.parse_args()
     if a.mode == "deck" and a.wait == 2000:
         a.wait = 450
-    {"demo": shoot_demo, "deck": shoot_deck, "svg": shoot_svg}[a.mode](a)
+    {"app": shoot_app, "demo": shoot_app, "deck": shoot_deck, "svg": shoot_svg}[a.mode](a)

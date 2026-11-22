@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Палитра docs/03-design-system.md: тёмная тема устройства -->
+<resources>
+    <color name="fc_bg">#FF081B66</color>
+    <color name="fc_bar_top">#FF1A44BF</color>
+    <color name="fc_bar_bottom">#FF030B2E</color>
+    <color name="fc_accent">#FF7FE3FF</color>
+</resources>

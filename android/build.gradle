@@ -1,0 +1,4 @@
+// Версии закреплены: AGP 8.5.2 требует Gradle 8.7 и JDK 17, поддерживает compileSdk до 34 включительно.
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}

@@ -1,0 +1,3838 @@
+openapi: "3.0.3"
+info:
+  title: Финкалендарь — сервис календаря и прогноза
+  version: "1.0.0"
+  description: |
+    Контракт сервиса календаря денежных событий для пилота в банке. Сервис работает в контуре банка
+    и отдаёт мобильному приложению банка готовые расчёты: месяц календаря, прогноз остатка по дням,
+    регулярные платежи, категории трат и предложения в момент потребности.
+
+    MVP v3 этот API не вызывает: веб-ядро считает то же самое на устройстве по данным в формате
+    `GET /snapshot` (демо-набор `data/mock-bank-api.json`). Схемы ответов повторяют структуры модели
+    веб-ядра (`app/src/model.js`, `app/src/categories.js`), а примеры ниже получены расчётом этой модели
+    на демо-данных: суммы и даты в примерах условные, как и сами демо-данные.
+
+    Принципы контракта:
+
+    - **Данные — из систем банка.** Клиент не вводит доходы и платежи; ручные события — дополнение.
+    - **Выписки других банков через этот API не передаются.** Разбор файла, операции из выписки
+      и маскирование персональных данных остаются на устройстве клиента. Сервер не принимает
+      операции с `source: statement`; приложение накладывает их на прогноз банка у себя.
+    - **Кредит — аккуратно.** Кредитное предложение (`kind: credit`) бывает только при прогнозе нехватки
+      денег (`trigger: gap`) или крупного платежа (`trigger: big_payment`), всегда с суммой, сроком,
+      стоимостью в рублях и ПСК и рядом хотя бы с одной бесплатной альтернативой (`free_alternatives`).
+      Без согласия `personal_offers` сервис не отдаёт ни кредитных, ни партнёрских предложений.
+    - **Минимум персональных данных.** Клиент определяется по токену: в `sub` — псевдонимный идентификатор.
+      В ответах нет ФИО, паспортных данных, адресов, полных номеров карт и счетов; переводы физлицам
+      подписаны обезличенно («Перевод физлицу»). Ответы с данными клиента не кэшируются (`Cache-Control: no-store`).
+    - **Суммы** — в рублях, до копеек; поступления положительные, списания отрицательные, если в описании
+      поля не сказано иначе. **Даты** — `YYYY-MM-DD` по часовому поясу клиента, моменты времени — ISO 8601
+      со смещением.
+    - **Версия прогноза** (`forecast_version`, она же `ETag`) меняется при каждом пересчёте. Решение по
+      предложению принимается только для версии, которую видел клиент, иначе ответ `409`.
+    - **Ошибки** — RFC 7807 (`application/problem+json`); у каждого ответа есть заголовок `X-Request-Id`.
+servers:
+  - url: https://{host}/fincalendar/v1
+    description: Сервис календаря в контуре банка; адрес задаёт банк при развёртывании
+    variables:
+      host:
+        default: fincalendar.bank.example
+        description: Внутренний адрес шлюза API банка
+tags:
+  - name: Календарь
+    description: Месяц календаря и прогноз остатка по дням
+  - name: Регулярные платежи
+    description: Найденные по истории платежи и решения клиента по ним
+  - name: Операции и категории
+    description: Операции банка, категории трат по MCC и правки клиента
+  - name: Предложения
+    description: Бесплатные подсказки и предложения банка в момент потребности
+  - name: События клиента
+    description: Платежи, которые клиент добавил сам
+  - name: Настройки
+    description: Поправки клиента к данным банка
+  - name: Согласия и данные
+    description: Согласия, «Мои данные» и удаление
+  - name: Служебное
+    description: Срез данных для веб-ядра и проверки состояния сервиса
+security:
+  - bankToken: []
+
+paths:
+  /calendar/{month}:
+    get:
+      tags: [Календарь]
+      operationId: getMonthCalendar
+      summary: Месяц календаря — дни, события, остаток и характер дня
+      description: |
+        Прошедшие дни — по операциям банка, сегодняшний — с текущим остатком, будущие — по прогнозу.
+        У каждого дня одна подпись «характера» по приоритету: не хватит (`short`) → выплата (`payout`) →
+        обязательный платёж от 5000 руб. (`payment`) → много или мало трат по истории (`busy`, `quiet`) →
+        выходной (`off`) → без подписи (`normal`). `needs` — потребности, которые показывает экран «Месяц»:
+        для текущего месяца — две ближайшие по горизонту прогноза, для будущего — не больше двух с датой в этом месяце.
+        В ответе все дни месяца.
+      parameters:
+        - $ref: '#/components/parameters/MonthPath'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Месяц календаря
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonthCalendar'
+              examples:
+                october:
+                  summary: Октябрь 2026, демо-клиент (в примере три дня из 31)
+                  value:
+                    month: "2026-10"
+                    as_of: "2026-10-11"
+                    currency: "RUB"
+                    forecast_version: "fc-6cc615e6deb5"
+                    days:
+                      - date: "2026-10-11"
+                        day_type: "weekend"
+                        past: false
+                        balance: 24000
+                        character: "busy"
+                        events: []
+                      - date: "2026-10-23"
+                        day_type: "workday"
+                        past: false
+                        balance: 59512
+                        expected_spend: 1100
+                        character: "payout"
+                        events:
+                          - id: "advance:2026-10-23"
+                            date: "2026-10-23"
+                            amount: 58725
+                            kind: "advance"
+                            fact: false
+                            title: "Аванс"
+                            category: "income"
+                            shifted_from: "2026-10-25"
+                      - date: "2026-10-26"
+                        day_type: "workday"
+                        past: false
+                        balance: 9412
+                        expected_spend: 900
+                        character: "payment"
+                        events:
+                          - id: "rent:2026-10-26"
+                            date: "2026-10-26"
+                            amount: -45000
+                            kind: "recurring"
+                            fact: false
+                            title: "Перевод физлицу (арендодатель)"
+                            category: "utilities"
+                            recurring_id: "rent"
+                    needs:
+                      - id: "gap:2026-11-01"
+                        trigger: "gap"
+                        date: "2026-11-01"
+                        start: "2026-11-01"
+                        end: "2026-11-09"
+                        deficit: 12887
+                        min:
+                          date: "2026-11-09"
+                          balance: -12887
+                        payday: "2026-11-10"
+                        payout_kind: "salary"
+                        cause: "spending"
+                      - id: "big_payment:2026-12-10"
+                        trigger: "big_payment"
+                        date: "2026-12-10"
+                        start: "2026-12-10"
+                        end: "2026-12-16"
+                        deficit: 63474
+                        min:
+                          date: "2026-12-16"
+                          balance: -63474
+                        payday: "2026-12-17"
+                        payout_kind: "vacation_pay"
+                        cause: "spending"
+                        bill:
+                          id: "education"
+                          title: "Оплата обучения"
+                          date: "2026-12-10"
+                          amount: 120000
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /forecast:
+    get:
+      tags: [Календарь]
+      operationId: getForecast
+      summary: Прогноз остатка по дням
+      description: |
+        Остаток на конец каждого дня с завтрашнего дня до конца горизонта. Прогноз складывается из выплат
+        по графику зарплатного проекта (аванс и зарплата с переносом с выходного на предыдущий рабочий день),
+        отпускных, регулярных и плановых платежей, событий клиента, принятых предложений и ожидаемых трат дня
+        (медиана по дню недели за 90 дней). Считается ночным пересчётом и пересчитывается по событию —
+        новой операции, решению по предложению, правке клиента; `computed_at` — время последнего расчёта.
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Прогноз
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forecast'
+              examples:
+                demo:
+                  summary: Прогноз демо-клиента до 31.12.2026 (в примере три дня из 81)
+                  value:
+                    as_of: "2026-10-11"
+                    from: "2026-10-12"
+                    to: "2026-12-31"
+                    currency: "RUB"
+                    opening_balance: 24000
+                    forecast_version: "fc-6cc615e6deb5"
+                    computed_at: "2026-10-11T04:10:00+03:00"
+                    model_version: "3.0.0"
+                    days:
+                      - date: "2026-10-12"
+                        balance: 23100
+                        expected_spend: 900
+                        events: []
+                      - date: "2026-10-23"
+                        balance: 59512
+                        expected_spend: 1100
+                        events:
+                          - id: "advance:2026-10-23"
+                            date: "2026-10-23"
+                            amount: 58725
+                            kind: "advance"
+                            fact: false
+                            title: "Аванс"
+                            category: "income"
+                            shifted_from: "2026-10-25"
+                      - date: "2026-12-10"
+                        balance: -54724
+                        expected_spend: 1300
+                        events:
+                          - id: "salary:2026-12-10"
+                            date: "2026-12-10"
+                            amount: 64598
+                            kind: "salary"
+                            fact: false
+                            title: "Зарплата"
+                            category: "income"
+                          - id: "education:2026-12-10"
+                            date: "2026-12-10"
+                            amount: -120000
+                            kind: "planned"
+                            fact: false
+                            title: "Оплата обучения"
+                            category: "education"
+                    summary:
+                      min:
+                        date: "2026-12-16"
+                        balance: -63474
+                      first_negative: "2026-11-01"
+                      needs: 4
+                    needs:
+                      - id: "gap:2026-11-01"
+                        trigger: "gap"
+                        date: "2026-11-01"
+                        start: "2026-11-01"
+                        end: "2026-11-09"
+                        deficit: 12887
+                        min:
+                          date: "2026-11-09"
+                          balance: -12887
+                        payday: "2026-11-10"
+                        payout_kind: "salary"
+                        cause: "spending"
+                      - id: "big_payment:2026-12-10"
+                        trigger: "big_payment"
+                        date: "2026-12-10"
+                        start: "2026-12-10"
+                        end: "2026-12-16"
+                        deficit: 63474
+                        min:
+                          date: "2026-12-16"
+                          balance: -63474
+                        payday: "2026-12-17"
+                        payout_kind: "vacation_pay"
+                        cause: "spending"
+                        bill:
+                          id: "education"
+                          title: "Оплата обучения"
+                          date: "2026-12-10"
+                          amount: 120000
+                      - id: "gap:2026-12-20"
+                        trigger: "gap"
+                        date: "2026-12-20"
+                        start: "2026-12-20"
+                        end: "2026-12-24"
+                        deficit: 14137
+                        min:
+                          date: "2026-12-24"
+                          balance: -14137
+                        payday: "2026-12-25"
+                        payout_kind: "advance"
+                        cause: "spending"
+                      - id: "gap:2026-12-26"
+                        trigger: "gap"
+                        date: "2026-12-26"
+                        start: "2026-12-26"
+                        end: "2026-12-31"
+                        deficit: 9912
+                        min:
+                          date: "2026-12-31"
+                          balance: -9912
+                        payday: null
+                        payout_kind: null
+                        cause: "spending"
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /recurring:
+    get:
+      tags: [Регулярные платежи]
+      operationId: listRecurring
+      summary: Регулярные платежи, найденные по истории
+      description: |
+        Платёж считается регулярным, если у одного получателя не меньше трёх списаний подряд с интервалом
+        28–33 дня (ежемесячно) или 170–190 дней (раз в полгода) и разбросом суммы до 10 % (у ЖКУ — до 15 %).
+        Пять и больше повторов — `regular`, три-четыре — `likely`. Клиент подтверждает или скрывает платёж.
+      responses:
+        '200':
+          description: Список регулярных платежей
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecurringList'
+              examples:
+                demo:
+                  summary: Пять платежей демо-клиента
+                  value:
+                    items:
+                      - id: "utilities"
+                        title: "ЕИРЦ / УК «Дом-Сервис»"
+                        category: "utilities"
+                        type: "payment"
+                        mcc: null
+                        interval: "monthly"
+                        day: 20
+                        amount: 7863
+                        count: 9
+                        confidence: "regular"
+                        last_date: "2026-09-20"
+                        next_date: "2026-10-20"
+                        status: "confirmed"
+                      - id: "rent"
+                        title: "Перевод физлицу (арендодатель)"
+                        category: "utilities"
+                        type: "transfer"
+                        mcc: null
+                        interval: "monthly"
+                        day: 26
+                        amount: 45000
+                        count: 9
+                        confidence: "regular"
+                        last_date: "2026-09-26"
+                        next_date: "2026-10-26"
+                        status: "confirmed"
+                      - id: "fitness"
+                        title: "Фитнес-клуб"
+                        category: "health"
+                        type: "card"
+                        mcc: 7997
+                        interval: "monthly"
+                        day: 1
+                        amount: 2900
+                        count: 4
+                        confidence: "likely"
+                        last_date: "2026-10-01"
+                        next_date: "2026-11-01"
+                        status: "found"
+                      - id: "cinema"
+                        title: "Онлайн-кинотеатр"
+                        category: "subscriptions"
+                        type: "card"
+                        mcc: 4899
+                        interval: "monthly"
+                        day: 3
+                        amount: 399
+                        count: 7
+                        confidence: "regular"
+                        last_date: "2026-10-03"
+                        next_date: "2026-11-03"
+                        status: "found"
+                      - id: "telecom"
+                        title: "Оператор связи"
+                        category: "utilities"
+                        type: "card"
+                        mcc: 4814
+                        interval: "monthly"
+                        day: 15
+                        amount: 550
+                        count: 9
+                        confidence: "regular"
+                        last_date: "2026-09-15"
+                        next_date: "2026-10-15"
+                        status: "found"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /recurring/{recurring_id}:
+    patch:
+      tags: [Регулярные платежи]
+      operationId: updateRecurring
+      summary: Подтвердить, скрыть или переименовать регулярный платёж
+      description: Решение клиента сразу меняет прогноз; скрытый платёж в прогноз не входит.
+      parameters:
+        - $ref: '#/components/parameters/RecurringId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecurringUpdate'
+            examples:
+              confirm:
+                summary: Клиент подтверждает подписку
+                value:
+                  status: "confirmed"
+      responses:
+        '200':
+          description: Платёж после изменения
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecurringPayment'
+              examples:
+                confirmed:
+                  summary: Подписка подтверждена
+                  value:
+                    id: "cinema"
+                    title: "Онлайн-кинотеатр"
+                    category: "subscriptions"
+                    type: "card"
+                    mcc: 4899
+                    interval: "monthly"
+                    day: 3
+                    amount: 399
+                    count: 7
+                    confidence: "regular"
+                    last_date: "2026-10-03"
+                    next_date: "2026-11-03"
+                    status: "confirmed"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /operations:
+    get:
+      tags: [Операции и категории]
+      operationId: listOperations
+      summary: Операции по счетам и картам банка с категориями
+      description: |
+        Операции банка за период, от новых к старым. Категория определяется так: правило клиента →
+        тип операции (поступление, наличные, комиссия, перевод) → MCC → категория из систем банка →
+        описание операции → «Прочее». Источник категории — `category_source`.
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+        - $ref: '#/components/parameters/CategoryFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница операций
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationPage'
+              examples:
+                last:
+                  summary: Три последние операции демо-клиента
+                  value:
+                    items:
+                      - id: "tx1344"
+                        date: "2026-10-11"
+                        amount: -1800
+                        currency: "RUB"
+                        type: "card"
+                        category: "transport"
+                        category_source: "mcc"
+                        confidence: 0.95
+                        bank_category: "everyday"
+                        mcc: 4131
+                        counterparty: "Междугородний автобус"
+                        source: "bank"
+                      - id: "tx1343"
+                        date: "2026-10-10"
+                        amount: -3000
+                        currency: "RUB"
+                        type: "card"
+                        category: "groceries"
+                        category_source: "mcc"
+                        confidence: 0.95
+                        bank_category: "groceries"
+                        mcc: 5411
+                        counterparty: "Супермаркет «Колосок»"
+                        source: "bank"
+                      - id: "tx1055"
+                        date: "2026-10-09"
+                        amount: 58725
+                        currency: "RUB"
+                        type: "income"
+                        category: "income"
+                        category_source: "type"
+                        confidence: 1
+                        bank_category: "salary"
+                        mcc: null
+                        counterparty: "ООО «Техноцентр» (работодатель)"
+                        note: "зарплата за вторую половину прошлого месяца"
+                        source: "bank"
+                    next_cursor: "eyJhZnRlciI6InR4MTA1NSIsImRhdGUiOiIyMDI2LTEwLTA5In0"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /operations/{operation_id}/category:
+    put:
+      tags: [Операции и категории]
+      operationId: setOperationCategory
+      summary: Изменить категорию операции
+      description: |
+        Правка клиента важнее автоматики. С `remember: true` сервис создаёт правило для всех операций
+        этого получателя и возвращает его в `rule`.
+      parameters:
+        - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryChange'
+            examples:
+              remember:
+                summary: Покупки в интернет-магазине — в «Дом и ремонт», и так впредь
+                value:
+                  category: "home"
+                  remember: true
+      responses:
+        '200':
+          description: Операция с новой категорией и созданное правило
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryChangeResult'
+              examples:
+                remember:
+                  summary: Категория изменена, правило создано
+                  value:
+                    operation:
+                      id: "tx1165"
+                      date: "2026-04-15"
+                      amount: -900
+                      currency: "RUB"
+                      type: "card"
+                      category: "home"
+                      category_source: "rule"
+                      confidence: 1
+                      bank_category: "everyday"
+                      mcc: 5964
+                      counterparty: "Интернет-магазин «Посылка»"
+                      source: "bank"
+                    rule:
+                      id: "9b5afb9e-bb3a-4e61-9927-27ece9374b7a"
+                      match:
+                        counterparty: "Интернет-магазин «Посылка»"
+                      category: "home"
+                      created_at: "2026-10-11T12:40:00+03:00"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /categories:
+    get:
+      tags: [Операции и категории]
+      operationId: listCategories
+      summary: Справочник категорий
+      description: Пятнадцать категорий трат и категория поступлений; цвета — для диаграммы трат.
+      responses:
+        '200':
+          description: Категории
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryList'
+              examples:
+                all:
+                  summary: Справочник веб-ядра
+                  value:
+                    items:
+                      - id: "groceries"
+                        name: "Продукты"
+                        color: "#8EF0C4"
+                        hint: "супермаркеты, магазины у дома, пекарни"
+                        spending: true
+                      - id: "cafe"
+                        name: "Кафе и рестораны"
+                        color: "#FFC37A"
+                        hint: "кафе, кофейни, столовые, доставка еды"
+                        spending: true
+                      - id: "transport"
+                        name: "Транспорт"
+                        color: "#7FE3FF"
+                        hint: "метро, автобус, такси, поезда, авиабилеты, каршеринг"
+                        spending: true
+                      - id: "auto"
+                        name: "Авто и АЗС"
+                        color: "#4CC3FF"
+                        hint: "топливо, парковка, мойка, автосервис"
+                        spending: true
+                      - id: "health"
+                        name: "Здоровье и красота"
+                        color: "#FF9AA8"
+                        hint: "аптеки, клиники, фитнес, салоны красоты"
+                        spending: true
+                      - id: "utilities"
+                        name: "ЖКУ и связь"
+                        color: "#B9A6FF"
+                        hint: "квартплата, аренда жилья, связь, интернет"
+                        spending: true
+                      - id: "subscriptions"
+                        name: "Подписки"
+                        color: "#D3A4FF"
+                        hint: "онлайн-кинотеатры, музыка, облако, приложения"
+                        spending: true
+                      - id: "entertainment"
+                        name: "Развлечения и отдых"
+                        color: "#FF8AD8"
+                        hint: "кино, театры, музеи, отели, туры"
+                        spending: true
+                      - id: "clothes"
+                        name: "Одежда и обувь"
+                        color: "#FFE08A"
+                        hint: "одежда, обувь, аксессуары, украшения"
+                        spending: true
+                      - id: "home"
+                        name: "Дом и ремонт"
+                        color: "#B5EA7A"
+                        hint: "мебель, техника, стройматериалы, товары для дома"
+                        spending: true
+                      - id: "education"
+                        name: "Образование"
+                        color: "#6FE0D2"
+                        hint: "обучение, курсы, книги, канцтовары"
+                        spending: true
+                      - id: "finance"
+                        name: "Кредиты и комиссии"
+                        color: "#FFA77A"
+                        hint: "платежи по кредитам и кредитным картам, комиссии банков"
+                        spending: true
+                      - id: "transfers"
+                        name: "Переводы"
+                        color: "#A9BCFF"
+                        hint: "переводы людям и между своими счетами"
+                        spending: true
+                      - id: "cash"
+                        name: "Наличные"
+                        color: "#DCE6FA"
+                        hint: "снятие наличных"
+                        spending: true
+                      - id: "other"
+                        name: "Прочее"
+                        color: "#8FA0CC"
+                        hint: "маркетплейсы, подарки, налоги и всё остальное"
+                        spending: true
+                      - id: "income"
+                        name: "Поступления"
+                        color: "#5BE3A0"
+                        hint: "зарплата, подработка, переводы вам, кешбэк"
+                        spending: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /spending:
+    get:
+      tags: [Операции и категории]
+      operationId: getSpending
+      summary: Траты по категориям за месяц
+      description: |
+        Суммы списаний по категориям, по убыванию. Поступления в траты не входят; возврат покупки уменьшает
+        траты своей категории. Для текущего месяца — с первого числа по сегодняшний день.
+      parameters:
+        - $ref: '#/components/parameters/MonthQuery'
+      responses:
+        '200':
+          description: Траты по категориям
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpendingSummary'
+              examples:
+                september:
+                  summary: Сентябрь 2026, демо-клиент
+                  value:
+                    month: "2026-09"
+                    from: "2026-09-01"
+                    to: "2026-09-30"
+                    currency: "RUB"
+                    total: 95497
+                    income_total: 120246
+                    items:
+                      - category: "utilities"
+                        name: "ЖКУ и связь"
+                        color: "#B9A6FF"
+                        amount: 53498
+                        count: 3
+                        share: 0.5602
+                      - category: "groceries"
+                        name: "Продукты"
+                        color: "#8EF0C4"
+                        amount: 22500
+                        count: 18
+                        share: 0.2356
+                      - category: "transport"
+                        name: "Транспорт"
+                        color: "#7FE3FF"
+                        amount: 8200
+                        count: 5
+                        share: 0.0859
+                      - category: "cafe"
+                        name: "Кафе и рестораны"
+                        color: "#FFC37A"
+                        amount: 5500
+                        count: 5
+                        share: 0.0576
+                      - category: "health"
+                        name: "Здоровье и красота"
+                        color: "#FF9AA8"
+                        amount: 3600
+                        count: 2
+                        share: 0.0377
+                      - category: "clothes"
+                        name: "Одежда и обувь"
+                        color: "#FFE08A"
+                        amount: 1800
+                        count: 1
+                        share: 0.0188
+                      - category: "subscriptions"
+                        name: "Подписки"
+                        color: "#D3A4FF"
+                        amount: 399
+                        count: 1
+                        share: 0.0042
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /category-rules:
+    get:
+      tags: [Операции и категории]
+      operationId: listCategoryRules
+      summary: Правила категорий клиента
+      responses:
+        '200':
+          description: Правила, от новых к старым; при совпадении нескольких действует самое новое
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryRuleList'
+              examples:
+                one:
+                  summary: Одно правило
+                  value:
+                    items:
+                      - id: "9b5afb9e-bb3a-4e61-9927-27ece9374b7a"
+                        match:
+                          counterparty: "Интернет-магазин «Посылка»"
+                        category: "home"
+                        created_at: "2026-10-11T12:40:00+03:00"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      tags: [Операции и категории]
+      operationId: createCategoryRule
+      summary: Добавить правило категории
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRuleCreate'
+            examples:
+              by_counterparty:
+                summary: Все операции получателя — в одну категорию
+                value:
+                  match:
+                    counterparty: "Интернет-магазин «Посылка»"
+                  category: "home"
+      responses:
+        '201':
+          description: Правило создано; категории операций и траты пересчитаны
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Location:
+              $ref: '#/components/headers/Location'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryRule'
+              examples:
+                created:
+                  summary: Созданное правило
+                  value:
+                    id: "9b5afb9e-bb3a-4e61-9927-27ece9374b7a"
+                    match:
+                      counterparty: "Интернет-магазин «Посылка»"
+                    category: "home"
+                    created_at: "2026-10-11T12:40:00+03:00"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /category-rules/{rule_id}:
+    delete:
+      tags: [Операции и категории]
+      operationId: deleteCategoryRule
+      summary: Удалить правило категории
+      parameters:
+        - $ref: '#/components/parameters/RuleId'
+      responses:
+        '204':
+          description: Правило удалено; категории снова определяет автоматика
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /offers:
+    get:
+      tags: [Предложения]
+      operationId: listOffers
+      summary: Подсказки и предложения по потребностям прогноза
+      description: |
+        Группы по потребностям: нехватка денег до выплаты (`gap`), крупный платёж (`big_payment`), выплата
+        (`income`, например отпускные) и дни недели с повышенными тратами (`busy_day`). В группе — варианты,
+        сначала бесплатные подсказки и копилка, кредит — только рядом с ними.
+
+        Правила, которые сервис соблюдает всегда:
+        - кредит (`kind: credit`) — только в группах `gap` и `big_payment`, с `cost_rub` больше нуля, ПСК
+          и непустым `free_alternatives`; без бесплатной альтернативы кредит не предлагается совсем;
+        - на подписки и мелкие траты кредит не предлагается: потребность возникает только из прогноза остатка
+          меньше нуля или платежа от 50000 руб.;
+        - без согласия `personal_offers` в ответе только бесплатные подсказки и копилка, `credit_offers.enabled`
+          и `partner_offers.enabled` равны `false` с причиной;
+        - без свежего прогноза (данные отстали) кредит не предлагается: `reason: stale_data`;
+        - после «Не сейчас» по кредиту другой кредит на экране «Месяц» не появляется: `reason: paused`.
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Группы предложений
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferList'
+              examples:
+                with_consent:
+                  summary: Согласие на предложения дано (ставки, ПСК и партнёрские условия — условные)
+                  value:
+                    as_of: "2026-10-11"
+                    forecast_version: "fc-6cc615e6deb5"
+                    credit_offers:
+                      enabled: true
+                      reason: null
+                    partner_offers:
+                      enabled: true
+                      reason: null
+                    groups:
+                      - id: "gap:2026-11-01"
+                        trigger: "gap"
+                        date: "2026-11-01"
+                        need:
+                          id: "gap:2026-11-01"
+                          trigger: "gap"
+                          date: "2026-11-01"
+                          start: "2026-11-01"
+                          end: "2026-11-09"
+                          deficit: 12887
+                          min:
+                            date: "2026-11-09"
+                            balance: -12887
+                          payday: "2026-11-10"
+                          payout_kind: "salary"
+                          cause: "spending"
+                        offers:
+                          - id: "limit:2026-11-01"
+                            kind: "credit"
+                            type: "limit"
+                            trigger: "gap"
+                            group: "gap:2026-11-01"
+                            date: "2026-11-01"
+                            amount: 13000
+                            cost_rub: 93
+                            rate_apr: 0.29
+                            psk_percent: 29.013
+                            psk_rub: 93
+                            term:
+                              days: 9
+                              repay_date: "2026-11-10"
+                            partial: false
+                            free_alternatives:
+                              - "move:2026-11-01"
+                              - "cut:2026-11-01"
+                            effect:
+                              min_before: -12887
+                              min_after: 113
+                            status: "new"
+                          - id: "move:2026-11-01"
+                            kind: "advice"
+                            type: "move"
+                            trigger: "gap"
+                            group: "gap:2026-11-01"
+                            date: "2026-11-01"
+                            amount: 45000
+                            cost_rub: 0
+                            recurring_id: "rent"
+                            from_date: "2026-10-26"
+                            to_date: "2026-11-10"
+                            effect:
+                              min_after: 32113
+                            status: "new"
+                          - id: "cut:2026-11-01"
+                            kind: "advice"
+                            type: "cut"
+                            trigger: "gap"
+                            group: "gap:2026-11-01"
+                            date: "2026-11-01"
+                            amount: 850
+                            cost_rub: 0
+                            from_date: "2026-10-12"
+                            to_date: "2026-11-09"
+                            daily_cap: 850
+                            average_daily: 1342
+                            effect:
+                              min_after: 1363
+                            status: "new"
+                      - id: "big_payment:2026-12-10"
+                        trigger: "big_payment"
+                        date: "2026-12-10"
+                        need:
+                          id: "big_payment:2026-12-10"
+                          trigger: "big_payment"
+                          date: "2026-12-10"
+                          start: "2026-12-10"
+                          end: "2026-12-16"
+                          deficit: 63474
+                          min:
+                            date: "2026-12-16"
+                            balance: -63474
+                          payday: "2026-12-17"
+                          payout_kind: "vacation_pay"
+                          cause: "spending"
+                          bill:
+                            id: "education"
+                            title: "Оплата обучения"
+                            date: "2026-12-10"
+                            amount: 120000
+                        offers:
+                          - id: "installment:2026-12-10"
+                            kind: "credit"
+                            type: "installment"
+                            trigger: "big_payment"
+                            group: "big_payment:2026-12-10"
+                            date: "2026-12-10"
+                            amount: 120000
+                            cost_rub: 10350
+                            rate_apr: 0.29
+                            psk_percent: 28.995
+                            psk_rub: 10350
+                            term:
+                              months: 6
+                              first_payment_date: "2027-01-10"
+                              repay_date: "2027-06-10"
+                              monthly_payment: 21725
+                              total: 130350
+                            options:
+                              - months: 3
+                                monthly_payment: 41949
+                                total: 125847
+                                overpay: 5847
+                                first_payment_date: "2027-01-10"
+                                last_payment_date: "2027-03-10"
+                              - months: 6
+                                monthly_payment: 21725
+                                total: 130350
+                                overpay: 10350
+                                first_payment_date: "2027-01-10"
+                                last_payment_date: "2027-06-10"
+                              - months: 12
+                                monthly_payment: 11640
+                                total: 139680
+                                overpay: 19680
+                                first_payment_date: "2027-01-10"
+                                last_payment_date: "2027-12-10"
+                            free_alternatives:
+                              - "savings:2026-12-10"
+                            effect:
+                              min_before: -54724
+                              min_after: 65276
+                            status: "new"
+                          - id: "savings:2026-12-10"
+                            kind: "savings"
+                            type: "savings"
+                            trigger: "big_payment"
+                            group: "big_payment:2026-12-10"
+                            date: "2026-12-10"
+                            amount: 120000
+                            per_payment: 40000
+                            payment_dates:
+                              - "2026-10-23"
+                              - "2026-11-10"
+                              - "2026-11-25"
+                            rate_apr: 0.14
+                            interest_rub: 1427
+                            cost_rub: 0
+                            effect:
+                              ok: false
+                              first_negative: "2026-10-26"
+                              min_after: -118022
+                            status: "new"
+                      - id: "income:2026-12-17"
+                        trigger: "income"
+                        date: "2026-12-17"
+                        offers:
+                          - id: "insurance:2026-12-17"
+                            kind: "partner"
+                            type: "insurance"
+                            trigger: "income"
+                            group: "income:2026-12-17"
+                            date: "2026-12-17"
+                            price_rub: 1500
+                            cost_rub: 0
+                            status: "new"
+                          - id: "travel_cashback:2026-12-17"
+                            kind: "partner"
+                            type: "travel_cashback"
+                            trigger: "income"
+                            group: "income:2026-12-17"
+                            date: "2026-12-17"
+                            cashback_pct: 5
+                            cashback_rub: 1925
+                            cost_rub: 0
+                            status: "new"
+                          - id: "fx:2026-12-17"
+                            kind: "partner"
+                            type: "fx"
+                            trigger: "income"
+                            group: "income:2026-12-17"
+                            date: "2026-12-17"
+                            cost_rub: 0
+                            status: "new"
+                      - id: "gap:2026-12-20"
+                        trigger: "gap"
+                        date: "2026-12-20"
+                        need:
+                          id: "gap:2026-12-20"
+                          trigger: "gap"
+                          date: "2026-12-20"
+                          start: "2026-12-20"
+                          end: "2026-12-24"
+                          deficit: 14137
+                          min:
+                            date: "2026-12-24"
+                            balance: -14137
+                          payday: "2026-12-25"
+                          payout_kind: "advance"
+                          cause: "spending"
+                        offers: []
+                      - id: "busy_day:sat,sun"
+                        trigger: "busy_day"
+                        date: null
+                        offers:
+                          - id: "busy_cashback:sat,sun"
+                            kind: "partner"
+                            type: "busy_cashback"
+                            trigger: "busy_day"
+                            group: "busy_day:sat,sun"
+                            date: null
+                            cashback_pct: 3
+                            cashback_rub: 550
+                            weekdays:
+                              - 5
+                              - 6
+                            cost_rub: 0
+                            status: "new"
+                without_consent:
+                  summary: Согласия на предложения нет — только бесплатные варианты
+                  value:
+                    as_of: "2026-10-11"
+                    forecast_version: "fc-6cc615e6deb5"
+                    credit_offers:
+                      enabled: false
+                      reason: "consent_missing"
+                    partner_offers:
+                      enabled: false
+                      reason: "consent_missing"
+                    groups:
+                      - id: "gap:2026-11-01"
+                        trigger: "gap"
+                        date: "2026-11-01"
+                        need:
+                          id: "gap:2026-11-01"
+                          trigger: "gap"
+                          date: "2026-11-01"
+                          start: "2026-11-01"
+                          end: "2026-11-09"
+                          deficit: 12887
+                          min:
+                            date: "2026-11-09"
+                            balance: -12887
+                          payday: "2026-11-10"
+                          payout_kind: "salary"
+                          cause: "spending"
+                        offers:
+                          - id: "move:2026-11-01"
+                            kind: "advice"
+                            type: "move"
+                            trigger: "gap"
+                            group: "gap:2026-11-01"
+                            date: "2026-11-01"
+                            amount: 45000
+                            cost_rub: 0
+                            recurring_id: "rent"
+                            from_date: "2026-10-26"
+                            to_date: "2026-11-10"
+                            effect:
+                              min_after: 32113
+                            status: "new"
+                          - id: "cut:2026-11-01"
+                            kind: "advice"
+                            type: "cut"
+                            trigger: "gap"
+                            group: "gap:2026-11-01"
+                            date: "2026-11-01"
+                            amount: 850
+                            cost_rub: 0
+                            from_date: "2026-10-12"
+                            to_date: "2026-11-09"
+                            daily_cap: 850
+                            average_daily: 1342
+                            effect:
+                              min_after: 1363
+                            status: "new"
+                      - id: "big_payment:2026-12-10"
+                        trigger: "big_payment"
+                        date: "2026-12-10"
+                        need:
+                          id: "big_payment:2026-12-10"
+                          trigger: "big_payment"
+                          date: "2026-12-10"
+                          start: "2026-12-10"
+                          end: "2026-12-16"
+                          deficit: 63474
+                          min:
+                            date: "2026-12-16"
+                            balance: -63474
+                          payday: "2026-12-17"
+                          payout_kind: "vacation_pay"
+                          cause: "spending"
+                          bill:
+                            id: "education"
+                            title: "Оплата обучения"
+                            date: "2026-12-10"
+                            amount: 120000
+                        offers:
+                          - id: "savings:2026-12-10"
+                            kind: "savings"
+                            type: "savings"
+                            trigger: "big_payment"
+                            group: "big_payment:2026-12-10"
+                            date: "2026-12-10"
+                            amount: 120000
+                            per_payment: 40000
+                            payment_dates:
+                              - "2026-10-23"
+                              - "2026-11-10"
+                              - "2026-11-25"
+                            rate_apr: 0.14
+                            interest_rub: 1427
+                            cost_rub: 0
+                            effect:
+                              ok: false
+                              first_negative: "2026-10-26"
+                              min_after: -118022
+                            status: "new"
+                      - id: "gap:2026-12-20"
+                        trigger: "gap"
+                        date: "2026-12-20"
+                        need:
+                          id: "gap:2026-12-20"
+                          trigger: "gap"
+                          date: "2026-12-20"
+                          start: "2026-12-20"
+                          end: "2026-12-24"
+                          deficit: 14137
+                          min:
+                            date: "2026-12-24"
+                            balance: -14137
+                          payday: "2026-12-25"
+                          payout_kind: "advance"
+                          cause: "spending"
+                        offers: []
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /offers/{offer_id}/decision:
+    post:
+      tags: [Предложения]
+      operationId: decideOffer
+      summary: Решение клиента по варианту
+      description: |
+        `accept` — принять: бесплатная подсказка сразу меняет прогноз, кредит и копилка открывают
+        стандартное оформление продукта в приложении банка (`next_step`) — сервис календаря сам продукт
+        не выдаёт. `decline` — «Не сейчас», `cancel` — отменить принятое, `restore` — вернуть скрытое.
+        Повтор запроса с тем же `Idempotency-Key` возвращает тот же результат. Если прогноз пересчитан
+        после того, как клиент увидел вариант, ответ `409`: вариант нужно показать заново.
+      parameters:
+        - $ref: '#/components/parameters/OfferId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferDecisionRequest'
+            examples:
+              accept_limit:
+                summary: Клиент принимает кредитный лимит до зарплаты
+                value:
+                  decision: "accept"
+                  forecast_version: "fc-6cc615e6deb5"
+      responses:
+        '200':
+          description: Решение принято
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferDecisionResult'
+              examples:
+                accepted:
+                  summary: Лимит принят — приложение открывает оформление
+                  value:
+                    offer_id: "limit:2026-11-01"
+                    decision: "accept"
+                    status: "accepted"
+                    forecast_version: "fc-0634ccb5e160"
+                    next_step:
+                      action: "open_application"
+                      product: "credit_limit"
+                      amount: 13000
+                      repay_date: "2026-11-10"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /events/manual:
+    get:
+      tags: [События клиента]
+      operationId: listManualEvents
+      summary: Платежи, добавленные клиентом
+      responses:
+        '200':
+          description: События клиента
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualEventList'
+              examples:
+                one:
+                  summary: Одно событие
+                  value:
+                    items:
+                      - id: "1ab11fe0-0bbd-4abd-b3dc-480310ce0b06"
+                        title: "Парковка"
+                        amount: 2500
+                        day: 5
+                        frequency: "monthly"
+                        created_at: "2026-10-11T12:50:00+03:00"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      tags: [События клиента]
+      operationId: createManualEvent
+      summary: Добавить платёж вручную
+      description: |
+        Второстепенный путь для того, чего нет в данных банка. Платежи, найденные в выписке другого банка,
+        сюда не отправляются — они остаются на устройстве.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualEventCreate'
+            examples:
+              monthly:
+                summary: Ежемесячный платёж
+                value:
+                  title: "Парковка"
+                  amount: 2500
+                  day: 5
+                  frequency: "monthly"
+      responses:
+        '201':
+          description: Событие добавлено, прогноз пересчитан
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Location:
+              $ref: '#/components/headers/Location'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualEvent'
+              examples:
+                created:
+                  summary: Созданное событие
+                  value:
+                    id: "1ab11fe0-0bbd-4abd-b3dc-480310ce0b06"
+                    title: "Парковка"
+                    amount: 2500
+                    day: 5
+                    frequency: "monthly"
+                    created_at: "2026-10-11T12:50:00+03:00"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /events/manual/{event_id}:
+    delete:
+      tags: [События клиента]
+      operationId: deleteManualEvent
+      summary: Удалить платёж, добавленный вручную
+      parameters:
+        - $ref: '#/components/parameters/ManualEventId'
+      responses:
+        '204':
+          description: Событие удалено, прогноз пересчитан
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /settings:
+    get:
+      tags: [Настройки]
+      operationId: getSettings
+      summary: Поправки клиента к данным банка
+      responses:
+        '200':
+          description: Настройки
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+              examples:
+                defaults:
+                  summary: Всё берётся из данных банка
+                  value:
+                    advance_day: 25
+                    salary_day: 10
+                    gross_monthly: null
+                    daily_spend: null
+                    reminders: true
+                    updated_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    put:
+      tags: [Настройки]
+      operationId: updateSettings
+      summary: Изменить поправки
+      description: Передаются только изменяемые поля; `null` возвращает значение из данных банка.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsUpdate'
+            examples:
+              daily:
+                summary: Клиент задаёт свои траты в день
+                value:
+                  daily_spend: 1200
+      responses:
+        '200':
+          description: Настройки после изменения; прогноз пересчитан
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+              examples:
+                updated:
+                  summary: Траты в день заданы клиентом
+                  value:
+                    advance_day: 25
+                    salary_day: 10
+                    gross_monthly: null
+                    daily_spend: 1200
+                    reminders: true
+                    updated_at: "2026-10-11T13:00:00+03:00"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /consents:
+    get:
+      tags: [Согласия и данные]
+      operationId: listConsents
+      summary: Согласия клиента
+      description: |
+        Раздельные согласия: каждое — отдельным экраном, необязательные выключены по умолчанию.
+        Журнал хранит вид согласия, версию текста и дату — без ФИО. Согласия на учёт выписок других банков
+        в кредитных решениях в контракте нет: выписки на сервер не передаются.
+      responses:
+        '200':
+          description: Согласия
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentList'
+              examples:
+                start:
+                  summary: Календарь включён, необязательные согласия не даны
+                  value:
+                    items:
+                      - type: "calendar"
+                        granted: true
+                        text_version: "calendar-1.0"
+                        updated_at: "2026-10-01T09:30:00+03:00"
+                      - type: "statement_import"
+                        granted: false
+                        text_version: "statement-1.0"
+                        updated_at: null
+                      - type: "personal_offers"
+                        granted: false
+                        text_version: "offers-1.0"
+                        updated_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /consents/{consent_type}:
+    put:
+      tags: [Согласия и данные]
+      operationId: setConsent
+      summary: Дать или отозвать согласие
+      description: |
+        Действует сразу: после отзыва `personal_offers` следующий `GET /offers` не содержит предложений
+        банка и партнёров, а показанные ранее варианты скрываются. Отзыв `calendar` выключает календарь
+        и запускает удаление его данных, как `POST /my-data/deletion` со `scope: all`.
+      parameters:
+        - $ref: '#/components/parameters/ConsentTypePath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentUpdate'
+            examples:
+              grant_offers:
+                summary: Клиент соглашается на персональные предложения
+                value:
+                  granted: true
+                  text_version: "offers-1.0"
+      responses:
+        '200':
+          description: Согласие после изменения
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Consent'
+              examples:
+                granted:
+                  summary: Согласие дано
+                  value:
+                    type: "personal_offers"
+                    granted: true
+                    text_version: "offers-1.0"
+                    updated_at: "2026-10-11T12:30:00+03:00"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /my-data:
+    get:
+      tags: [Согласия и данные]
+      operationId: getMyData
+      summary: «Мои данные» — что сервис знает о клиенте и откуда
+      responses:
+        '200':
+          description: Сводка данных клиента
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyDataSummary'
+              examples:
+                demo:
+                  summary: Сводка демо-клиента
+                  value:
+                    client_ref: "demo-client-001"
+                    sources:
+                      - source: "core_banking"
+                        data:
+                          - "счета и остатки"
+                        period_to: "2026-10-11"
+                      - source: "processing"
+                        data:
+                          - "операции по картам и счетам: дата, сумма, тип, MCC, получатель"
+                        period_from: "2026-01-01"
+                        period_to: "2026-10-11"
+                      - source: "salary_project"
+                        data:
+                          - "дни аванса и зарплаты"
+                          - "начисление"
+                          - "отпуск и отпускные"
+                      - source: "preapproved"
+                        data:
+                          - "предодобренный кредитный лимит"
+                          - "рассрочка"
+                      - source: "crm"
+                        data:
+                          - "согласия на предложения"
+                    stored:
+                      recurring: 5
+                      category_rules: 1
+                      manual_events: 1
+                      offer_decisions: 0
+                      forecast_days: 81
+                    device_only:
+                      - "выписки других банков и операции из них"
+                      - "правки категорий для операций из выписок"
+                    consents:
+                      - type: "calendar"
+                        granted: true
+                        text_version: "calendar-1.0"
+                        updated_at: "2026-10-01T09:30:00+03:00"
+                      - type: "statement_import"
+                        granted: false
+                        text_version: "statement-1.0"
+                        updated_at: null
+                      - type: "personal_offers"
+                        granted: false
+                        text_version: "offers-1.0"
+                        updated_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /my-data/deletion:
+    post:
+      tags: [Согласия и данные]
+      operationId: requestDeletion
+      summary: Удалить данные календаря
+      description: |
+        `scope: all` — всё, что хранит сервис календаря: производные агрегаты, прогнозы, решения по регулярным
+        платежам и предложениям, правила категорий, события и настройки клиента; календарь выключается.
+        `scope: client_inputs` — только то, что ввёл клиент: правила, события, настройки, решения.
+        Операции и счета остаются в системах банка — это данные банковского обслуживания, сервис их не копирует.
+        Журнал согласий хранится по правилам банка: факт согласия и его отзыва должен подтверждаться.
+        Удаление выполняется сразу после запроса; `deadline` — предельный срок по ст. 21 152-ФЗ (до 30 дней).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeletionRequestCreate'
+            examples:
+              all:
+                summary: Удалить всё
+                value:
+                  scope: "all"
+      responses:
+        '202':
+          description: Запрос принят
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Location:
+              $ref: '#/components/headers/Location'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletionRequest'
+              examples:
+                accepted:
+                  summary: Принят в работу
+                  value:
+                    id: "3a282d3d-ac77-43c6-836d-a99cec1be90c"
+                    scope: "all"
+                    status: "accepted"
+                    created_at: "2026-10-11T13:05:00+03:00"
+                    completed_at: null
+                    deadline: "2026-11-10"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /my-data/deletion/{request_id}:
+    get:
+      tags: [Согласия и данные]
+      operationId: getDeletionRequest
+      summary: Состояние запроса на удаление
+      parameters:
+        - $ref: '#/components/parameters/DeletionRequestId'
+      responses:
+        '200':
+          description: Состояние запроса
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletionRequest'
+              examples:
+                done:
+                  summary: Удаление выполнено
+                  value:
+                    id: "3a282d3d-ac77-43c6-836d-a99cec1be90c"
+                    scope: "all"
+                    status: "done"
+                    created_at: "2026-10-11T13:05:00+03:00"
+                    completed_at: "2026-10-11T13:06:00+03:00"
+                    deadline: "2026-11-10"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /snapshot:
+    get:
+      tags: [Служебное]
+      operationId: getSnapshot
+      summary: Срез данных клиента для расчёта на устройстве
+      description: |
+        Те же данные, на которых сервис считает календарь, в формате демо-набора `data/mock-bank-api.json`.
+        Нужен веб-ядру приложения: чтобы наложить на прогноз банка операции из выписок, которые есть только
+        на устройстве, и чтобы показать календарь, если сервис расчёта недоступен (тот же код модели работает
+        на устройстве). В срезе нет ФИО, паспортных данных, адреса и номеров карт и счетов.
+      responses:
+        '200':
+          description: Срез данных
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankDataSnapshot'
+              examples:
+                demo:
+                  summary: Демо-набор (в примере три операции из 344)
+                  value:
+                    meta:
+                      description: "Имитация ответа API банка для демо Финкалендаря. Структура условна; в реальном контуре данные приходят из АБС/процессинга банка, а не вводятся клиентом."
+                      as_of: "2026-10-11"
+                      client_id: "demo-client-001"
+                      currency: "RUB"
+                      disclaimer: "Все суммы условные, персона вымышленная"
+                    client:
+                      segment: "salary_client"
+                      age_band: "25-34"
+                      city: "Москва"
+                      salary_project: true
+                      employer: "ООО «Техноцентр»"
+                      products:
+                        - "debit_card"
+                        - "savings_account"
+                      preapproved:
+                        credit_limit:
+                          amount: 80000
+                          rate_apr: 0.29
+                          grace_days: 0
+                          product: "кредитный лимит к карте"
+                        installment:
+                          max_amount: 150000
+                          months:
+                            - 3
+                            - 6
+                            - 12
+                    accounts:
+                      - id: "acc-main"
+                        type: "debit_card"
+                        balance: 24000
+                      - id: "acc-save"
+                        type: "savings_account"
+                        balance: 15000
+                        rate: 0.14
+                    employer_schedule:
+                      advance_day: 25
+                      salary_day: 10
+                      advance_rule: "пропорционально отработанным дням с 1 по 15 (норма рабочего времени по производственному календарю)"
+                      gross_monthly: 135000
+                    planned:
+                      - type: "vacation"
+                        from: "2026-12-21"
+                        to: "2027-01-10"
+                        vacation_pay_date: "2026-12-17"
+                        vacation_pay_estimate: 68000
+                        source: "заявление на отпуск, кадровая система работодателя (зарплатный проект)"
+                      - type: "recurring_bill"
+                        name: "Оплата обучения"
+                        amount: -120000
+                        schedule: "раз в полгода, до 10 числа"
+                        next_dates:
+                          - "2026-12-10"
+                          - "2027-06-10"
+                        source: "обнаружено по истории платежей (июнь 2026) и реквизитам вуза"
+                    transactions:
+                      - id: "tx1001"
+                        date: "2026-01-01"
+                        amount: 58725
+                        currency: "RUB"
+                        type: "income"
+                        category: "salary"
+                        counterparty: "ООО «Техноцентр» (работодатель)"
+                        note: "зарплата за вторую половину прошлого месяца"
+                      - id: "tx1061"
+                        date: "2026-01-01"
+                        amount: -700
+                        currency: "RUB"
+                        type: "card"
+                        category: "everyday"
+                        counterparty: "Кофейня «Утро»"
+                        mcc: 5814
+                      - id: "tx1062"
+                        date: "2026-01-02"
+                        amount: -900
+                        currency: "RUB"
+                        type: "card"
+                        category: "groceries"
+                        counterparty: "Магазин «Продукты 24»"
+                        mcc: 5411
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /health/live:
+    get:
+      tags: [Служебное]
+      operationId: getLiveness
+      summary: Процесс жив
+      description: Для оркестратора контейнеров; без данных клиентов и без авторизации, доступен только внутри контура.
+      security: []
+      responses:
+        '200':
+          description: Процесс отвечает
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              examples:
+                ok:
+                  summary: Работает
+                  value:
+                    status: "ok"
+
+  /health/ready:
+    get:
+      tags: [Служебное]
+      operationId: getReadiness
+      summary: Сервис готов принимать запросы
+      description: |
+        Проверяет хранилище расчётов, поток событий об операциях и справочник производственного календаря.
+        Пока не готов — балансировщик не направляет запросы, приложение показывает последний расчёт с датой.
+      security: []
+      responses:
+        '200':
+          description: Готов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              examples:
+                ready:
+                  summary: Все зависимости доступны
+                  value:
+                    status: "ok"
+                    version: "1.0.0"
+                    model_version: "3.0.0"
+                    checks:
+                      - name: "storage"
+                        status: "ok"
+                      - name: "operation_events"
+                        status: "ok"
+                      - name: "production_calendar"
+                        status: "ok"
+        '503':
+          description: Не готов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              examples:
+                storage_down:
+                  summary: Хранилище расчётов недоступно
+                  value:
+                    status: "fail"
+                    version: "1.0.0"
+                    model_version: "3.0.0"
+                    checks:
+                      - name: "storage"
+                        status: "fail"
+                      - name: "operation_events"
+                        status: "ok"
+                      - name: "production_calendar"
+                        status: "ok"
+
+components:
+  securitySchemes:
+    bankToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Токен сессии мобильного приложения банка. Выдаёт сервер аутентификации банка; сервис календаря
+        только проверяет подпись, срок и аудиторию. В `sub` — псевдонимный идентификатор клиента:
+        ФИО, телефона и номеров договоров в токене нет.
+
+  parameters:
+    MonthPath:
+      name: month
+      in: path
+      required: true
+      description: Месяц `YYYY-MM`
+      schema:
+        $ref: '#/components/schemas/Month'
+      example: '2026-10'
+    MonthQuery:
+      name: month
+      in: query
+      required: true
+      description: Месяц `YYYY-MM`
+      schema:
+        $ref: '#/components/schemas/Month'
+      example: '2026-09'
+    FromDate:
+      name: from
+      in: query
+      required: false
+      description: Первый день периода; по умолчанию — завтра для прогноза и 90 дней назад для операций
+      schema:
+        type: string
+        format: date
+      example: '2026-10-12'
+    ToDate:
+      name: to
+      in: query
+      required: false
+      description: Последний день периода включительно; для прогноза — не дальше горизонта расчёта
+      schema:
+        type: string
+        format: date
+      example: '2026-12-31'
+    CategoryFilter:
+      name: category
+      in: query
+      required: false
+      description: Только операции этой категории
+      schema:
+        $ref: '#/components/schemas/CategoryId'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Размер страницы
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Курсор следующей страницы из `next_cursor`
+      schema:
+        type: string
+        maxLength: 200
+    RecurringId:
+      name: recurring_id
+      in: path
+      required: true
+      description: Идентификатор регулярного платежа
+      schema:
+        type: string
+        maxLength: 100
+      example: cinema
+    OperationId:
+      name: operation_id
+      in: path
+      required: true
+      description: Идентификатор операции
+      schema:
+        type: string
+        maxLength: 100
+      example: tx1165
+    RuleId:
+      name: rule_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OfferId:
+      name: offer_id
+      in: path
+      required: true
+      description: Идентификатор варианта из `GET /offers`
+      schema:
+        type: string
+        maxLength: 100
+      example: 'limit:2026-11-01'
+    ManualEventId:
+      name: event_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ConsentTypePath:
+      name: consent_type
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ConsentType'
+    DeletionRequestId:
+      name: request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ попытки (UUID); повтор с тем же ключом не создаёт второго действия
+      schema:
+        type: string
+        format: uuid
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: '`ETag` прошлого ответа; если расчёт не изменился — ответ `304` без тела'
+      schema:
+        type: string
+
+  headers:
+    XRequestId:
+      description: Идентификатор запроса для журналов и обращений в поддержку; не содержит данных клиента
+      schema:
+        type: string
+        format: uuid
+    ETag:
+      description: Версия расчёта (совпадает с `forecast_version`)
+      schema:
+        type: string
+    CacheControl:
+      description: Ответы с данными клиента не кэшируются ни на устройстве, ни в промежуточных узлах
+      schema:
+        type: string
+        enum: [no-store]
+    RetryAfter:
+      description: Через сколько секунд повторить запрос
+      schema:
+        type: integer
+        minimum: 1
+    Location:
+      description: Адрес созданного ресурса
+      schema:
+        type: string
+
+  responses:
+    NotModified:
+      description: Расчёт не изменился с прошлого ответа
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        ETag:
+          $ref: '#/components/headers/ETag'
+    BadRequest:
+      description: Ошибка в параметрах или теле запроса
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            bad_month:
+              summary: Месяц вне горизонта
+              value:
+                type: "urn:fincalendar:problem:validation"
+                title: "Неверный параметр"
+                status: 400
+                detail: "Месяц 2027-03 за пределами горизонта расчёта (до 2026-12-31)"
+                request_id: "af2f9d3a-bfbb-4cb7-8657-8c214b1f3a4e"
+    Unauthorized:
+      description: Нет токена, токен просрочен или подпись неверна
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            expired:
+              summary: Токен просрочен
+              value:
+                type: "urn:fincalendar:problem:unauthorized"
+                title: "Нужно войти в приложение заново"
+                status: 401
+                request_id: "cdc07062-9064-4775-adc0-e8758e124dba"
+    Forbidden:
+      description: Нет согласия, без которого функция не работает, или календарь выключен
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            calendar_off:
+              summary: Календарь не включён
+              value:
+                type: "urn:fincalendar:problem:consent-required"
+                title: "Календарь не включён"
+                status: 403
+                detail: "Включите календарь в настройках приложения"
+                consent: "calendar"
+                request_id: "34dfb667-d815-41d1-8b5c-6386999a918b"
+    NotFound:
+      description: Объект не найден или принадлежит другому клиенту
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            offer:
+              summary: Вариант больше не действует
+              value:
+                type: "urn:fincalendar:problem:not-found"
+                title: "Вариант больше не действует"
+                status: 404
+                request_id: "91057d65-7923-4a18-a436-bd5b3f9d4770"
+    Conflict:
+      description: Прогноз пересчитан после показа варианта; нужно показать варианты заново
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            outdated:
+              summary: Версия прогноза устарела
+              value:
+                type: "urn:fincalendar:problem:offer-outdated"
+                title: "Прогноз обновился"
+                status: 409
+                detail: "После новой операции прогноз пересчитан — покажите варианты заново"
+                request_id: "96d418e4-e50f-4aa9-b808-1cee5477c446"
+    TooManyRequests:
+      description: Слишком частые запросы одного клиента
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            limit:
+              summary: Превышен лимит запросов
+              value:
+                type: "urn:fincalendar:problem:rate-limited"
+                title: "Слишком много запросов"
+                status: 429
+                request_id: "465b6da0-41fc-4cac-8428-74a0b13bf7af"
+    ServiceUnavailable:
+      description: |
+        Сервис расчёта временно недоступен. Приложение показывает последний полученный расчёт с датой
+        или считает календарь на устройстве по `GET /snapshot`; кредитные предложения при этом не показываются.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            maintenance:
+              summary: Пересчёт после обновления правил
+              value:
+                type: "urn:fincalendar:problem:unavailable"
+                title: "Расчёт временно недоступен"
+                status: 503
+                detail: "Покажите последний расчёт с датой"
+                request_id: "ac5f0e75-bf2c-476b-9bef-73b51c4c35b0"
+
+  schemas:
+    Month:
+      type: string
+      pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+      description: Месяц `YYYY-MM`
+      example: '2026-10'
+
+    CategoryId:
+      type: string
+      description: |
+        Категория трат (пятнадцать значений) или `income` — поступления. Совпадает со справочником
+        веб-ядра `app/src/categories.js`.
+      enum: [groceries, cafe, transport, auto, health, utilities, subscriptions, entertainment, clothes, home,
+        education, finance, transfers, cash, other, income]
+
+    OperationType:
+      type: string
+      description: Тип операции — как в данных банка и в импорте выписок
+      enum: [income, card, payment, transfer, cash, fee, refund]
+
+    Category:
+      type: object
+      required: [id, name, color, spending]
+      properties:
+        id:
+          $ref: '#/components/schemas/CategoryId'
+        name:
+          type: string
+          description: Название для интерфейса
+        color:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: Цвет на диаграмме трат
+        hint:
+          type: string
+          description: Что входит в категорию
+        spending:
+          type: boolean
+          description: Входит ли категория в траты (`false` только у `income`)
+
+    CategoryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+
+    Operation:
+      type: object
+      description: |
+        Операция по счёту или карте банка. Совместима с операцией импорта выписки на устройстве
+        (`docs/tech/contracts.md`, раздел 3): те же поля и значения.
+      required: [id, date, amount, currency, type, category, counterparty]
+      properties:
+        id:
+          type: string
+        date:
+          type: string
+          format: date
+        amount:
+          type: number
+          description: Положительная — поступление, отрицательная — списание
+        currency:
+          type: string
+          enum: [RUB]
+        type:
+          $ref: '#/components/schemas/OperationType'
+        category:
+          $ref: '#/components/schemas/CategoryId'
+        category_source:
+          type: string
+          description: |
+            Откуда категория: `rule` — правило клиента, `type` — тип операции, `mcc` — код торговой точки,
+            `bank` — категория из систем банка, `text` — описание операции, `default` — ничего не подошло
+          enum: [rule, type, mcc, bank, text, default]
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Уверенность в категории
+        bank_category:
+          type: string
+          description: Исходная категория из систем банка
+        mcc:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 9999
+          description: Код категории торговой точки (ISO 18245); у переводов и платежей по реквизитам — `null`
+        counterparty:
+          type: string
+          description: Организация или магазин; переводы физлицам — обезличенно, без имён
+        note:
+          type: string
+          description: Назначение платежа без персональных данных
+        source:
+          type: string
+          description: |
+            `bank` — операция банка. `statement` есть только в формате импорта на устройстве: сервер такие
+            операции не принимает и не отдаёт
+          enum: [bank, statement]
+
+    OperationPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Operation'
+        next_cursor:
+          type: string
+          nullable: true
+          description: Курсор следующей страницы; `null` — страниц больше нет
+
+    CategoryChange:
+      type: object
+      additionalProperties: false
+      required: [category]
+      properties:
+        category:
+          $ref: '#/components/schemas/CategoryId'
+        remember:
+          type: boolean
+          default: false
+          description: Создать правило для всех операций этого получателя
+
+    CategoryChangeResult:
+      type: object
+      required: [operation]
+      properties:
+        operation:
+          $ref: '#/components/schemas/Operation'
+        rule:
+          $ref: '#/components/schemas/CategoryRule'
+
+    RuleMatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Условия правила; все указанные должны совпасть
+      properties:
+        counterparty:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Получатель — точное совпадение без учёта регистра и кавычек
+        mcc:
+          type: integer
+          minimum: 0
+          maximum: 9999
+        text:
+          type: string
+          minLength: 3
+          maxLength: 100
+          description: Фрагмент описания операции
+        direction:
+          type: string
+          enum: [in, out]
+
+    CategoryRule:
+      type: object
+      required: [id, match, category, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        match:
+          $ref: '#/components/schemas/RuleMatch'
+        category:
+          $ref: '#/components/schemas/CategoryId'
+        created_at:
+          type: string
+          format: date-time
+
+    CategoryRuleCreate:
+      type: object
+      additionalProperties: false
+      required: [match, category]
+      properties:
+        match:
+          $ref: '#/components/schemas/RuleMatch'
+        category:
+          $ref: '#/components/schemas/CategoryId'
+
+    CategoryRuleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryRule'
+
+    SpendingItem:
+      type: object
+      required: [category, name, color, amount, count, share]
+      properties:
+        category:
+          $ref: '#/components/schemas/CategoryId'
+        name:
+          type: string
+        color:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+        amount:
+          type: number
+          minimum: 0
+          description: Сумма трат категории, положительное число
+        count:
+          type: integer
+          minimum: 0
+          description: Число списаний
+        share:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Доля в тратах месяца
+
+    SpendingSummary:
+      type: object
+      required: [month, from, to, currency, total, items]
+      properties:
+        month:
+          $ref: '#/components/schemas/Month'
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        currency:
+          type: string
+          enum: [RUB]
+        total:
+          type: number
+          minimum: 0
+          description: Все траты месяца
+        income_total:
+          type: number
+          minimum: 0
+          description: Все поступления месяца (в траты не входят)
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpendingItem'
+
+    RecurringPayment:
+      type: object
+      required: [id, title, category, interval, day, amount, count, confidence, last_date, next_date, status]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+          description: Получатель или название, которое дал клиент
+        category:
+          $ref: '#/components/schemas/CategoryId'
+        type:
+          $ref: '#/components/schemas/OperationType'
+        mcc:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 9999
+        interval:
+          type: string
+          enum: [monthly, semiannual]
+        day:
+          type: integer
+          minimum: 1
+          maximum: 31
+          description: Обычный день списания (медиана)
+        amount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          description: Обычная сумма списания (медиана), положительное число
+        count:
+          type: integer
+          minimum: 3
+          description: Списаний подряд в серии
+        confidence:
+          type: string
+          description: '`regular` — пять и больше повторов, `likely` — три-четыре'
+          enum: [regular, likely]
+        last_date:
+          type: string
+          format: date
+        next_date:
+          type: string
+          format: date
+          nullable: true
+          description: Следующее ожидаемое списание в горизонте прогноза
+        status:
+          type: string
+          description: '`found` — найден, `confirmed` — подтверждён клиентом, `hidden` — скрыт и в прогноз не входит'
+          enum: [found, confirmed, hidden]
+
+    RecurringList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecurringPayment'
+
+    RecurringUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        status:
+          type: string
+          enum: [found, confirmed, hidden]
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: Своё название, например «Аренда»
+
+    CalendarEvent:
+      type: object
+      description: Денежное событие дня — факт из истории или ожидаемое по прогнозу
+      required: [id, date, amount, kind, fact]
+      properties:
+        id:
+          type: string
+        date:
+          type: string
+          format: date
+        amount:
+          type: number
+          description: Положительная — поступление, отрицательная — списание; у информационных событий — 0
+        kind:
+          type: string
+          description: |
+            `advance`, `salary`, `vacation_pay` — выплаты работодателя; `recurring` — регулярный платёж;
+            `planned` — крупный плановый платёж; `manual` — добавлен клиентом; `product` — движение по принятому
+            варианту (лимит, копилка, рассрочка, страховка); `operation` — другая операция из истории
+          enum: [advance, salary, vacation_pay, recurring, planned, manual, product, operation]
+        fact:
+          type: boolean
+          description: '`true` — операция уже прошла, `false` — ожидается по прогнозу'
+        title:
+          type: string
+          description: Получатель или название события; тексты интерфейса — в приложении
+        category:
+          $ref: '#/components/schemas/CategoryId'
+        shifted_from:
+          type: string
+          format: date
+          description: Выплата перенесена с этого выходного дня на предыдущий рабочий
+        recurring_id:
+          type: string
+        manual_event_id:
+          type: string
+          format: uuid
+        offer_id:
+          type: string
+          description: "Вариант, по которому возникло событие (`kind: product`)"
+        product_effect:
+          type: string
+          enum: [limit_in, limit_out, savings_in, savings_payout, installment_payment, income_savings, insurance]
+
+    CalendarDay:
+      type: object
+      required: [date, day_type, past, balance, character, events]
+      properties:
+        date:
+          type: string
+          format: date
+        day_type:
+          type: string
+          description: По производственному календарю
+          enum: [workday, weekend, holiday]
+        past:
+          type: boolean
+          description: День раньше даты расчёта (`as_of`)
+        balance:
+          type: number
+          nullable: true
+          description: Остаток на конец дня; сегодня — текущий, в прошлом — `null`
+        expected_spend:
+          type: number
+          minimum: 0
+          description: Ожидаемые повседневные траты дня (только будущие дни)
+        character:
+          type: string
+          enum: [short, payout, payment, busy, quiet, 'off', normal]
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalendarEvent'
+
+    BalancePoint:
+      type: object
+      required: [date, balance]
+      properties:
+        date:
+          type: string
+          format: date
+        balance:
+          type: number
+
+    Need:
+      type: object
+      description: Потребность по прогнозу — повод показать варианты
+      required: [id, trigger, date, start, end, deficit, min, payday, payout_kind, cause]
+      properties:
+        id:
+          type: string
+        trigger:
+          type: string
+          description: '`gap` — остаток уходит в минус до выплаты, `big_payment` — платёж от 50000 руб.'
+          enum: [gap, big_payment]
+        date:
+          type: string
+          format: date
+          description: Первый день потребности
+        start:
+          type: string
+          format: date
+        end:
+          type: string
+          format: date
+          description: Последний день с минусом (для `big_payment` без минуса — день платежа)
+        deficit:
+          type: number
+          minimum: 0
+          description: Сколько не хватает в худший день серии, положительное число
+        min:
+          $ref: '#/components/schemas/BalancePoint'
+        payday:
+          type: string
+          format: date
+          nullable: true
+          description: Ближайшая выплата после потребности; `null` — нет в горизонте
+        payout_kind:
+          type: string
+          nullable: true
+          enum: [advance, salary, vacation_pay, inflow, null]
+        cause:
+          type: string
+          description: '`spending` — траты и платежи, `savings` — минус создают взносы в копилку (тогда кредит не предлагается)'
+          enum: [spending, savings]
+        bill:
+          type: object
+          description: Крупный платёж (`big_payment`)
+          required: [id, date, amount]
+          properties:
+            id:
+              type: string
+            title:
+              type: string
+            date:
+              type: string
+              format: date
+            amount:
+              type: number
+              minimum: 0
+              exclusiveMinimum: true
+
+    ForecastDay:
+      type: object
+      required: [date, balance, expected_spend, events]
+      properties:
+        date:
+          type: string
+          format: date
+        balance:
+          type: number
+          description: Остаток на конец дня
+        expected_spend:
+          type: number
+          minimum: 0
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalendarEvent'
+
+    ForecastSummary:
+      type: object
+      required: [min, first_negative, needs]
+      properties:
+        min:
+          $ref: '#/components/schemas/BalancePoint'
+        first_negative:
+          type: string
+          format: date
+          nullable: true
+          description: Первый день с минусом; `null` — минуса в горизонте нет
+        needs:
+          type: integer
+          minimum: 0
+          description: Число потребностей в горизонте
+
+    Forecast:
+      type: object
+      required: [as_of, from, to, currency, opening_balance, forecast_version, computed_at, days, summary, needs]
+      properties:
+        as_of:
+          type: string
+          format: date
+          description: Дата, по состоянию на которую взяты операции и остаток
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        currency:
+          type: string
+          enum: [RUB]
+        opening_balance:
+          type: number
+          description: Остаток на карте на дату `as_of`
+        forecast_version:
+          type: string
+        computed_at:
+          type: string
+          format: date-time
+        model_version:
+          type: string
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/ForecastDay'
+        summary:
+          $ref: '#/components/schemas/ForecastSummary'
+        needs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Need'
+
+    MonthCalendar:
+      type: object
+      required: [month, as_of, currency, forecast_version, days, needs]
+      properties:
+        month:
+          $ref: '#/components/schemas/Month'
+        as_of:
+          type: string
+          format: date
+        currency:
+          type: string
+          enum: [RUB]
+        forecast_version:
+          type: string
+        days:
+          type: array
+          maxItems: 31
+          items:
+            $ref: '#/components/schemas/CalendarDay'
+        needs:
+          type: array
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/Need'
+
+    OfferStatus:
+      type: string
+      description: '`new` — показывается, `hidden` — «Не сейчас», `accepted` — принят'
+      enum: [new, hidden, accepted]
+
+    OfferEffect:
+      type: object
+      description: Как вариант меняет прогноз
+      properties:
+        min_before:
+          type: number
+          description: Минимум остатка на отрезке потребности без варианта
+        min_after:
+          type: number
+          description: Минимум остатка на том же отрезке с вариантом
+        ok:
+          type: boolean
+          description: Для копилки — не добавляет ли она новых дней с минусом
+        first_negative:
+          type: string
+          format: date
+          nullable: true
+          description: Для копилки — первый день минуса с ней
+
+    InstallmentTerms:
+      type: object
+      required: [months, monthly_payment, total, overpay]
+      properties:
+        months:
+          type: integer
+          minimum: 1
+        monthly_payment:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+        total:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+        overpay:
+          type: number
+          minimum: 0
+        first_payment_date:
+          type: string
+          format: date
+        last_payment_date:
+          type: string
+          format: date
+
+    CreditOffer:
+      type: object
+      description: |
+        Предодобренный кредитный лимит до выплаты (`limit`) или рассрочка крупного платежа (`installment`).
+        Только при потребности `gap` или `big_payment`; всегда с суммой, сроком, стоимостью в рублях и ПСК
+        и рядом с бесплатной альтернативой. ПСК рассчитывает кредитная система банка, календарь её показывает.
+      required: [id, kind, type, trigger, group, date, amount, cost_rub, rate_apr, psk_percent, psk_rub, term,
+        free_alternatives, effect, status]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [credit]
+        type:
+          type: string
+          enum: [limit, installment]
+        trigger:
+          type: string
+          enum: [gap, big_payment]
+        group:
+          type: string
+          description: Группа (потребность), к которой относится вариант
+        date:
+          type: string
+          format: date
+        amount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          description: Сумма лимита или рассрочки
+        cost_rub:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          description: Переплата в рублях за весь срок
+        rate_apr:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 1
+          description: Процентная ставка годовых, доля
+        psk_percent:
+          type: number
+          minimum: 0
+          description: ПСК, % годовых
+        psk_rub:
+          type: number
+          minimum: 0
+          description: ПСК в рублях
+        term:
+          type: object
+          description: Срок
+          required: [repay_date]
+          properties:
+            days:
+              type: integer
+              minimum: 1
+              description: Для лимита — дней до выплаты, которой он гасится
+            months:
+              type: integer
+              minimum: 1
+              description: Для рассрочки — срок в месяцах
+            repay_date:
+              type: string
+              format: date
+              description: Дата полного погашения
+            first_payment_date:
+              type: string
+              format: date
+            monthly_payment:
+              type: number
+              minimum: 0
+            total:
+              type: number
+              minimum: 0
+              description: Всего к возврату
+        options:
+          type: array
+          description: Для рассрочки — другие сроки на выбор
+          items:
+            $ref: '#/components/schemas/InstallmentTerms'
+        partial:
+          type: boolean
+          description: Вариант закрывает минус не полностью
+        free_alternatives:
+          type: array
+          minItems: 1
+          description: Бесплатные варианты той же группы — показываются рядом
+          items:
+            type: string
+        effect:
+          $ref: '#/components/schemas/OfferEffect'
+        status:
+          $ref: '#/components/schemas/OfferStatus'
+
+    AdviceOffer:
+      type: object
+      description: |
+        Бесплатная подсказка: перенести платёж на день выплаты (`move`), тратить не больше суммы в день
+        до выплаты (`cut`), уменьшить взнос в копилку (`savings_reduce`) или отменить копилку (`savings_cancel`).
+      required: [id, kind, type, trigger, group, date, amount, cost_rub, status]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [advice]
+        type:
+          type: string
+          enum: [move, cut, savings_reduce, savings_cancel]
+        trigger:
+          type: string
+          enum: [gap, big_payment]
+        group:
+          type: string
+        date:
+          type: string
+          format: date
+        amount:
+          type: number
+          minimum: 0
+          description: Сумма переносимого платежа, лимит трат в день или новый взнос
+        cost_rub:
+          type: number
+          enum: [0]
+        recurring_id:
+          type: string
+          description: Для `move` — какой платёж перенести
+        from_date:
+          type: string
+          format: date
+          description: Для `move` — исходная дата платежа; для `cut` — начало периода
+        to_date:
+          type: string
+          format: date
+          description: Для `move` — новая дата; для `cut` — последний день периода
+        daily_cap:
+          type: number
+          minimum: 0
+          description: Для `cut` — траты в день, при которых остаток не ниже 500 руб.
+        average_daily:
+          type: number
+          minimum: 0
+          description: Для `cut` — средние траты дня за 90 дней
+        savings_id:
+          type: string
+        effect:
+          $ref: '#/components/schemas/OfferEffect'
+        status:
+          $ref: '#/components/schemas/OfferStatus'
+
+    SavingsOffer:
+      type: object
+      description: |
+        Копилка: откладывать с выплат до крупного платежа (`savings`) или отложить часть отпускных
+        (`income_savings`). Бесплатно, с доходом по ставке накопительного счёта.
+      required: [id, kind, type, trigger, group, date, amount, cost_rub, status]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [savings]
+        type:
+          type: string
+          enum: [savings, income_savings]
+        trigger:
+          type: string
+          enum: [big_payment, income]
+        group:
+          type: string
+        date:
+          type: string
+          format: date
+        amount:
+          type: number
+          minimum: 0
+          description: Сколько набрать или отложить
+        per_payment:
+          type: number
+          minimum: 0
+          description: Взнос с каждой выплаты
+        payment_dates:
+          type: array
+          items:
+            type: string
+            format: date
+        rate_apr:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Ставка накопительного счёта, доля
+        interest_rub:
+          type: number
+          minimum: 0
+          description: Доход к дате платежа
+        cost_rub:
+          type: number
+          enum: [0]
+        effect:
+          $ref: '#/components/schemas/OfferEffect'
+        status:
+          $ref: '#/components/schemas/OfferStatus'
+
+    PartnerOffer:
+      type: object
+      description: |
+        Предложение партнёра из каталога партнёрской платформы банка: страховка поездки, кешбэк, напоминание
+        об обмене валюты, кешбэк в дни повышенных трат. Без кредита; данные клиента партнёру не передаются.
+        Только с согласием `personal_offers`.
+      required: [id, kind, type, trigger, group, date, cost_rub, status]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [partner]
+        type:
+          type: string
+          enum: [insurance, travel_cashback, fx, busy_cashback]
+        trigger:
+          type: string
+          enum: [income, busy_day]
+        group:
+          type: string
+        date:
+          type: string
+          format: date
+          nullable: true
+          description: Для `busy_day` — `null`
+        price_rub:
+          type: number
+          minimum: 0
+          description: Цена продукта партнёра
+        cashback_pct:
+          type: number
+          minimum: 0
+          maximum: 100
+        cashback_rub:
+          type: number
+          minimum: 0
+          description: Ожидаемый кешбэк — оценка по истории трат
+        weekdays:
+          type: array
+          description: Для `busy_cashback` — дни недели, 0 — понедельник
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        cost_rub:
+          type: number
+          enum: [0]
+        status:
+          $ref: '#/components/schemas/OfferStatus'
+
+    Offer:
+      oneOf:
+        - $ref: '#/components/schemas/CreditOffer'
+        - $ref: '#/components/schemas/AdviceOffer'
+        - $ref: '#/components/schemas/SavingsOffer'
+        - $ref: '#/components/schemas/PartnerOffer'
+      discriminator:
+        propertyName: kind
+        mapping:
+          credit: '#/components/schemas/CreditOffer'
+          advice: '#/components/schemas/AdviceOffer'
+          savings: '#/components/schemas/SavingsOffer'
+          partner: '#/components/schemas/PartnerOffer'
+
+    OfferGroup:
+      type: object
+      required: [id, trigger, date, offers]
+      properties:
+        id:
+          type: string
+        trigger:
+          type: string
+          enum: [gap, big_payment, income, busy_day]
+        date:
+          type: string
+          format: date
+          nullable: true
+        need:
+          $ref: '#/components/schemas/Need'
+        offers:
+          type: array
+          description: Пустой список — подходящих вариантов нет (например, без бесплатной альтернативы кредит не предлагается)
+          items:
+            $ref: '#/components/schemas/Offer'
+
+    OfferChannelState:
+      type: object
+      required: [enabled, reason]
+      properties:
+        enabled:
+          type: boolean
+        reason:
+          type: string
+          nullable: true
+          description: |
+            Почему выключено: `consent_missing` — нет согласия `personal_offers`; `paused` — клиент ответил
+            «Не сейчас»; `stale_data` — данные отстали, прогноз не свежий; `disabled_by_bank` — выключено флагом
+            (стоп-правило пилота)
+          enum: [consent_missing, paused, stale_data, disabled_by_bank, null]
+
+    OfferList:
+      type: object
+      required: [as_of, forecast_version, credit_offers, partner_offers, groups]
+      properties:
+        as_of:
+          type: string
+          format: date
+        forecast_version:
+          type: string
+        credit_offers:
+          $ref: '#/components/schemas/OfferChannelState'
+        partner_offers:
+          $ref: '#/components/schemas/OfferChannelState'
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/OfferGroup'
+
+    OfferDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, forecast_version]
+      properties:
+        decision:
+          type: string
+          enum: [accept, decline, cancel, restore]
+        forecast_version:
+          type: string
+          description: Версия прогноза, на которой клиент видел вариант
+        months:
+          type: integer
+          minimum: 1
+          maximum: 60
+          description: Для рассрочки — выбранный срок из `options`
+
+    OfferDecisionResult:
+      type: object
+      required: [offer_id, decision, status, forecast_version, next_step]
+      properties:
+        offer_id:
+          type: string
+        decision:
+          type: string
+          enum: [accept, decline, cancel, restore]
+        status:
+          $ref: '#/components/schemas/OfferStatus'
+        forecast_version:
+          type: string
+          description: Версия прогноза после решения
+        next_step:
+          type: object
+          required: [action]
+          properties:
+            action:
+              type: string
+              description: |
+                `none` — ничего не нужно; `open_application` — открыть стандартное оформление кредита в приложении
+                банка с суммой и сроком; `open_savings` — открыть копилку; `open_partner` — карточка партнёра
+              enum: [none, open_application, open_savings, open_partner]
+            product:
+              type: string
+              nullable: true
+              enum: [credit_limit, installment, savings_account, partner, null]
+            amount:
+              type: number
+              minimum: 0
+            repay_date:
+              type: string
+              format: date
+
+    ManualEventCreate:
+      type: object
+      additionalProperties: false
+      required: [title, amount, day, frequency]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+        amount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          description: Сумма платежа, положительное число
+        day:
+          type: integer
+          minimum: 1
+          maximum: 31
+          description: День месяца; в коротком месяце — последний день
+        frequency:
+          type: string
+          enum: [monthly, semiannual, once]
+        month:
+          $ref: '#/components/schemas/Month'
+
+    ManualEvent:
+      type: object
+      required: [id, title, amount, day, frequency, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        amount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+        day:
+          type: integer
+          minimum: 1
+          maximum: 31
+        frequency:
+          type: string
+          enum: [monthly, semiannual, once]
+        month:
+          $ref: '#/components/schemas/Month'
+        created_at:
+          type: string
+          format: date-time
+
+    ManualEventList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManualEvent'
+
+    Settings:
+      type: object
+      required: [advance_day, salary_day, gross_monthly, daily_spend, reminders]
+      properties:
+        advance_day:
+          type: integer
+          minimum: 1
+          maximum: 31
+          description: День аванса; по умолчанию — из зарплатного проекта
+        salary_day:
+          type: integer
+          minimum: 1
+          maximum: 31
+        gross_monthly:
+          type: number
+          nullable: true
+          minimum: 0
+          description: Поправка клиента к начисленной зарплате; `null` — из зарплатного проекта
+        daily_spend:
+          type: number
+          nullable: true
+          minimum: 0
+          description: Свои траты в день; `null` — медиана по истории
+        reminders:
+          type: boolean
+          description: Напоминать о выплатах и платежах
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    SettingsUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        advance_day:
+          type: integer
+          minimum: 1
+          maximum: 31
+        salary_day:
+          type: integer
+          minimum: 1
+          maximum: 31
+        gross_monthly:
+          type: number
+          nullable: true
+          minimum: 0
+        daily_spend:
+          type: number
+          nullable: true
+          minimum: 0
+        reminders:
+          type: boolean
+
+    ConsentType:
+      type: string
+      description: |
+        `calendar` — календарь на данных банка (основание — договор; отдельное согласие — если этого требуют
+        правила банка). `statement_import` — обработка выписок на устройстве: в журнале банка фиксируется только
+        факт согласия, сами выписки сервер не получает. `personal_offers` — персональные предложения банка
+        и партнёров, необязательное, выключено по умолчанию.
+      enum: [calendar, statement_import, personal_offers]
+
+    Consent:
+      type: object
+      required: [type, granted, text_version, updated_at]
+      properties:
+        type:
+          $ref: '#/components/schemas/ConsentType'
+        granted:
+          type: boolean
+        text_version:
+          type: string
+          description: Версия текста согласия, которую видел клиент
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Когда дано или отозвано; `null` — клиент ещё не отвечал
+
+    ConsentUpdate:
+      type: object
+      additionalProperties: false
+      required: [granted, text_version]
+      properties:
+        granted:
+          type: boolean
+        text_version:
+          type: string
+          minLength: 1
+          maxLength: 40
+
+    ConsentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Consent'
+
+    DataSource:
+      type: object
+      required: [source, data]
+      properties:
+        source:
+          type: string
+          description: |
+            `core_banking` — АБС (счета, остатки), `processing` — процессинг (карточные операции, MCC),
+            `salary_project` — зарплатный проект (график и суммы выплат, отпуск), `preapproved` — кредитная
+            система (предодобренные лимит и рассрочка), `crm` — согласия и настройки коммуникаций
+          enum: [core_banking, processing, salary_project, preapproved, crm]
+        data:
+          type: array
+          items:
+            type: string
+        period_from:
+          type: string
+          format: date
+        period_to:
+          type: string
+          format: date
+
+    MyDataSummary:
+      type: object
+      required: [client_ref, sources, stored, device_only, consents]
+      properties:
+        client_ref:
+          type: string
+          description: Псевдонимный идентификатор из токена — не номер договора и не ФИО
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/DataSource'
+        stored:
+          type: object
+          description: Что хранит сервис календаря
+          properties:
+            recurring:
+              type: integer
+              minimum: 0
+            category_rules:
+              type: integer
+              minimum: 0
+            manual_events:
+              type: integer
+              minimum: 0
+            offer_decisions:
+              type: integer
+              minimum: 0
+            forecast_days:
+              type: integer
+              minimum: 0
+        device_only:
+          type: array
+          description: Что есть только на устройстве клиента и сервису не передаётся
+          items:
+            type: string
+        consents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Consent'
+
+    DeletionRequestCreate:
+      type: object
+      additionalProperties: false
+      required: [scope]
+      properties:
+        scope:
+          type: string
+          enum: [all, client_inputs]
+
+    DeletionRequest:
+      type: object
+      required: [id, scope, status, created_at, completed_at, deadline]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope:
+          type: string
+          enum: [all, client_inputs]
+        status:
+          type: string
+          enum: [accepted, in_progress, done, failed]
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          description: Предельный срок удаления
+
+    Account:
+      type: object
+      required: [id, type, balance]
+      properties:
+        id:
+          type: string
+          description: Внутренний идентификатор счёта, не номер счёта
+        type:
+          type: string
+          enum: [debit_card, savings_account, credit_card, current_account]
+        balance:
+          type: number
+        rate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Ставка накопительного счёта, доля
+
+    BankTransaction:
+      type: object
+      description: Операция в срезе данных — в том виде, в каком её отдают системы банка
+      required: [id, date, amount, currency, type, category, counterparty]
+      properties:
+        id:
+          type: string
+        date:
+          type: string
+          format: date
+        amount:
+          type: number
+        currency:
+          type: string
+          enum: [RUB]
+        type:
+          $ref: '#/components/schemas/OperationType'
+        category:
+          type: string
+          description: Категория из систем банка (её уточняют MCC и правила клиента)
+        mcc:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 9999
+        counterparty:
+          type: string
+        note:
+          type: string
+
+    PlannedVacation:
+      type: object
+      required: [type, from, to, vacation_pay_date, vacation_pay_estimate]
+      properties:
+        type:
+          type: string
+          enum: [vacation]
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        vacation_pay_date:
+          type: string
+          format: date
+        vacation_pay_estimate:
+          type: number
+          minimum: 0
+        source:
+          type: string
+
+    PlannedBill:
+      type: object
+      required: [type, name, amount, next_dates]
+      properties:
+        type:
+          type: string
+          enum: [recurring_bill]
+        name:
+          type: string
+        amount:
+          type: number
+          description: Отрицательная — списание
+        schedule:
+          type: string
+        next_dates:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: date
+        source:
+          type: string
+
+    PlannedItem:
+      oneOf:
+        - $ref: '#/components/schemas/PlannedVacation'
+        - $ref: '#/components/schemas/PlannedBill'
+      discriminator:
+        propertyName: type
+        mapping:
+          vacation: '#/components/schemas/PlannedVacation'
+          recurring_bill: '#/components/schemas/PlannedBill'
+
+    BankDataSnapshot:
+      type: object
+      description: Срез данных клиента; структура демо-набора `data/mock-bank-api.json`
+      required: [meta, client, accounts, transactions]
+      properties:
+        meta:
+          type: object
+          required: [as_of, client_id, currency]
+          properties:
+            as_of:
+              type: string
+              format: date
+            client_id:
+              type: string
+              description: Псевдонимный идентификатор
+            currency:
+              type: string
+              enum: [RUB]
+            description:
+              type: string
+            disclaimer:
+              type: string
+        client:
+          type: object
+          required: [salary_project, products]
+          properties:
+            segment:
+              type: string
+            age_band:
+              type: string
+              description: Расчётом не используется; в срез пилота не входит
+            city:
+              type: string
+              description: Расчётом не используется; в срез пилота не входит
+            salary_project:
+              type: boolean
+            employer:
+              type: string
+              description: Работодатель по зарплатному проекту (организация)
+            products:
+              type: array
+              items:
+                type: string
+            preapproved:
+              type: object
+              properties:
+                credit_limit:
+                  type: object
+                  required: [amount, rate_apr]
+                  properties:
+                    amount:
+                      type: number
+                      minimum: 0
+                    rate_apr:
+                      type: number
+                      minimum: 0
+                      maximum: 1
+                    grace_days:
+                      type: integer
+                      minimum: 0
+                    product:
+                      type: string
+                installment:
+                  type: object
+                  required: [max_amount, months]
+                  properties:
+                    max_amount:
+                      type: number
+                      minimum: 0
+                    months:
+                      type: array
+                      minItems: 1
+                      items:
+                        type: integer
+                        minimum: 1
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+        employer_schedule:
+          type: object
+          required: [advance_day, salary_day]
+          properties:
+            advance_day:
+              type: integer
+              minimum: 1
+              maximum: 31
+            salary_day:
+              type: integer
+              minimum: 1
+              maximum: 31
+            advance_rule:
+              type: string
+            gross_monthly:
+              type: number
+              minimum: 0
+        planned:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlannedItem'
+        transactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/BankTransaction'
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded, fail]
+        version:
+          type: string
+        model_version:
+          type: string
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name:
+                type: string
+                enum: [storage, operation_events, production_calendar]
+              status:
+                type: string
+                enum: [ok, fail]
+
+    Problem:
+      type: object
+      description: Ошибка по RFC 7807; текст без данных клиента
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          description: Код ошибки (URN)
+          enum:
+            - 'urn:fincalendar:problem:validation'
+            - 'urn:fincalendar:problem:unauthorized'
+            - 'urn:fincalendar:problem:consent-required'
+            - 'urn:fincalendar:problem:not-found'
+            - 'urn:fincalendar:problem:offer-outdated'
+            - 'urn:fincalendar:problem:rate-limited'
+            - 'urn:fincalendar:problem:unavailable'
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        request_id:
+          type: string
+          format: uuid
+        consent:
+          $ref: '#/components/schemas/ConsentType'

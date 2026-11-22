@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 8–11: резервное копирование выключено атрибутом android:allowBackup="false"; правила ниже —
+  вторая линия защиты на случай, если копирование включат: данные Финкалендаря в копию не попадают.
+-->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>

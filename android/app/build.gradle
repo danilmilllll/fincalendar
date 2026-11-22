@@ -1,0 +1,133 @@
+// Android-оболочка Финкалендаря (MVP v3): WebView с веб-частью app/index.html, без сторонних библиотек.
+// Контракт с веб-частью — docs/tech/contracts.md, раздел 5; описание сборки — docs/tech/android.md.
+plugins {
+    id 'com.android.application'
+}
+
+// Веб-часть: один самодостаточный файл из корня репозитория (собирается командой node app/build.mjs)
+def webAppFile = new File(rootDir.parentFile, 'app/index.html')
+
+// Запрет снимков и записи экрана (FLAG_SECURE): в демо-сборке выключен, чтобы показывать приложение жюри;
+// в продакшене включается параметром -Pfincal.secureScreen=true
+def secureScreen = (findProperty('fincal.secureScreen') ?: 'false').toString().toBoolean()
+
+// Подпись. Демо-ключ лежит в репозитории и не является секретом: им подписаны APK из локальной сборки и из CI,
+// поэтому они ставятся поверх друг друга. Продакшен-ключ передаётся только через переменные окружения (секреты CI).
+def demoKeystore = new File(rootDir, 'keystore/fincalendar-demo.p12')
+def releaseKeystorePath = System.getenv('FINCAL_RELEASE_KEYSTORE')
+
+android {
+    namespace = 'ru.kaizen.fincalendar'
+    compileSdk = 34
+    buildToolsVersion = '34.0.0'
+
+    defaultConfig {
+        applicationId = 'ru.kaizen.fincalendar'
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 30000
+        versionName = '3.0.0'
+        buildConfigField 'boolean', 'SECURE_SCREEN', secureScreen ? 'true' : 'false'
+    }
+
+    signingConfigs {
+        demo {
+            storeFile = demoKeystore
+            storePassword = 'fincalendar-demo'
+            keyAlias = 'fincalendar-demo'
+            keyPassword = 'fincalendar-demo'
+            storeType = 'pkcs12'
+        }
+        if (releaseKeystorePath) {
+            production {
+                storeFile = file(releaseKeystorePath)
+                storePassword = System.getenv('FINCAL_RELEASE_STORE_PASSWORD')
+                keyAlias = System.getenv('FINCAL_RELEASE_KEY_ALIAS')
+                keyPassword = System.getenv('FINCAL_RELEASE_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseKeystorePath) {
+                signingConfig = signingConfigs.production
+            } else if (demoKeystore.exists()) {
+                signingConfig = signingConfigs.demo
+            } else {
+                logger.warn('Демо-ключ android/keystore/fincalendar-demo.p12 не найден: release подписывается ключом отладки')
+                signingConfig = signingConfigs.debug
+            }
+        }
+        debug {
+            // Отладочная сборка ставится рядом с основной и не заменяет её
+            applicationIdSuffix = '.debug'
+            versionNameSuffix = '-debug'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        encoding = 'UTF-8'
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    lint {
+        checkReleaseBuilds = true
+        // Отчёт lint остаётся в build/reports, но не останавливает демо-сборку
+        abortOnError = false
+        // Демо-сборка не публикуется в Google Play: требование магазина к targetSdk к ней не относится
+        disable.add('ExpiredTargetSdkVersion')
+        disable.add('OldTargetApi')
+    }
+
+    // Блок сведений о зависимостях в APK не нужен: зависимостей нет
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+}
+
+// Копия веб-части в assets/www приложения. Задача подключена через Variant API, поэтому Gradle
+// сам связывает её со слиянием assets, lint и упаковкой, а файл в assets всегда совпадает с app/index.html.
+abstract class CopyWebAppTask extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getWebApp()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void copyWebApp() {
+        File source = getWebApp().get().asFile
+        if (source.length() == 0L) {
+            throw new GradleException("Пустой файл веб-части: ${source}. Соберите его командой node app/build.mjs")
+        }
+        File www = new File(getOutputDir().get().asFile, 'www')
+        if (www.exists() && !www.deleteDir()) {
+            throw new GradleException("Не удалось очистить ${www}")
+        }
+        if (!www.mkdirs()) {
+            throw new GradleException("Не удалось создать ${www}")
+        }
+        java.nio.file.Files.copy(source.toPath(), new File(www, 'index.html').toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+androidComponents {
+    onVariants(selector().all(), { variant ->
+        def copyTask = project.tasks.register("copyWebApp${variant.name.capitalize()}", CopyWebAppTask) { task ->
+            task.webApp.set(webAppFile)
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copyTask, { it.outputDir })
+    })
+}

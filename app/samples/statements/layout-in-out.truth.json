@@ -1,0 +1,306 @@
+{
+ "file": "layout-in-out.pdf",
+ "title": "Поступления и списания в разных колонках, итоги в шапке, ФИО заглавными, e-mail на кириллице",
+ "today": "2026-10-11",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-06-01",
+  "periodTo": "2026-09-30",
+  "accountMask": "••6543",
+  "openingBalance": 8400.0,
+  "closingBalance": 59896.25
+ },
+ "totals": {
+  "totalsMatch": true,
+  "income": 226000,
+  "expense": 174503.75
+ },
+ "operations": [
+  {
+   "date": "2026-06-02",
+   "amount": -30000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-06-05",
+   "amount": 52300,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Ромашка-Сервис»"
+  },
+  {
+   "date": "2026-06-07",
+   "amount": -2150,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-06-14",
+   "amount": -760,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-06-18",
+   "amount": -6120.4,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЖКУ ЕИРЦ лицевой счёт"
+  },
+  {
+   "date": "2026-06-21",
+   "amount": -2500,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-02",
+   "amount": -30000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-07-03",
+   "amount": -1830.6,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-05",
+   "amount": 52300,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Ромашка-Сервис»"
+  },
+  {
+   "date": "2026-07-12",
+   "amount": -900,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-18",
+   "amount": -5980.15,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЖКУ ЕИРЦ лицевой счёт"
+  },
+  {
+   "date": "2026-07-21",
+   "amount": -650,
+   "type": "card",
+   "category": "other",
+   "counterparty": "ИП"
+  },
+  {
+   "date": "2026-07-27",
+   "amount": -640,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-02",
+   "amount": -30000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": 54100,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Ромашка-Сервис»"
+  },
+  {
+   "date": "2026-08-08",
+   "amount": -2740,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-15",
+   "amount": -5990,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-18",
+   "amount": -6045.0,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЖКУ ЕИРЦ лицевой счёт"
+  },
+  {
+   "date": "2026-08-19",
+   "amount": -4800,
+   "type": "payment",
+   "category": "education",
+   "counterparty": "курсы английского языка"
+  },
+  {
+   "date": "2026-08-30",
+   "amount": -455,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-02",
+   "amount": -30000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-09-03",
+   "amount": 15000,
+   "type": "transfer",
+   "category": "income",
+   "counterparty": "Перевод между своими счетами"
+  },
+  {
+   "date": "2026-09-05",
+   "amount": 52300,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Ромашка-Сервис»"
+  },
+  {
+   "date": "2026-09-09",
+   "amount": -1240,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-18",
+   "amount": -6311.7,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЖКУ ЕИРЦ лицевой счёт"
+  },
+  {
+   "date": "2026-09-19",
+   "amount": -1990.9,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-26",
+   "amount": -3400,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  }
+ ],
+ "recurring": [
+  {
+   "kind": "salary",
+   "direction": "in",
+   "dayOfMonth": 5,
+   "amount": 52300,
+   "nextDate": "2026-11-05"
+  },
+  {
+   "kind": "transfer",
+   "direction": "out",
+   "dayOfMonth": 2,
+   "amount": -30000,
+   "nextDate": "2026-11-02"
+  },
+  {
+   "kind": "bill",
+   "direction": "out",
+   "dayOfMonth": 18,
+   "amount": -6100,
+   "nextDate": "2026-10-18"
+  }
+ ],
+ "redaction": {
+  "account": 5,
+  "fio": 3,
+  "passport": 1,
+  "snils": 1,
+  "inn": 1,
+  "email": 1,
+  "person_name": 5
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "ГРОМОВА АЛИНА СЕРГЕЕВНА"
+  },
+  {
+   "type": "passport",
+   "value": "4599000123"
+  },
+  {
+   "type": "inn",
+   "value": "771234567859"
+  },
+  {
+   "type": "snils",
+   "value": "11223344595"
+  },
+  {
+   "type": "email",
+   "value": "алина@пример.рф"
+  },
+  {
+   "type": "account",
+   "value": "40817810700009876543"
+  },
+  {
+   "type": "fio",
+   "value": "ГРОМОВА А.С.",
+   "tokens": [
+    "громов"
+   ]
+  },
+  {
+   "type": "fio",
+   "value": "ГРОМОВОЙ АЛИНЫ СЕРГЕЕВНЫ",
+   "tokens": [
+    "сергеевн"
+   ]
+  },
+  {
+   "type": "person_name",
+   "value": "Петрову Петру Петровичу",
+   "tokens": [
+    "петрович"
+   ]
+  },
+  {
+   "type": "person_name",
+   "value": "Иванов И И",
+   "tokens": [
+    "иванов"
+   ]
+  },
+  {
+   "type": "account",
+   "value": "1234567890"
+  }
+ ],
+ "keep": [
+  "ООО «Ромашка-Сервис»",
+  "ЖКУ ЕИРЦ лицевой счёт",
+  "Кинотеатр «Октава»"
+ ]
+}

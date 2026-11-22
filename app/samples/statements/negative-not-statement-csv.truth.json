@@ -1,0 +1,9 @@
+{
+ "file": "negative-not-statement.csv",
+ "title": "CSV, но не выписка: список товаров",
+ "expect": {
+  "ok": false,
+  "error": "not_supported"
+ },
+ "pii": []
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Одноцветный слой для тематических значков Android 13+: тот же листок, цвет задаёт система -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M40,37h28a7,7 0,0 1,7,7v26a7,7 0,0 1,-7,7h-28a7,7 0,0 1,-7,-7v-26a7,7 0,0 1,7,-7z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M40,37h28a7,7 0,0 1,7,7v6h-42v-6a7,7 0,0 1,7,-7z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M43,34a2,2 0,0 1,4,0v7a2,2 0,0 1,-4,0zM61,34a2,2 0,0 1,4,0v7a2,2 0,0 1,-4,0z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M39.8,56a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM47.8,56a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM55.8,56a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM63.8,56a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM39.8,63a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM47.8,63a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM63.8,63a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM39.8,70a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM47.8,70a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM55.8,70a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0zM63.8,70a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M53.6,63a4.4,4.4 0,1 0,8.8,0a4.4,4.4 0,1 0,-8.8,0z" />
+</vector>

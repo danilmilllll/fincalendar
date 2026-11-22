@@ -1,0 +1,14 @@
+{
+ "file": "negative-empty-period.pdf",
+ "title": "Выписка за период без операций",
+ "expect": {
+  "ok": false,
+  "error": "empty"
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Яковлева Нина Павловна"
+  }
+ ]
+}

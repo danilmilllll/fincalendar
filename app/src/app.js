@@ -3,11 +3,11 @@ import {
   scoringSignals, auditCareful, shownPayload, acceptOffer, cancelOffer, hideOffer, restoreOffer,
   balanceOn, minBetween, workingDays, advance, payDate, monthKey, monthParts, monthDays, shiftMonth,
   weekday, daysInMonth, addDays, isOffDay, spendCharacter, RULES,
-} from '../model.js';
+} from './model.js';
 
 // =====================================================================
-// Финкалендарь — рендер и события демо (DOM). Модель — demo/model.js (чистые функции).
-// Сборка demo/build.mjs встраивает модель и этот файл в один <script type="module"> в demo/index.html.
+// Финкалендарь — рендер и события интерфейса (DOM). Модель — app/src/model.js (чистые функции).
+// Сборка app/build.mjs склеивает модули и этот файл в один <script type="module"> в app/index.html.
 // Порядок: тексты и форматирование → журнал событий → загрузка «из API» → экраны «Месяц», «Год»,
 // «Предложения» → листы (день, оффер, добавление, настройки, «О демо», ответ API) → левая панель → обработчики.
 // =====================================================================
@@ -22,7 +22,7 @@ window.__fcMissing = [];
 const isDesktop = () => matchMedia('(min-width: 861px)').matches;
 
 // ---------------------------------------------------------------------
-// Тексты (demo/copy.md) и форматирование чисел и дат
+// Тексты (app/copy.md) и форматирование чисел и дат
 // ---------------------------------------------------------------------
 function plural(n, one, few, many) {
   n = Math.abs(n) % 100;

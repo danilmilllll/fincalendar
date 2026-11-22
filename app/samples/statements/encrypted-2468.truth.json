@@ -1,0 +1,93 @@
+{
+ "file": "encrypted-2468.pdf",
+ "title": "PDF под паролем 2468 — с верным паролем",
+ "today": "2026-10-11",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-09-10",
+  "periodTo": "2026-09-16",
+  "accountMask": "••0123",
+  "openingBalance": 2500.0
+ },
+ "totals": {
+  "balanceChain": true,
+  "income": 47000,
+  "expense": 7311.15
+ },
+ "operations": [
+  {
+   "date": "2026-09-10",
+   "amount": 47000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Вектор Плюс»"
+  },
+  {
+   "date": "2026-09-11",
+   "amount": -1980,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -330,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-13",
+   "amount": -520,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-14",
+   "amount": -1210.4,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-15",
+   "amount": -850,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-16",
+   "amount": -2420.75,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  }
+ ],
+ "recurring": [],
+ "redaction": {
+  "account": 1,
+  "fio": 1
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Лебедев Аркадий Борисович",
+   "tokens": [
+    "лебедев",
+    "борисович"
+   ]
+  },
+  {
+   "type": "account",
+   "value": "40817810300005550123"
+  }
+ ],
+ "keep": [
+  "ООО «Вектор Плюс»"
+ ],
+ "password": "2468"
+}

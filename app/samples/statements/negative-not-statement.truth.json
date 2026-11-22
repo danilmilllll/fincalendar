@@ -1,0 +1,22 @@
+{
+ "file": "negative-not-statement.pdf",
+ "title": "Не выписка: договор аренды с паспортными данными",
+ "expect": {
+  "ok": false,
+  "error": "not_supported"
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Яковлева Нина Павловна"
+  },
+  {
+   "type": "passport",
+   "value": "45 10 123456"
+  },
+  {
+   "type": "person_name",
+   "value": "Марков Иван Сергеевич"
+  }
+ ]
+}

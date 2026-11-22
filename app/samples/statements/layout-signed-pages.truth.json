@@ -1,0 +1,417 @@
+{
+ "file": "layout-signed-pages.pdf",
+ "title": "Сумма со знаком и ₽, остаток, несколько страниц с повтором шапки, колонтитул с ФИО, итоги в конце",
+ "today": "2026-10-11",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-08-01",
+  "periodTo": "2026-08-31",
+  "accountMask": "••1775",
+  "openingBalance": 12480.55,
+  "closingBalance": 32389.09
+ },
+ "totals": {
+  "totalsMatch": true,
+  "balanceChain": true,
+  "income": 104600,
+  "expense": 84691.46
+ },
+ "operations": [
+  {
+   "date": "2026-08-01",
+   "amount": -2636.53,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-01",
+   "amount": -3405.8,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-02",
+   "amount": -1958.7,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-02",
+   "amount": 5000,
+   "type": "transfer",
+   "category": "income",
+   "counterparty": "Перевод между своими счетами"
+  },
+  {
+   "date": "2026-08-03",
+   "amount": -2331.71,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-04",
+   "amount": -319.62,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": -2643.03,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": 68400,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Вектор Плюс»"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": -1100,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Метро и автобусы: пополнение проездного"
+  },
+  {
+   "date": "2026-08-06",
+   "amount": -210.75,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-07",
+   "amount": -391.18,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-08",
+   "amount": -1129.87,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-09",
+   "amount": -2028.93,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-09",
+   "amount": -3561.83,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-09",
+   "amount": -4500,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-08-10",
+   "amount": -2743.18,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-11",
+   "amount": -2832.92,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-12",
+   "amount": -1276.56,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-12",
+   "amount": -30,
+   "type": "fee",
+   "category": "finance",
+   "counterparty": "Комиссия банка"
+  },
+  {
+   "date": "2026-08-13",
+   "amount": -3552.87,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-14",
+   "amount": -1320.61,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-14",
+   "amount": -3000,
+   "type": "cash",
+   "category": "cash",
+   "counterparty": "Снятие наличных"
+  },
+  {
+   "date": "2026-08-14",
+   "amount": -1426.87,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-15",
+   "amount": -3253.47,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-16",
+   "amount": 1200,
+   "type": "transfer",
+   "category": "income",
+   "counterparty": "Перевод от физлица"
+  },
+  {
+   "date": "2026-08-16",
+   "amount": -1100,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Метро и автобусы: пополнение проездного"
+  },
+  {
+   "date": "2026-08-17",
+   "amount": -1715.38,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-18",
+   "amount": -3904.52,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-18",
+   "amount": -2923.83,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-19",
+   "amount": -1670.63,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-20",
+   "amount": 30000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Вектор Плюс»"
+  },
+  {
+   "date": "2026-08-20",
+   "amount": -1850.16,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-21",
+   "amount": -953.89,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-22",
+   "amount": -1514.42,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-23",
+   "amount": -3887.53,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-23",
+   "amount": -211.36,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-24",
+   "amount": -3013.41,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-25",
+   "amount": -2033.01,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-26",
+   "amount": -2912.41,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-27",
+   "amount": -1100,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Метро и автобусы: пополнение проездного"
+  },
+  {
+   "date": "2026-08-27",
+   "amount": -800,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-08-27",
+   "amount": -2210.91,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-28",
+   "amount": -2757.05,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-29",
+   "amount": -1854.06,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-30",
+   "amount": -1242.67,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-31",
+   "amount": -1381.79,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  }
+ ],
+ "recurring": [],
+ "redaction": {
+  "account": 1,
+  "fio": 4,
+  "birth_date": 1,
+  "passport": 1,
+  "address": 1,
+  "phone": 2,
+  "person_name": 2
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Белова-Сафина Елена Руслановна"
+  },
+  {
+   "type": "fio",
+   "value": "Белова-Сафина Е. Р."
+  },
+  {
+   "type": "birth_date",
+   "value": "14.02.1988"
+  },
+  {
+   "type": "passport",
+   "value": "4512 345678"
+  },
+  {
+   "type": "address",
+   "value": "ул. Учебная, д. 12, кв. 3"
+  },
+  {
+   "type": "address",
+   "value": "630099"
+  },
+  {
+   "type": "phone",
+   "value": "8 (913) 555-01-23"
+  },
+  {
+   "type": "account",
+   "value": "40817810400002231775"
+  },
+  {
+   "type": "fio",
+   "value": "Белова-Сафина",
+   "tokens": [
+    "белова-сафин",
+    "сафина"
+   ]
+  },
+  {
+   "type": "person_name",
+   "value": "Петрову Петру Петровичу",
+   "tokens": [
+    "петрович"
+   ]
+  },
+  {
+   "type": "person_name",
+   "value": "Анна С."
+  },
+  {
+   "type": "passport",
+   "value": "345678"
+  }
+ ],
+ "keep": [
+  "ООО «Вектор Плюс»",
+  "Продукты «Северный двор»",
+  "Фитнес-клуб «Пульс»"
+ ]
+}

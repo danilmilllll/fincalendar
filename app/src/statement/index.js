@@ -1,0 +1,250 @@
+// =====================================================================
+// Импорт выписки другого банка — единая точка входа (docs/tech/contracts.md, раздел 3).
+//
+//   importStatement(input, opts) → Promise<ImportResult>
+//   input: { bytes: Uint8Array | ArrayBuffer, name?, mime? } — PDF или CSV; { text, name? } — CSV/текст
+//   opts:  { pdfjs, today?: 'YYYY-MM-DD', knownOps?: Operation[], password?: string, diagnostics?: boolean }
+//
+// Разбор целиком на устройстве: без сети, без сохранения исходного файла. В результате нет ФИО,
+// паспорта, даты рождения, адреса, ИНН, СНИЛС, телефонов, e-mail, полных номеров карт и счетов.
+// Имя файла используется только для расширения. Устройство модулей и метрики — docs/tech/statement-parser.md.
+// =====================================================================
+
+import { cleanText, foldText, hashLetters, fromKop, pad2 } from './text.js';
+import { StatementError, LIMITS } from './errors.js';
+import { looksLikePdf, extractPdfText } from './pdf.js';
+import { buildLines } from './lines.js';
+import { parseTable, parseLooseLines } from './rows.js';
+import { decodeText, looksBinary, parseCsv, csvToRows } from './csv.js';
+import { extractMeta } from './meta.js';
+import { createRedactor } from './pii.js';
+import { resolveDirections, classifyOperation, categoryForStatement, rowConfidence, LABELS } from './classify.js';
+import { reconcile, findDuplicates } from './reconcile.js';
+import { findRecurring } from './recurring.js';
+
+export const STATEMENT_PARSER_VERSION = '3.0.0';
+
+function emptyResult() {
+  return {
+    ok: false,
+    statement: { periodFrom: null, periodTo: null, accountMask: null, currency: 'RUB', openingBalance: null, closingBalance: null, layout: null },
+    operations: [],
+    checks: { rowsParsed: 0, rowsSkipped: 0, incomeTotal: 0, expenseTotal: 0, totalsMatch: null, balanceChain: null, duplicates: 0 },
+    redaction: { removed: [], total: 0 },
+    recurring: [],
+  };
+}
+
+/** Результат с ошибкой: только код и фиксированный текст — ни одного фрагмента файла. */
+function failure(err) {
+  const res = emptyResult();
+  res.error = { code: err.code, message: err.message };
+  return res;
+}
+
+function toBytes(input) {
+  const b = input && input.bytes;
+  if (b instanceof Uint8Array) return b;
+  if (b instanceof ArrayBuffer) return new Uint8Array(b);
+  if (b && ArrayBuffer.isView(b)) return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+  return null;
+}
+
+function isStatementLike(lines) {
+  const f = foldText(lines.slice(0, 400).map((l) => l.text).join(' '));
+  let score = 0;
+  for (const w of ['выписк', 'операци', 'остаток', 'период', 'счет', 'карт', 'поступлен', 'списан', 'баланс', 'движени', 'приход', 'расход', 'зачислен']) if (f.includes(w)) score++;
+  return score >= 3 && (f.includes('выписк') || f.includes('остаток') || f.includes('движени'));
+}
+
+async function readSource(input, opts) {
+  if (input && typeof input.text === 'string' && !input.bytes) {
+    if (input.text.length > LIMITS.maxTextChars) throw new StatementError('too_large');
+    if (!input.text.trim()) throw new StatementError('empty');
+    return { source: 'csv', text: input.text };
+  }
+  const bytes = toBytes(input);
+  if (!bytes) throw new StatementError('not_supported');
+  if (!bytes.length) throw new StatementError('empty');
+  if (bytes.length > LIMITS.maxBytes) throw new StatementError('too_large');
+  const name = String((input && input.name) || '').toLowerCase();
+  const mime = String((input && input.mime) || '').toLowerCase();
+  if (looksLikePdf(bytes)) {
+    const { pages } = await extractPdfText(bytes, { pdfjs: opts.pdfjs, password: opts.password });
+    return { source: 'pdf', pages };
+  }
+  if (name.endsWith('.pdf') || mime.includes('pdf')) throw new StatementError('not_supported', 'damaged');
+  if (looksBinary(bytes)) throw new StatementError('not_supported');
+  const text = decodeText(bytes);
+  if (text.length > LIMITS.maxTextChars) throw new StatementError('too_large');
+  if (!text.trim()) throw new StatementError('empty');
+  return { source: 'csv', text };
+}
+
+/** Разбор → строки таблицы, строки вне таблицы, признаки макета. */
+function tableFrom(src) {
+  if (src.source === 'pdf') {
+    let chars = 0;
+    let good = 0;
+    for (const p of src.pages) for (const it of p.items) {
+      const s = it.str.replace(/\s+/g, '');
+      chars += s.length;
+      good += (s.match(/[А-Яа-яЁёA-Za-z0-9.,:;()«»"№%+\-−–—/₽]/g) || []).length;
+    }
+    if (chars < 40) throw new StatementError('no_text_layer');
+    if (good / chars < 0.6) throw new StatementError('no_text_layer');
+    const lines = src.pages.flatMap((p) => buildLines(p));
+    const t = parseTable(lines);
+    if (t) return { ...t, lines, loose: false, pages: src.pages.length };
+    const loose = parseLooseLines(lines);
+    if (loose.rows.length >= 3 && isStatementLike(lines)) return { header: null, columns: [], rows: loose.rows.map((r) => ({ ...r, loose: true })), skipped: loose.skipped, totals: [], metaLines: loose.metaLines, trailingLines: [], dateGroups: false, noOps: false, lines, loose: true, pages: src.pages.length };
+    throw new StatementError(isStatementLike(lines) ? 'no_table' : 'not_supported');
+  }
+  const table = parseCsv(src.text);
+  const lines = table.rows.map((r, i) => ({ page: 1, y: i, h: 1, text: cleanText(r.join(' ')) }));
+  const t = csvToRows(table);
+  if (t) return { ...t, lines, loose: false, pages: 1, delimiter: table.delimiter };
+  throw new StatementError(isStatementLike(lines) ? 'no_table' : 'not_supported');
+}
+
+function layoutCode(source, t, mode, newestFirst) {
+  const features = [];
+  const roles = new Set((t.columns || []).map((c) => c.role));
+  if (roles.has('balance')) features.push('balance');
+  if (roles.has('postDate')) features.push('post-date');
+  if (roles.has('amountOp')) features.push('operation-currency');
+  if (roles.has('category')) features.push('bank-category');
+  if (roles.has('mcc')) features.push('mcc');
+  if (t.dateGroups) features.push('date-groups');
+  if (newestFirst) features.push('newest-first');
+  if (t.rows.some((r) => r.lines > 1)) features.push('multiline');
+  if (t.totals && t.totals.length) features.push('totals-rows');
+  if (t.pages > 1) features.push('pages');
+  if (t.delimiter) features.push(`delimiter-${t.delimiter === '\t' ? 'tab' : t.delimiter}`);
+  const debitCredit = (t.columns || []).some((c) => /дебет|кредит|debit|credit/i.test(c.text || ''));
+  const m = mode === 'in-out' && debitCredit ? 'debit-credit' : mode;
+  return { layout: `${source}:${t.loose ? 'lines' : 'table'}:${m}`, features };
+}
+
+async function run(input, opts) {
+  const o = opts || {};
+  const src = await readSource(input, o);
+  const t = tableFrom(src);
+  const outside = [...(t.metaLines || []), ...(t.trailingLines || []), ...(t.totals || []).map((x) => x.line)];
+  const meta = extractMeta(outside, t.totals);
+  if (meta.currencyNote) throw new StatementError('not_supported', 'currency');
+  // шапка и подвал: из них остаются только поля белого списка (период, маска счёта, остатки, итоги);
+  // детекторы проходят по строкам, чтобы посчитать удалённое, затем строки отбрасываются
+  const redactor = createRedactor();
+  redactor.learn([...(t.metaLines || []), ...(t.trailingLines || [])]);
+  for (const line of outside) redactor.redact(line.text, { mode: 'header' });
+  if (!t.rows.length) throw new StatementError('empty');
+  if (t.rows.length > LIMITS.maxRows) throw new StatementError('too_large');
+
+  const { items, mode, newestFirst } = resolveDirections(t.rows);
+  if (!items.length) throw new StatementError('empty');
+  const { layout, features } = layoutCode(src.source, t, mode, newestFirst);
+  const ops = [];
+  const info = [];
+  for (const it of items) {
+    const row = it.row;
+    const cls = classifyOperation(row, it.kop, redactor);
+    // подсчёт удалённого — по описанию; маска своей кредитной карты остаётся в подписи и не считается
+    redactor.redact(row.description, { mode: 'description', transfer: cls.transfer, keepCardMask: cls.kind === 'loan' });
+    if (row.card) redactor.redact(row.card, { mode: 'column' });
+    const op = {
+      id: '',
+      date: row.date,
+      amount: fromKop(it.kop),
+      currency: 'RUB',
+      type: cls.type,
+      category: 'other',
+      mcc: cls.mcc,
+      counterparty: cls.counterparty,
+      source: 'statement',
+      confidence: 0,
+    };
+    const cat = categoryForStatement(op, row);
+    op.category = cat.id;
+    op.confidence = rowConfidence(it, row, cat);
+    ops.push(op);
+    // переводы людям группируем по сумме (имя получателя не используем даже в виде хеша)
+    const groupKey = cls.kind === 'p2p_in' || cls.kind === 'p2p_out' ? `p2p:${Math.round(Math.abs(it.kop) / 100)}` : foldText(cls.counterparty);
+    info.push({ kind: cls.kind, groupKey });
+  }
+  const dates = ops.map((x) => x.date).sort();
+  const periodFrom = meta.periodFrom || dates[0];
+  const periodTo = meta.periodTo || dates[dates.length - 1];
+  const accountMask = meta.accountMask || meta.cardMask || null;
+  const base = hashLetters(`${periodFrom}|${periodTo}|${accountMask}|${layout}|${ops.length}|${ops.reduce((s, x) => s + Math.round(x.amount * 100), 0)}`);
+  ops.forEach((op, i) => { op.id = `st-${base}-${String(i + 1).padStart(4, '0')}`; });
+  const dups = findDuplicates(ops, o.knownOps);
+  for (const [idx, knownId] of dups) ops[idx].duplicateOf = knownId;
+  // контрольный проход: ни одна строка результата не должна нести ПДн
+  for (const op of ops) if (redactor.leaks(op.counterparty)) op.counterparty = op.amount > 0 ? LABELS.income : LABELS.pay;
+  const checks = reconcile(items, meta);
+  const today = typeof o.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.today) ? o.today : periodTo;
+  const recurring = findRecurring(ops, info, { today, periodFrom, periodTo, knownOps: o.knownOps });
+  for (const r of recurring) {
+    if (redactor.leaks(r.title) || redactor.leaks(r.counterparty)) { r.title = 'Регулярная операция'; r.counterparty = r.direction === 'in' ? LABELS.income : LABELS.pay; }
+  }
+  const red = redactor.report();
+  const result = {
+    ok: true,
+    statement: {
+      periodFrom,
+      periodTo,
+      accountMask,
+      currency: 'RUB',
+      openingBalance: meta.openingKop != null ? fromKop(meta.openingKop) : null,
+      closingBalance: meta.closingKop != null ? fromKop(meta.closingKop) : null,
+      layout,
+    },
+    operations: ops,
+    checks: {
+      rowsParsed: ops.length,
+      rowsSkipped: t.skipped || 0,
+      incomeTotal: checks.incomeTotal,
+      expenseTotal: checks.expenseTotal,
+      ...(checks.declaredIncomeTotal != null ? { declaredIncomeTotal: checks.declaredIncomeTotal } : {}),
+      ...(checks.declaredExpenseTotal != null ? { declaredExpenseTotal: checks.declaredExpenseTotal } : {}),
+      totalsMatch: checks.totalsMatch,
+      balanceChain: checks.balanceChain,
+      duplicates: dups.size,
+    },
+    redaction: { removed: red.removed, total: red.total },
+    recurring,
+  };
+  // диагностика разбора — только по запросу (командная строка, проверки); в ней нет текста файла
+  if (o.diagnostics) result.diagnostics = { source: src.source, pages: t.pages, features, chainChecks: checks.chainChecks, chainBreaks: checks.chainBreaks, parserVersion: STATEMENT_PARSER_VERSION };
+  return result;
+}
+
+/**
+ * Импорт выписки. Никогда не бросает исключение: при ошибке — { ok: false, error: { code, message } }.
+ * Код — из контракта (not_supported, encrypted, no_text_layer, no_table, too_large, empty), текст — фиксированный.
+ */
+export async function importStatement(input, opts) {
+  try {
+    return await run(input, opts);
+  } catch (e) {
+    if (e instanceof StatementError) return failure(e);
+    if (opts && opts.debug) throw e;
+    return failure(new StatementError('not_supported', 'internal'));
+  }
+}
+
+/** Месяцы выписки 'YYYY-MM' — для подписи «Июль–октябрь 2026». */
+export function statementMonths(result) {
+  const s = result && result.statement;
+  if (!s || !s.periodFrom || !s.periodTo) return [];
+  const out = [];
+  let [y, m] = s.periodFrom.split('-').map(Number);
+  const [y2, m2] = s.periodTo.split('-').map(Number);
+  while (y < y2 || (y === y2 && m <= m2)) {
+    out.push(`${y}-${pad2(m)}`);
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+  }
+  return out;
+}

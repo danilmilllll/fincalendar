@@ -1,0 +1,18 @@
+{
+ "file": "negative-scan.pdf",
+ "title": "Скан: в PDF только изображение страницы",
+ "expect": {
+  "ok": false,
+  "error": "no_text_layer"
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Яковлева Нина Павловна",
+   "tokens": [
+    "яковлев",
+    "павловн"
+   ]
+  }
+ ]
+}
