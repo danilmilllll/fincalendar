@@ -966,12 +966,17 @@ test('ТС-13 и ТС-16: «выплата → два отказа → поку�
   }
   assert.equal(guard.types.payday.pausedUntil, '2026-12-25');
   put(S.scenarioShownEvents(S.payoutSavingsScenario(S.payoutScenarioInput(st, { date: '2026-12-10', guard }))));
-  const calc = (amount, date) => { const inp = S.purchaseScenarioInput(st, { amount, date }); inputs.push(inp); const sc = S.purchaseScenario(inp); put(S.scenarioShownEvents(sc)); return sc; };
+  // на экране — один кредитный вариант, второй открывает «Сравнить» (scenarioOnScreen)
+  const calc = (amount, date) => { const inp = S.purchaseScenarioInput(st, { amount, date }); inputs.push(inp); const sc = S.purchaseScenario(inp); put(S.scenarioShownEvents(S.scenarioOnScreen(sc))); return sc; };
+  put([S.scenarioEvent('purchase_open', null, { from: 'home' })]);
   const small = calc(30000, '2026-11-20');
   act(small, { action: 'close' });
+  put([S.scenarioEvent('purchase_open', null, { from: 'day' })]);
   const shown = calc(60000, '2026-11-20');
+  put([S.scenarioEvent('scenario_explain', shown, { sheet: 'why' })]);
   act(shown, { action: 'choose', variant: 'credit_card' });
   act(shown, { action: 'link', variant: 'credit_card' });
+  put([S.scenarioEvent('scenario_compare', shown, { variant: 'installment' })]);
   act(shown, { action: 'choose', variant: 'installment' });
   act(shown, { action: 'link', variant: 'installment' });
   const plan = calc(80000, '2027-01-15');
@@ -1011,7 +1016,10 @@ test('ТС-13 и ТС-16: «выплата → два отказа → поку�
     [['installment', 'small'], ['card', 'small'], ['installment', 'own_enough'], ['card', 'own_enough']], '30 000 ₽ — мелкая сумма; 80 000 ₽ к январю — хватает своих');
   const calcShown = log.filter((e) => e.name === 'scenario_shown' && e.scenario === 'purchase');
   // 30 000 ₽ к 20 ноября: своих хватит только с отпускных 17 декабря (10 декабря — оплата обучения), «копить» повторял бы move
-  assert.deepEqual(calcShown.map((e) => e.variants), [['move', 'keep'], ['move', 'keep', 'card', 'installment'], ['own', 'save', 'keep']]);
+  assert.deepEqual(calcShown.map((e) => e.variants), [['move', 'keep'], ['move', 'keep', 'card'], ['own', 'save', 'keep']], 'на экране одна кредитная строка');
+  assert.deepEqual(log.filter((e) => e.name === 'scenario_compare').map((e) => [e.scenario, e.variant]), [['purchase', 'installment']]);
+  assert.deepEqual(log.filter((e) => e.name === 'purchase_open').map((e) => e.from), ['home', 'day']);
+  assert.deepEqual(log.filter((e) => e.name === 'scenario_explain').map((e) => [e.scenario, e.trigger, e.sheet]), [['purchase', 'user', 'why']]);
   assert.deepEqual(calcShown.map((e) => [e.amount_band, e.horizon_band]), [['15k_50k', '1_3m'], ['50k_150k', '1_3m'], ['50k_150k', '3_6m']]);
   assert.deepEqual(log.filter((e) => e.name === 'scenario_action').map((e) => [e.scenario, e.variant, e.action]), [['payday', 'keep', 'keep'], ['purchase', 'card', 'open_terms'], ['purchase', 'installment', 'open_terms'], ['purchase', 'save', 'save_plan']]);
   assert.deepEqual(log.filter((e) => e.name === 'scenario_dismiss').map((e) => [e.scenario, e.how]), [['payday', 'later'], ['purchase', 'close']]);
@@ -1088,7 +1096,7 @@ test('События: корзины суммы, доли и срока; неи�
   assert.equal(S.scenarioEvent('scenario_ad', null), null);
   const e = S.scenarioEvent('scenario_shown', payday(rich(), '2026-11-10'));
   assert.deepEqual(e.params, { scenario: 'payday', trigger: 'salary', basis: 'bank', variants: ['save', 'keep'], amount_band: '5k_15k', share_band: '10_25' }, 'корзины — от «по прогнозу свободно» 11 000 ₽');
-  assert.deepEqual(S.SCENARIO_EVENTS, ['scenario_shown', 'scenario_card_hidden', 'scenario_skipped', 'scenario_variant', 'scenario_action', 'scenario_dismiss', 'scenario_pause', 'scenario_optout', 'scenario_optin']);
+  assert.deepEqual(S.SCENARIO_EVENTS, ['scenario_shown', 'scenario_card_hidden', 'scenario_skipped', 'scenario_variant', 'scenario_action', 'scenario_dismiss', 'scenario_pause', 'scenario_optout', 'scenario_optin', 'purchase_open', 'scenario_compare', 'scenario_explain']);
   // все причины модуля укрупняются в коды журнала из раздела 5
   const codes = ['consent', 'not_available', 'regular', 'small', 'own_enough', 'overdue', 'chronic', 'shortfall', 'load', 'repay', 'debt', 'low_free', 'later_need', 'optout', 'paused', 'daily_limit', 'decided', 'window', 'invalid'];
   for (const r of S.SCENARIO_REASONS) assert.ok(codes.includes(S.EVENT_REASON[r]), r);

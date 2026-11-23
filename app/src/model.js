@@ -344,7 +344,9 @@ export function buildContext(api, calendarJson) {
     cal, asOf, horizonEnd: ymd(cal.year, 12, 31),
     gross: sched.gross_monthly, ndfl: calendarJson.example?.ndfl_rate ?? 0.13,
     advanceDay: sched.advance_day, salaryDay: sched.salary_day,
-    balance: main.balance, saveAccount: { id: save.id, balance: save.balance, rate: save.rate || 0 },
+    balance: main.balance,
+    // условия счёта (начисление, снятие, пометка «условно») — если банк их передаёт; иначе сценарии берут условия демо
+    saveAccount: { id: save.id, balance: save.balance, rate: save.rate || 0, accrual: save.accrual || null, withdraw_anytime: save.withdraw_anytime != null ? !!save.withdraw_anytime : null, conditional: save.conditional != null ? !!save.conditional : null },
     preapproved: api.client?.preapproved || {},
     transactions: tx, txCount: tx.length, firstTxDate: tx.length ? tx[0].date : asOf,
   };
@@ -363,7 +365,88 @@ export function buildContext(api, calendarJson) {
 export function initialState(ctx, extra = {}) {
   const recurringStatus = {};
   for (const r of ctx.recurring) recurringStatus[r.id] = r.status;
-  return { ctx, mode: ctx.statementsMode ? 'statements' : 'api', settings: {}, recurringStatus, manual: [], products: [], status: {}, creditPause: null, accounts: [], stOps: [], stRec: [], rules: [], ...extra };
+  return { ctx, mode: ctx.statementsMode ? 'statements' : 'api', settings: {}, recurringStatus, manual: [], products: [], status: {}, creditPause: null, accounts: [], stOps: [], stRec: [], rules: [], transfers: [], purchases: [], savePlans: [], ...extra };
+}
+
+// ---------------------------------------------------------------------
+// Решения клиента в сценариях «что будет, если…» (docs/tech/scenarios.md, раздел 11): перевод на накопительный
+// счёт, покупка в календаре, план «Копить к дате». Это правка состояния модели: прогноз считает их сам.
+// ---------------------------------------------------------------------
+/** Переводы с карты на накопительный счёт банка, подтверждённые клиентом: { id, date, amount, planId? }. Только данные банка. */
+export const transfersOf = (state) => (bankMode(state) ? (state.transfers || []).filter((x) => x && x.amount > 0) : []);
+/** Покупки, которые клиент добавил в календарь из расчёта: { id, date, amount }. */
+export const purchasesOf = (state) => (state.purchases || []).filter((x) => x && x.amount > 0);
+/** Планы «Копить к дате»: { id, date, amount, per, dates, product, interest }. */
+export const savePlansOf = (state) => (state.savePlans || []).filter((x) => x && x.amount > 0 && Array.isArray(x.dates));
+const sumOf = (list) => list.reduce((s, x) => s + x.amount, 0);
+const replaceById = (list, item) => [...(list || []).filter((x) => x.id !== item.id), item];
+export const withTransfer = (state, tr) => ({ ...state, transfers: replaceById(state.transfers, tr) });
+export const withoutTransfer = (state, id) => ({ ...state, transfers: (state.transfers || []).filter((x) => x.id !== id) });
+export const withPurchase = (state, p) => ({ ...state, purchases: replaceById(state.purchases, p) });
+export const withoutPurchase = (state, id) => ({ ...state, purchases: (state.purchases || []).filter((x) => x.id !== id) });
+export const withSavePlan = (state, p) => ({ ...state, savePlans: replaceById(state.savePlans, p) });
+export const withoutSavePlan = (state, id) => ({
+  ...state, savePlans: (state.savePlans || []).filter((x) => x.id !== id), transfers: (state.transfers || []).filter((x) => x.planId !== id),
+});
+/** Сколько переведено на накопительный счёт к дате date включительно. */
+const movedBy = (state, date) => sumOf(transfersOf(state).filter((x) => x.date <= date));
+/** Остаток карты банка сейчас: данные банка (или поле «На карте сейчас») минус подтверждённые переводы на счёт. */
+export function cardBalance(state) {
+  return settingsOf(state).balance - movedBy(state, state.ctx.asOf);
+}
+/** Остаток накопительного счёта банка: данные банка плюс подтверждённые переводы. */
+export function savingsBalance(state) {
+  const a = state.ctx.saveAccount || {};
+  return (Number(a.balance) || 0) + movedBy(state, state.ctx.asOf);
+}
+/** Взносы плана, которые клиент уже перевёл кнопкой в листе дня (даты взносов). */
+const paidPlanDates = (state, planId) => new Set(transfersOf(state).filter((x) => x.planId === planId).map((x) => x.date));
+/**
+ * События решений сценариев в [from, to]: перевод на счёт (с карты), покупка клиента, взносы плана и в день покупки —
+ * возврат накопленного на карту и сама покупка. Без накопительного счёта план держит деньги на карте: взносы — только
+ * напоминания (amount 0), покупка — с карты. Взнос «сегодня», который клиент ещё не перевёл, в прогноз не входит.
+ */
+function decisionEvents(state, from, to) {
+  const asOf = state.ctx.asOf;
+  const ev = [];
+  const inside = (d) => d >= from && d <= to;
+  for (const x of transfersOf(state)) if (x.date > asOf && inside(x.date)) ev.push({ id: `save_transfer:${x.id}`, date: x.date, amount: -x.amount, src: 'save_transfer', dir: 'out', transferId: x.id });
+  for (const p of purchasesOf(state)) if (inside(p.date)) ev.push({ id: `purchase:${p.id}`, date: p.date, amount: -p.amount, src: 'purchase', dir: 'out', purchaseId: p.id });
+  for (const p of savePlansOf(state)) {
+    const paid = paidPlanDates(state, p.id);
+    const bank = !!p.product && bankMode(state);
+    let saved = 0;
+    for (const d of p.dates) {
+      if (paid.has(d)) { saved += p.per; continue; }
+      if (d <= asOf) continue;
+      if (bank) saved += p.per;
+      if (inside(d)) ev.push({ id: `plan_save:${p.id}:${d}`, date: d, amount: bank ? -p.per : 0, info: p.per, src: 'plan_save', dir: bank ? 'out' : 'info', planId: p.id });
+    }
+    if (!inside(p.date)) continue;
+    if (bank && saved > 0) ev.push({ id: `plan_back:${p.id}`, date: p.date, amount: Math.round(saved + (Number(p.interest) || 0)), src: 'plan_back', dir: 'in', planId: p.id });
+    ev.push({ id: `plan_buy:${p.id}`, date: p.date, amount: -p.amount, src: 'purchase', dir: 'out', planId: p.id });
+  }
+  return ev;
+}
+/** События решений сценариев «сегодня»: переводы, покупка и взносы плана, срок которых — сегодня (для листа дня). */
+export function todayDecisionEvents(state) {
+  const asOf = state.ctx.asOf;
+  const out = [];
+  for (const x of transfersOf(state)) if (x.date <= asOf) out.push({ id: `save_transfer:${x.id}`, date: x.date, amount: -x.amount, src: 'save_transfer', dir: 'out', transferId: x.id, planId: x.planId || null });
+  for (const p of purchasesOf(state)) if (p.date === asOf) out.push({ id: `purchase:${p.id}`, date: p.date, amount: -p.amount, src: 'purchase', dir: 'out', purchaseId: p.id });
+  for (const p of savePlansOf(state)) {
+    const paid = paidPlanDates(state, p.id);
+    if (p.dates.includes(asOf) && !paid.has(asOf)) out.push({ id: `plan_save:${p.id}:${asOf}`, date: asOf, amount: 0, info: p.per, src: 'plan_save', dir: 'info', planId: p.id, due: !!p.product && bankMode(state) });
+    if (p.date !== asOf) continue;
+    const saved = p.per * paid.size;
+    if (p.product && bankMode(state) && saved > 0) out.push({ id: `plan_back:${p.id}`, date: asOf, amount: Math.round(saved + (Number(p.interest) || 0)), src: 'plan_back', dir: 'in', planId: p.id });
+    out.push({ id: `plan_buy:${p.id}`, date: asOf, amount: -p.amount, src: 'purchase', dir: 'out', planId: p.id });
+  }
+  return out;
+}
+/** Покупки и возврат накопленного «сегодня» — на сколько остаток на конец дня меньше остатка сейчас. */
+function decisionToday(state) {
+  return -todayDecisionEvents(state).filter((e) => e.src !== 'save_transfer').reduce((s, e) => s + e.amount, 0);
 }
 
 /** Действующие настройки: значения из «Доход и привычки» поверх данных API. */
@@ -475,6 +558,7 @@ export function scheduledEvents(state, from, to) {
       ev.push({ id: `insurance:${p.date}`, date: p.date, amount: -p.price, src: 'insurance', dir: 'out', productId: p.id });
     }
   }
+  ev.push(...decisionEvents(state, from, to));
   return ev.filter((e) => e.date >= from && e.date <= to).sort(byDate);
 }
 
@@ -523,7 +607,12 @@ export function forecast(state) {
   }
   const stMode = isStatementsMode(state);
   const userBalance = stMode && state.settings && state.settings.balance != null ? state.settings.balance : null;
-  const opening = stMode ? (userBalance != null ? userBalance : accSum) : s.balance + accSum;
+  // решения сценариев «сегодня»: перевод на накопительный счёт уже уменьшил остаток карты, покупка и взнос плана
+  // на сегодня — остаток на конец дня (now — до них)
+  const moved = movedBy(state, ctx.asOf);
+  const todayOut = decisionToday(state);
+  const now = stMode ? (userBalance != null ? userBalance : accSum) : s.balance - moved + accSum;
+  const opening = now - todayOut;
   let bal = opening, min = null, firstNegative = null;
   const days = [], index = {};
   for (const date of datesBetween(from, to)) {
@@ -540,7 +629,7 @@ export function forecast(state) {
   return {
     from, to, asOf: ctx.asOf, opening: Math.round(opening * 100) / 100, days, index, min, firstNegative,
     // v3: карта отдельно от счетов из выписок (блок 1), остаток неизвестен («Указать остаток»), оценка до «сегодня» («≈»)
-    card: stMode ? null : s.balance, accounts, noBalance: stMode && userBalance == null && (noBalance || !accounts.length),
+    card: stMode ? null : s.balance - moved, now: Math.round(now * 100) / 100, accounts, noBalance: stMode && userBalance == null && (noBalance || !accounts.length),
     estimated: userBalance == null && estimated, basis: basisOf(state),
   };
 }
@@ -1115,6 +1204,8 @@ export function monthEvents(state, month, fc = forecast(state)) {
   const { ctx } = state;
   const out = isApi(state) ? historyEvents(ctx, month) : [];
   out.push(...statementHistoryEvents(state, month));
+  // решения сценариев «сегодня»: перевод на накопительный счёт, покупка, взнос плана (в днях прогноза их нет)
+  out.push(...todayDecisionEvents(state).filter((e) => monthKey(e.date) === month));
   for (const d of fc.days) if (monthKey(d.date) === month) out.push(...d.events);
   return out.sort(byDate);
 }

@@ -13,8 +13,8 @@
 остаются прежними — это проверяют тесты app/test/model.test.mjs.
 
 Распределение детерминированное: место выбирается по сумме (четыре корзины), по типу дня (рабочий или
-выходной/праздник по data/production-calendar-2026.json) и по номеру операции. Повторный запуск ничего
-не меняет. Названия мест вымышленные и нейтральные, без брендов.
+выходной/праздник по data/production-calendar-2026.json) и по номеру операции; для отдельных операций место
+задано явно (OVERRIDES). Повторный запуск ничего не меняет. Названия мест вымышленные и нейтральные, без брендов.
 
 Запуск из корня репозитория:
   python -X utf8 tools/data/enrich_mcc.py           # переписать data/mock-bank-api.json
@@ -75,6 +75,11 @@ EVERYDAY = {
     },
 }
 
+# Точечные места для отдельных повседневных трат (поверх распределения по корзинам): в «Тратах» за 1–11 октября
+# («сегодня» демо — 11 октября) так видно шесть категорий, а не пять — воскресенье 11 октября — кино. Сумма, дата
+# и поле category операции не меняются (22.11.2026).
+OVERRIDES = {"tx1344": "cinema"}
+
 # Продукты: MCC 5411 остаётся, меняется только название магазина.
 GROCERIES = {
     "small": ["Магазин «Продукты 24»", "Супермаркет «Колосок»"],                        # до 900 ₽
@@ -105,7 +110,7 @@ def enrich(api, holidays):
         cat = tx.get("category")
         if cat == "everyday":
             kind = "dayoff" if day_off(tx["date"]) else "workday"
-            name, mcc = PLACES[choose(EVERYDAY[kind][bucket(tx["amount"], cat)], tx)]
+            name, mcc = PLACES[OVERRIDES.get(tx["id"]) or choose(EVERYDAY[kind][bucket(tx["amount"], cat)], tx)]
         elif cat == "groceries":
             name, mcc = choose(GROCERIES[bucket(tx["amount"], cat)], tx), 5411
         else:

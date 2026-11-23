@@ -336,7 +336,7 @@ export function readSamples(dir, warn = () => {}) {
 // ---------------------------------------------------------------------
 const PLACEHOLDERS = ['@CSP@', '/*@FONTS@*/', '/*@CSS@*/', '@BANK_API@', '@CALENDAR@', '@COPY@', '<!--@VENDOR@-->', '/*@SCRIPT@*/'];
 // ключи текстов, которые интерфейс выбирает строковыми литералами (тернарный оператор и т. п.)
-const KEY_PREFIX = /'((?:app|load|common|sheet|hdr|tab|nav|month|cal|found|manual|day|offer|offers|savings|why|year|add|settings|about|api|score|panel|try|toast|err|aria|cat|acc|mode|import|mydata|consent|onb)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)'/g;
+const KEY_PREFIX = /'((?:app|load|common|sheet|hdr|tab|nav|month|cal|found|manual|day|offer|offers|savings|why|year|add|settings|about|api|score|panel|try|toast|err|aria|cat|acc|mode|import|mydata|consent|onb|scn|scenario|purchase)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)'/g;
 
 /** Собирает app/index.html в памяти: { html, summary, warnings }. */
 export function build({ root = ROOT } = {}) {
@@ -354,11 +354,12 @@ export function build({ root = ROOT } = {}) {
   const api = JSON.parse(readText(join(root, 'data', 'mock-bank-api.json')));
   const cal = JSON.parse(readText(join(root, 'data', 'production-calendar-2026.json')));
   const { copy, dup } = parseCopy(readText(join(app, 'copy.md')));
-  const appSrc = readText(join(src, 'app.js'));
+  // ключи текстов ищутся в интерфейсе и в модуле сценариев: модуль возвращает ключи строк, интерфейс подставляет тексты
+  const appSrc = [join(src, 'app.js'), join(src, 'scenarios.js')].filter((p) => existsSync(p)).map(readText).join('\n');
   const css = readText(join(src, 'styles.css'));
   const tpl = readText(join(src, 'template.html'));
 
-  // все статические ключи из app.js есть в copy.md — и в вызовах t()/te(), и в строковых литералах
+  // все статические ключи из app.js и scenarios.js есть в copy.md — и в вызовах t()/te(), и в строковых литералах
   // вида 'экран.блок.элемент'; у лимита трат — ещё и вариант «_from» (C-36)
   const used = new Set([...appSrc.matchAll(/\bte?\(\s*'([a-z0-9_.]+)'/g)].map((m) => m[1]));
   for (const m of appSrc.matchAll(KEY_PREFIX)) used.add(m[1]);

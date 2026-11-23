@@ -14,7 +14,7 @@
 // docs/security/scenarios-compliance.md; тексты строк — docs/analytics/data-protection.md, 9.4–9.5;
 // тесты — app/test/scenarios.test.mjs.
 // =====================================================================
-import { RULES, addDays, diffDays, addMonths, monthKey, shiftMonth, daysInMonth, forecast, payouts, settingsOf, installmentTerms, basisOf, bankOnly } from './model.js';
+import { RULES, addDays, diffDays, addMonths, monthKey, shiftMonth, daysInMonth, forecast, payouts, settingsOf, installmentTerms, basisOf, bankOnly, savingsBalance } from './model.js';
 
 /**
  * Пороги сценариев (все условные, банк задаёт свои на пилоте — docs/tech/scenarios.md, раздел 8).
@@ -61,14 +61,14 @@ export const SCENARIO_RULES = Object.freeze({
 });
 
 /**
- * Кредитная карта демо: в data/mock-bank-api.json её нет. Лимит и ставку берём у предодобренного кредитного
- * лимита, остальное условно: льготный период 50 дней на покупки, без платы за обслуживание, минимальный платёж
- * 5 % долга, не меньше 500 ₽; диапазон ПСК — равен ставке. На пилоте условия приходят из API предодобренных
- * продуктов банка (client.preapproved.credit_card), и пометка «условно» снимается.
+ * Кредитная карта, если её условий нет в данных банка (client.preapproved.credit_card): лимит и ставку берём у
+ * предодобренного кредитного лимита, остальное условно: льготный период 50 дней на покупки, без платы за
+ * обслуживание, минимальный платёж 5 % долга, не меньше 500 ₽; диапазон ПСК — равен ставке. В демо-данных условия
+ * карты те же и помечены conditional: true; на пилоте их передаёт банк, и пометка «условно» снимается.
  */
 export const DEMO_CARD = Object.freeze({ graceDays: 50, serviceFee: 0, minPaymentPct: 0.05, minPaymentMin: 500, graceOn: 'purchases' });
 
-/** Накопительный счёт демо: ставка — из данных банка (accounts[].rate); начисление и снятие — условно. */
+/** Накопительный счёт без правил начисления и снятия в данных банка: ставка — accounts[].rate, начисление и снятие — условно. */
 export const DEMO_SAVINGS = Object.freeze({ accrual: 'daily', withdrawAnytime: true });
 
 /** Страницы продуктов внутри приложения банка: ссылка открывает условия, а не заявку (СЦ-6). */
@@ -1355,6 +1355,10 @@ const EVENT_PARAMS = Object.freeze({
   scenario_pause: ['scenario', 'days'],
   scenario_optout: ['scenario', 'where'],
   scenario_optin: ['scenario', 'what'],
+  // интерфейс (docs/analytics/metrics.md, 5.7): «Планирую покупку», «Сравнить с…», «Как посчитали» и «Почему я это вижу»
+  purchase_open: ['from'],
+  scenario_compare: ['scenario', 'variant'],
+  scenario_explain: ['scenario', 'trigger', 'sheet'],
 });
 /** Имена событий сценариев (рамка, раздел 5); реестр событий — docs/analytics/metrics.md. */
 export const SCENARIO_EVENTS = Object.freeze(Object.keys(EVENT_PARAMS));
@@ -1384,6 +1388,8 @@ const EVENT_VALUES = Object.freeze({
   how: Object.freeze(['later', 'close']),
   where: Object.freeze(['card', 'data']),
   what: Object.freeze(['optout', 'pause']),
+  from: Object.freeze(['home', 'day']),     // purchase_open: под прогнозом остатка или в листе будущего дня
+  sheet: Object.freeze(['calc', 'why']),    // scenario_explain: «Как посчитали» или «Почему я это вижу»
   amount_band: SCENARIO_BANDS.amount,
   share_band: SCENARIO_BANDS.share,
   horizon_band: SCENARIO_BANDS.horizon,
@@ -1405,7 +1411,7 @@ function eventVariant(sc, id) {
 /**
  * Параметры события сценария для track(name, params). sc — результат payoutSavingsScenario или purchaseScenario
  * (null — для событий из «Мои данные»); extra: { scenario, variant, amount (выбранная клиентом сумма), reason, action,
- * how, days, where, what }. Только коды из закрытых списков и корзины; единственное число — days у scenario_pause.
+ * how, days, where, what, from, sheet }. Только коды из закрытых списков и корзины; единственное число — days у scenario_pause.
  * Нет дат, точных сумм, введённых значений, текстов и условий продукта. Если прогноз учитывал выписку
  * (basis: 'bank_statement'), корзин нет вовсе (СЦ-34). Ответ: { name, params }; неизвестное имя — null.
  */
@@ -1438,7 +1444,23 @@ export function scenarioEvent(name, sc = null, extra = {}) {
   put('days', Number.isInteger(x.days) && x.days > 0 && x.days <= MAX_PAUSE_DAYS ? x.days : null);
   put('where', allowed('where', x.where));
   put('what', allowed('what', x.what));
+  put('from', allowed('from', x.from));
+  put('sheet', allowed('sheet', x.sheet));
   return { name, params };
+}
+
+/**
+ * Расчёт покупки в том виде, в каком он на экране: варианты без долга и один кредитный — credit (installment или
+ * credit_card), если он есть среди вариантов, иначе первый по порядку (меньшая переплата). Второй кредитный вариант
+ * открывается ссылкой «Сравнить» и меняет ту же строку (дизайн сценариев, 3.1). Этот сценарий передают в
+ * scenarioShownEvents: в scenario_shown.variants не больше одного кредитного кода. Остальное — как в sc.
+ */
+export function scenarioOnScreen(sc, credit = null) {
+  if (!sc || sc.type !== 'purchase' || !Array.isArray(sc.variants)) return sc;
+  const credits = sc.variants.filter((v) => CREDIT_IDS.includes(v.id));
+  if (credits.length < 2) return sc;
+  const keep = credits.find((v) => v.id === credit) || credits[0];
+  return { ...sc, variants: sc.variants.filter((v) => !CREDIT_IDS.includes(v.id) || v === keep) };
 }
 
 /**
@@ -1548,6 +1570,9 @@ export function auditScenarioEvents(events) {
     const vs = Array.isArray(p.variants) ? p.variants : [];
     const credits = vs.filter((y) => EVENT_CREDIT.includes(y));
     if (credits.length && (e.name !== 'scenario_shown' || sc !== 'purchase')) problems.push([e.name, 'variants', 'credit_outside_purchase']);
+    // на экране расчёта одна кредитная строка, вторая открывается «Сравнить» (дизайн сценариев, 3.1)
+    if (credits.length > 1) problems.push([e.name, 'variants', 'credit_more_than_one']);
+    if (e.name === 'scenario_compare' && !EVENT_CREDIT.includes(p.variant)) problems.push([e.name, 'variant', 'not_credit']);
     if (EVENT_CREDIT.includes(p.variant) && e.name !== 'scenario_card_hidden' && sc !== 'purchase') problems.push([e.name, 'variant', 'credit_outside_purchase']);
     if (credits.length) {
       if (basis !== 'bank_statement' && !(bandRank(p.amount_band) >= bandRank('50k_150k'))) problems.push([e.name, 'amount_band', 'credit_small_amount']);
@@ -1636,20 +1661,26 @@ function activeDebts(state, date) {
 }
 
 /**
- * Накопительный счёт из контекста: свой счёт (ставка и остаток — из данных банка) или условия нового счёта
- * (client.preapproved.savings_account, если банк их передаёт); начисление и снятие — из данных или условно.
- * В контексте модели запасной счёт создаётся всегда, поэтому свой счёт — со ставкой или остатком больше нуля.
+ * Накопительный счёт из состояния: свой счёт (ставка и остаток — из данных банка, остаток — с переводами клиента
+ * из сценариев) или условия нового счёта (client.preapproved.savings_account, если банк их передаёт); начисление,
+ * снятие и пометка «условно» — из данных, без них — условия демо (DEMO_SAVINGS). В контексте модели запасной счёт
+ * создаётся всегда, поэтому свой счёт — со ставкой или остатком больше нуля.
  */
-function stateSavings(ctx, extra) {
+function stateSavings(state, extra) {
+  const ctx = state.ctx;
   const a = ctx.saveAccount || {};
   const has = !!(num(a.rate) > 0 || num(a.balance) > 0);
   const offer = (ctx.preapproved && ctx.preapproved.savings_account) || null;
   const rate = has ? num(a.rate) : offer ? num(offer.rate != null ? offer.rate : offer.rate_apr) : 0;
   const terms = has ? a : offer || {};
-  return {
-    has, balance: has ? num(a.balance) : 0, rate,
-    accrual: terms.accrual || null, withdrawAnytime: terms.withdraw_anytime != null ? !!terms.withdraw_anytime : null, ...(extra || {}),
+  const out = {
+    has, balance: has ? Math.round(num(savingsBalance(state))) : 0, rate,
+    accrual: terms.accrual || null, withdrawAnytime: terms.withdraw_anytime != null ? !!terms.withdraw_anytime : null,
+    ...(terms.conditional != null ? { conditional: !!terms.conditional } : {}),
   };
+  // правило начисления передали во входе — пометка «условно» данных к нему не относится
+  if (extra && extra.accrual != null && extra.conditional == null) delete out.conditional;
+  return { ...out, ...(extra || {}) };
 }
 
 /** Поступления минус списания по месяцам операций банка: последние months полных месяцев до today. */
@@ -1697,7 +1728,7 @@ export function payoutScenarioInput(state, opts = {}) {
     balance: main.balance, days: main.days,
     bankBalance: bank ? bank.balance : null, bankDays: bank ? bank.days : null,
     spendHistory: ctx.history ? ctx.history.days.map((d) => d.amount) : [],
-    savings: stateSavings(ctx, opts.savings),
+    savings: stateSavings(state, opts.savings),
     debts: opts.debts || activeDebts(state, date),
     consent: opts.consent || stateConsent(state),
     mode: 'bank', basis,
@@ -1742,7 +1773,7 @@ export function purchaseScenarioInput(state, opts = {}) {
     balance: proj.opening, days: proj.days,
     bankBalance: bank ? bank.opening : null, bankDays: bank ? bank.days : null,
     spendHistory: ctx.history ? ctx.history.days.map((d) => d.amount) : [],
-    savings: stateSavings(ctx, opts.savings),
+    savings: stateSavings(state, opts.savings),
     useSavings: !!opts.useSavings,
     products: {
       installment: ins && instRate != null ? { maxAmount: ins.max_amount, months: ins.months, rateApr: instRate, pskRange: ins.psk_range || null, conditional: ins.rate_apr == null } : null,
