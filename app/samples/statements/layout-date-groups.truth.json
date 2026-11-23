@@ -209,7 +209,8 @@
  "redaction": {
   "fio": 3,
   "card": 1,
-  "phone": 1
+  "phone": 1,
+  "person_name": 2
  },
  "pii": [
   {

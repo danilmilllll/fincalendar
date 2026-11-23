@@ -12,6 +12,8 @@ const INCOME_RE = /(всего\s+поступил\S*|всего\s+зачисле
 const EXPENSE_RE = /(всего\s+списан\S*|итого\s+(списани\S*|расход\S*|трат\S*)|сумма\s+(списаний|расходов|трат)|списани\S*|расход\S*|траты|потрачено|дебетов\S*\s+оборот\S*|оборот\S*\s+по\s+дебету|withdrawals|debits)/g;
 const PERIOD_KW = /период|выписк|за\s+время|^\s*с\s+\d|statement period/;
 const ACCOUNT_RE = /(сч[её]т[ау]?|счета|№\s*сч\S*|номер\s+сч\S*|расч[её]тн\S*\s+сч\S*|account)\D{0,30}?((?:\d[ .\-]?){19}\d)(?!\d)/i;
+// маска счёта без полного номера: «Счёт ••1234», «по счёту ****1234», «Счёт № 40817 810 *** 1234»
+const ACCOUNT_MASK_RE = /(сч[её]т[ау]?|счета|account)\s*(?:№\s*)?[:№]?\s*(?:[*xхX•·]{1,8}\s?|(?:\d[ .\-]?){4,8}[*xхX•·]{2,}[ \-*xхX•·]*)(\d{4})(?!\d)/i;
 const CARD_RE = /(карт[аеыу]|card)\D{0,20}?((?:\d{4}[ \-]?){3}\d{4}|(?:\d[ \-]?){4,6}[*xхX•·]{2,}[ \-*xхX•·]*\d{4}|[*xхX•·]{2,}\s?\d{4}|••\d{4})/i;
 const CURRENCY_RE = /валют\S*(\s+сч[её]т\S*)?\s*[:\-]?\s*(rub|rur|руб\S*|российск\S* рубл\S*|usd|eur|cny|доллар\S*|евро|юан\S*)/i;
 const MONTH_WORDS = 'январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|августа?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья]';
@@ -68,6 +70,7 @@ export function extractMeta(lines, totals) {
     for (const w of ['выписк', 'операци', 'остаток', 'период', 'сч', 'карт', 'поступлен', 'списан', 'баланс', 'движени', 'приход', 'расход', 'дебет', 'кредит', 'зачислен', 'оборот']) if (f.includes(w)) words.add(w);
     if (!res.periodFrom) { const p = periodFromText(text); if (p) { res.periodFrom = p.from; res.periodTo = p.to; } }
     if (!res.accountMask) { const m = text.match(ACCOUNT_RE); if (m && digitsOf(m[2]).length === 20) res.accountMask = `••${digitsOf(m[2]).slice(-4)}`; }
+    if (!res.accountMask) { const m = text.match(ACCOUNT_MASK_RE); if (m) res.accountMask = `••${m[2]}`; }
     if (!res.cardMask) { const m = text.match(CARD_RE); if (m) res.cardMask = `••${digitsOf(m[2]).slice(-4)}`; }
     const cur = f.match(CURRENCY_RE);
     if (cur && !/rub|rur|руб/.test(cur[2])) res.currencyNote = cur[2];

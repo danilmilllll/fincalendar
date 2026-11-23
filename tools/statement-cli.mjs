@@ -6,7 +6,7 @@
 //   node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json и метрики разбора
 //                                                  (по умолчанию app/samples/statements)
 //
-// Пакетная проверка и серверный сценарий: каждый файл разбирается отдельно, в --out пишется <имя>.json.
+// Пакетная проверка и серверный сценарий: каждый файл разбирается отдельно, в --out пишется <имя.расширение>.json.
 // Исходный файл и его текст никуда не сохраняются. Node 18+, без зависимостей (pdf.js — из app/vendor/pdfjs).
 import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -60,7 +60,7 @@ export async function importFile(path, opts = {}) {
 // Сверка с эталоном (*.truth.json) — для тестов и метрик
 // ---------------------------------------------------------------------
 
-export const normText = (s) => String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"„“”']/g, '').replace(/[   \s]+/g, ' ').trim();
+export const normText = (s) => String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"„“”']/g, '').replace(/[\u00a0\u202f\u2009\s]+/g, ' ').trim();
 const digits = (s) => String(s ?? '').replace(/\D+/g, '');
 
 function strings(value, out = []) {
@@ -153,15 +153,32 @@ export function evaluateResult(result, truth) {
   // регулярные операции
   m.recurringExpected = (truth.recurring || []).length;
   m.recurringFound = 0;
+  const usedRec = new Set();
   for (const r of truth.recurring || []) {
-    const hit = result.recurring.find((c) => c.direction === r.direction && (!r.kind || c.kind === r.kind) && (!r.dayOfMonth || Math.abs(c.dayOfMonth - r.dayOfMonth) <= 2) && (!r.amount || Math.abs(Math.abs(c.amount) - Math.abs(r.amount)) <= Math.abs(r.amount) * 0.2) && (!r.nextDate || c.nextDate === r.nextDate) && (!r.titleIncludes || normText(c.title).includes(normText(r.titleIncludes))));
-    if (hit) m.recurringFound++;
-    else m.errors.push(`нет регулярной операции ${r.kind || ''} ${r.direction} ~${r.amount} ${r.dayOfMonth || ''}-го`);
+    const hit = result.recurring.find((c) => !usedRec.has(c) && c.direction === r.direction && (!r.kind || c.kind === r.kind) && (!r.dayOfMonth || Math.abs(c.dayOfMonth - r.dayOfMonth) <= 2) && (!r.amount || Math.abs(Math.abs(c.amount) - Math.abs(r.amount)) <= Math.abs(r.amount) * 0.2) && (!r.nextDate || c.nextDate === r.nextDate) && (!r.titleIncludes || normText(c.title).includes(normText(r.titleIncludes))));
+    if (hit) { m.recurringFound++; usedRec.add(hit); } else m.errors.push(`нет регулярной операции ${r.kind || ''} ${r.direction} ~${r.amount} ${r.dayOfMonth || ''}-го`);
   }
-  // отчёт «Что мы удалили»
+  // названия организаций и магазинов остаются: маскирование не должно их задеть («Кафе «Анна Пицца»»)
+  const cps = normText(result.operations.map((op) => op.counterparty).join(' | '));
+  m.keepExpected = (truth.keep || []).length;
+  m.keepMissing = (truth.keep || []).filter((k) => !cps.includes(normText(k)));
+  for (const k of m.keepMissing) m.errors.push(`нет названия «${k}» в результате`);
+  // лишние кандидаты: найдены, но в эталоне их нет
+  m.recurringExtra = result.recurring.filter((c) => !usedRec.has(c)).length;
+  if (m.recurringExtra) m.errors.push(`лишних регулярных операций: ${m.recurringExtra}`);
+  // отчёт «Что мы удалили»: меньше эталона — ошибка (не удалили), больше — тоже расхождение (лишнее место в отчёте)
   m.redactionExpected = truth.redaction || {};
   m.redactionFound = Object.fromEntries((result.redaction.removed || []).map((r) => [r.type, r.count]));
-  for (const [type, n] of Object.entries(m.redactionExpected)) if ((m.redactionFound[type] || 0) < n) m.errors.push(`удалено ${type}: ${m.redactionFound[type] || 0} < ${n}`);
+  const types = new Set([...Object.keys(m.redactionExpected), ...Object.keys(m.redactionFound)]);
+  // redactionAtLeast — эталон знает только виды данных (отложенный набор): проверяем «не меньше»
+  m.redactionExact = truth.redactionAtLeast ? null : true;
+  for (const type of types) {
+    const exp = m.redactionExpected[type] || 0;
+    const got = m.redactionFound[type] || 0;
+    if (got !== exp && m.redactionExact !== null) m.redactionExact = false;
+    if (got < exp) m.errors.push(`удалено ${type}: ${got} < ${exp}`);
+    else if (got > exp && !truth.redactionAtLeast) m.errors.push(`удалено ${type}: ${got} > ${exp} (лишнее место в отчёте)`);
+  }
   return m;
 }
 
@@ -193,6 +210,10 @@ export async function evaluateDir(dir = SAMPLES_DIR, opts = {}) {
     categoryAccuracy: sum('catN') ? sum('catOk') / sum('catN') : null,
     counterpartyAccuracy: sum('cpN') ? sum('cpOk') / sum('cpN') : null,
     recurring: `${sum('recurringFound')}/${sum('recurringExpected')}`,
+    recurringExtra: sum('recurringExtra'),
+    redactionExact: `${pos.filter((f) => f.redactionExact === true).length}/${pos.filter((f) => f.redactionExact !== null).length}`,
+    redactionTypesFound: `${pos.filter((f) => !f.errors.some((e) => e.startsWith('удалено'))).length}/${pos.length}`,
+    namesKept: `${sum('keepExpected') - pos.reduce((s, f) => s + (f.keepMissing || []).length, 0)}/${sum('keepExpected')}`,
     negativesCorrect: `${neg.filter((f) => f.errorMatch).length}/${neg.length}`,
     filesWithoutErrors: `${files.filter((f) => !f.errors.length).length}/${files.length}`,
     piiLeaks: files.reduce((s, f) => s + f.piiLeaks.length, 0),
@@ -271,7 +292,8 @@ async function main() {
     const r = await importFile(file, { today: args.today, password: args.password, knownOps });
     if (!r.ok) code = 1;
     const json = JSON.stringify(r, null, args.pretty ? 2 : 0);
-    if (args.out) writeFileSync(join(args.out, `${basename(file).replace(/\.[^.]+$/, '')}.json`), `${json}\n`);
+    // имя с расширением: выписка.pdf и выписка.csv не перезаписывают друг друга
+    if (args.out) writeFileSync(join(args.out, `${basename(file)}.json`), `${json}\n`);
     if (args.summary || args.out) console.log(shortSummary(basename(file), r));
     else console.log(json);
   }

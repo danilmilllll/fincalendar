@@ -9,7 +9,7 @@ import { headerRole, columnsFromCells } from './columns.js';
 import { TOTAL_LINE_RE, NO_OPS_RE } from './rows.js';
 
 // Windows-1251, байты 0x80–0xBF; 0xC0–0xFF — «А»…«я» подряд
-const CP1251_HIGH = 'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u0098™љ›њќћџ ЎўЈ¤Ґ¦§Ё©Є«¬­®Ї°±Ііґµ¶·ё№є»јЅѕї';
+const CP1251_HIGH = 'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u0098™љ›њќћџ\u00a0ЎўЈ¤Ґ¦§Ё©Є«¬\u00ad®Ї°±Ііґµ¶·ё№є»јЅѕї';
 
 function decodeCp1251(bytes) {
   let s = '';
@@ -85,7 +85,7 @@ function parseWith(text, delim, maxRows) {
 
 /** Текст CSV → { delimiter, rows: string[][] } (пустые строки удалены, ячейки очищены). */
 export function parseCsv(text) {
-  const src = String(text ?? '').replace(/^﻿/, '');
+  const src = String(text ?? '').replace(/^\ufeff/, '');
   let best = { delim: ';', score: -1 };
   for (const delim of [';', '\t', ',', '|']) {
     const sample = parseWith(src, delim, 60).filter((r) => r.some((c) => c.trim()));

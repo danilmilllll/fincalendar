@@ -1,3 +1,5 @@
+import { spendingByCategory, refundsTotal, categorize, explainCategory, isOwnTransfer, foldForMatch } from './categories.js';
+
 // =====================================================================
 // Финкалендарь — модель демо (чистые функции: без DOM, без глобального состояния).
 // Порядок: даты → производственный календарь → доход → регулярные платежи →
@@ -23,6 +25,14 @@ export const RULES = Object.freeze({
   minRepeats: 3, regularRepeats: 5,               // «похоже» / «регулярный» (§3)
   onTimeBefore: 7, onTimeAfter: 2,                // «вовремя» (C-2)
   manualDaily: 1200,        // траты в день в ручном режиме (C-11)
+  // v3 (docs/ux/mvp-v3-spec.md, раздел 11)
+  statementsHorizon: 60,    // горизонт прогноза «Мои выписки», дней (Д-3)
+  staleDays: 14,            // выписка устарела, если её конец раньше «сегодня» больше чем на 14 дней (Д-5)
+  recurringOn: 0.65,        // регулярный кандидат выписки включён по умолчанию от этой уверенности (Д-14)
+  lowConfidence: 0.7,       // строка выписки разобрана неуверенно (Д-4)
+  historyMinDays: 28,       // подписи трат в «Мои выписки» — при истории не короче 4 недель (4.10)
+  sameShare: 0.01,          // «столько же», если траты отличаются меньше чем на 1 % (3.17, условно)
+  catDeltaMin: 10,          // чип изменения категории — от 10 % (условно)
 });
 
 /** Условные параметры партнёрских офферов (A-10, C-7). */
@@ -39,6 +49,10 @@ const SPEND = new Set(['groceries', 'everyday']);
 const OBLIGATORY = new Set(['rent', 'utilities', 'education', 'telecom', 'subscriptions', 'sport']);
 const CATEGORY_ID = { rent: 'rent', utilities: 'utilities', telecom: 'telecom', subscriptions: 'cinema', sport: 'fitness', education: 'education' };
 const PAYOUT_SRC = new Set(['advance', 'salary', 'vacation_pay']);
+/** Категория операции банка → общее название регулярного платежа (copy.md, 17.1): юридические названия не показываем. */
+export const BANK_NAME_ID = Object.freeze({ ...CATEGORY_ID });
+/** Выплата: зарплата, аванс, отпускные; в «Мои выписки» — регулярные поступления из выписок (payout: true). */
+const isPayoutEv = (e) => PAYOUT_SRC.has(e.src) || e.payout === true;
 
 // ---------------------------------------------------------------------
 // Даты: строки ISO 'YYYY-MM-DD', арифметика в UTC (часовой пояс не влияет)
@@ -339,11 +353,15 @@ export function buildContext(api, calendarJson) {
   return ctx;
 }
 
-/** Начальное состояние сессии демо. Состояние хранится только в памяти. */
-export function initialState(ctx) {
+/**
+ * Начальное состояние сессии демо. Состояние хранится только в памяти.
+ * extra (v3): offersConsent — согласие на предложения банка: true, false или null (ещё не спрашивали);
+ * без поля — как в v2 (предложения без согласия, для тестов прежних правил). accounts, stOps, stRec — выписки.
+ */
+export function initialState(ctx, extra = {}) {
   const recurringStatus = {};
   for (const r of ctx.recurring) recurringStatus[r.id] = r.status;
-  return { ctx, mode: 'api', settings: {}, recurringStatus, manual: [], products: [], status: {}, creditPause: null };
+  return { ctx, mode: ctx.statementsMode ? 'statements' : 'api', settings: {}, recurringStatus, manual: [], products: [], status: {}, creditPause: null, accounts: [], stOps: [], stRec: [], rules: [], ...extra };
 }
 
 /** Действующие настройки: значения из «Доход и привычки» поверх данных API. */
@@ -358,6 +376,16 @@ export function settingsOf(state) {
   };
 }
 const isApi = (state) => state.mode !== 'manual';
+/** Данные банка: демо-клиент (не ручной ввод и не «Мои выписки»). */
+export const bankMode = (state) => state.mode !== 'manual' && state.mode !== 'statements';
+export const isStatementsMode = (state) => state.mode === 'statements';
+/**
+ * Предложения банка (кредит и партнёры) — только демо-клиенту и только с согласием (5.2, И-1).
+ * offersConsent: undefined — состояние v2 без экрана согласия (тесты прежних правил); null — не спрашивали; false — отказ.
+ */
+export const bankOffersAllowed = (state) => bankMode(state) && state.offersConsent !== null && state.offersConsent !== false;
+/** Прогноз учитывает выписку другого банка (basis в событиях, И-4, И-7). */
+export const basisOf = (state) => ((state.accounts || []).length ? 'bank_statement' : 'bank');
 const productsOf = (state) => (isApi(state) ? state.products || [] : []);
 export const statusOf = (state, id) => (state.status && state.status[id]) || 'new';
 const withProduct = (state, p) => ({ ...state, products: [...(state.products || []).filter((x) => x.id !== p.id), p] });
@@ -385,8 +413,18 @@ export function scheduledEvents(state, from, to) {
   const s = settingsOf(state);
   const prods = productsOf(state);
   const ev = [];
-  for (const p of payouts(ctx, from, to, s)) {
-    ev.push({ id: `${p.kind}:${p.date}`, date: p.date, amount: p.amount, src: p.kind, dir: 'in', month: p.month, requested: p.requested, shifted: p.shifted });
+  if (bankMode(state) || state.mode === 'manual') {
+    for (const p of payouts(ctx, from, to, s)) {
+      ev.push({ id: `${p.kind}:${p.date}`, date: p.date, amount: p.amount, src: p.kind, dir: 'in', month: p.month, requested: p.requested, shifted: p.shifted });
+    }
+  }
+  // регулярные операции из выписок других банков (4.7.7): сумма — медиана, число месяца — медиана, без переноса
+  for (const acc of state.accounts || []) {
+    for (const e of accountEvents(state, acc, from, to)) {
+      const mv = prods.find((p) => p.type === 'move' && p.recurringId === e.recurringId && p.from === e.date);
+      if (mv) Object.assign(e, { date: mv.to, movedFrom: e.date, productId: mv.id });
+      if (e.date >= from && e.date <= to) ev.push(e);
+    }
   }
   if (isApi(state)) {
     for (const inc of ctx.planned.incomes) {
@@ -442,12 +480,21 @@ export function scheduledEvents(state, from, to) {
 export function spendFor(state, date) {
   const s = settingsOf(state);
   if (!isApi(state)) return s.manualDaily;
+  const prods = productsOf(state);
+  // обычные траты счетов из выписок — среднее за день по последним 90 дням выписки (Д-2)
+  const st = (state.accounts || []).reduce((sum, a) => sum + (date > a.periodTo ? accountDaily(state, a) : 0), 0);
+  if (isStatementsMode(state)) {
+    // «Мои выписки»: «Траты в день» — одно число на все счета; лимит трат ограничивает всю сумму
+    let v = s.daily != null ? s.daily : st;
+    for (const p of prods) if (p.type === 'cut' && date >= p.from && date <= p.until) v = Math.min(v, p.cap);
+    return v;
+  }
   const h = state.ctx.history;
   let v = h.byWeekday[weekday(date)];
   // «Траты в день» — средний день за 90 дней (база); новое значение масштабирует недельный рисунок в той же пропорции (C-30)
   if (s.daily != null && h.base > 0) v = (v * s.daily) / h.base;
-  for (const p of productsOf(state)) if (p.type === 'cut' && date >= p.from && date <= p.until) v = Math.min(v, p.cap);
-  return v;
+  for (const p of prods) if (p.type === 'cut' && date >= p.from && date <= p.until) v = Math.min(v, p.cap);
+  return v + st;
 }
 
 /**
@@ -463,7 +510,19 @@ export function forecast(state) {
     if (!byDay.has(e.date)) byDay.set(e.date, []);
     byDay.get(e.date).push(e);
   }
-  let bal = s.balance, min = null, firstNegative = null;
+  // остаток на «сегодня»: карта банка плюс счета из выписок (их поток доводится до «сегодня» тем же правилом, 4.7.7)
+  const accounts = [];
+  let accSum = 0, noBalance = false, estimated = false;
+  for (const a of state.accounts || []) {
+    const b = accountBalanceAt(state, a, ctx.asOf);
+    accounts.push({ id: a.id, mask: a.mask, balance: b.value, estimated: b.estimated });
+    if (b.value == null) noBalance = true; else accSum += b.value;
+    if (b.estimated) estimated = true;
+  }
+  const stMode = isStatementsMode(state);
+  const userBalance = stMode && state.settings && state.settings.balance != null ? state.settings.balance : null;
+  const opening = stMode ? (userBalance != null ? userBalance : accSum) : s.balance + accSum;
+  let bal = opening, min = null, firstNegative = null;
   const days = [], index = {};
   for (const date of datesBetween(from, to)) {
     const events = byDay.get(date) || [];
@@ -476,7 +535,12 @@ export function forecast(state) {
     if (!min || balance < min.balance) min = { date, balance };
     if (firstNegative == null && balance < 0) firstNegative = date;
   }
-  return { from, to, asOf: ctx.asOf, opening: s.balance, days, index, min, firstNegative };
+  return {
+    from, to, asOf: ctx.asOf, opening: Math.round(opening * 100) / 100, days, index, min, firstNegative,
+    // v3: карта отдельно от счетов из выписок (блок 1), остаток неизвестен («Указать остаток»), оценка до «сегодня» («≈»)
+    card: stMode ? null : s.balance, accounts, noBalance: stMode && userBalance == null && (noBalance || !accounts.length),
+    estimated: userBalance == null && estimated, basis: basisOf(state),
+  };
 }
 
 /** Остаток на конец дня (as_of — текущий остаток, вне горизонта — null). */
@@ -509,19 +573,19 @@ function negativeSeries(fc) {
 }
 function payoutOn(day) {
   if (!day) return null;
-  const p = day.events.filter((e) => PAYOUT_SRC.has(e.src)).sort((a, b) => b.amount - a.amount)[0];
+  const p = day.events.filter(isPayoutEv).sort((a, b) => b.amount - a.amount)[0];
   return p ? p.src : day.events.some((e) => e.amount > 0) ? 'inflow' : null;
 }
 function lastPayoutBefore(fc, date) {
   let last = null;
   for (const d of fc.days) {
     if (d.date >= date) break;
-    if (d.events.some((e) => PAYOUT_SRC.has(e.src))) last = d.date;
+    if (d.events.some(isPayoutEv)) last = d.date;
   }
   return last;
 }
 function nextPayoutAfter(fc, date) {
-  for (const d of fc.days) if (d.date > date) { const p = d.events.find((e) => PAYOUT_SRC.has(e.src)); if (p) return { date: d.date, kind: p.src }; }
+  for (const d of fc.days) if (d.date > date) { const p = d.events.find(isPayoutEv); if (p) return { date: d.date, kind: p.src }; }
   return null;
 }
 /** Платёж закрыт рассрочкой или копилкой, в которой к дате платежа набирается вся сумма. */
@@ -596,7 +660,8 @@ function moveOption(state, fc, need) {
   let cand = null;
   for (const d of fc.days) {
     if (d.date <= left || d.date > need.date) continue;
-    for (const e of d.events) if (e.src === 'recurring' && e.type === 'transfer' && !e.movedFrom) cand = e;
+    // перевод физлицу: регулярный платёж банка или регулярная операция выписки (не перевод между своими счетами)
+    for (const e of d.events) if ((e.src === 'recurring' || (e.src === 'st_rec' && e.kind === 'transfer')) && e.type === 'transfer' && e.amount < 0 && !e.movedFrom) cand = e;
   }
   if (!cand) return null;
   const p = base(need, 'move', 'advice', { recurringId: cand.recurringId, from: cand.date, to: need.payday, amount: -cand.amount });
@@ -621,7 +686,7 @@ function cutOption(state, fc, need) {
   const from = cutWindowStart(state, fc, need);
   const until = need.payday ? addDays(need.payday, -1) : state.ctx.horizonEnd;
   const top = ceilTo(Math.max(...fc.days.filter((d) => d.date >= from && d.date <= until).map((d) => d.spend), RULES.cutMin), RULES.cutStep);
-  const avg = Math.round(state.ctx.history.base); // «средний день» за 90 дней — то же число, что в листе дня (C-30)
+  const avg = Math.round(avgDaily(state)); // «средний день» за 90 дней — то же число, что в листе дня (C-30)
   // payout — вид выплаты в конце окна: «до зарплаты», а не общее «до поступления»
   const p0 = base(need, 'cut', 'advice', { from, until, payday: need.payday, payout: need.payout, avg, fromTomorrow: from === addDays(state.ctx.asOf, 1) });
   const minWith = (cap) => { const m = minBetween(forecast(withProduct(state, { ...p0, cap })), from, until); return m ? m.balance : 0; };
@@ -631,29 +696,43 @@ function cutOption(state, fc, need) {
   return { ...p0, cap: RULES.cutMin, amount: RULES.cutMin, minAfter: minWith(RULES.cutMin), available: false };
 }
 
-function limitOption(state, need) {
+/**
+ * Кредитный лимит к нехватке. aux.bank — прогноз только по данным банка, если календарь учитывает выписку
+ * другого банка: выписка может только уменьшить или убрать лимит (5.2, И-4). Лимит есть, только если нехватку
+ * в эти дни видит и прогноз банка, а серия заканчивается выплатой нашего банка; сумма — меньшая из двух нехваток.
+ */
+function limitOption(state, need, aux = {}) {
   const cl = state.ctx.preapproved.credit_limit;
   if (!cl || !need.payday) return null;
   const days = diffDays(need.date, need.payday);
   // лимит — на минус от трат и платежей; взносы в копилку в его сумму не входят (9.4.3, C-39)
-  const want = ceilTo(need.spendDeficit ?? need.deficit, RULES.limitStep);
+  const want0 = ceilTo(need.spendDeficit ?? need.deficit, RULES.limitStep);
+  let want = want0;
+  let importOn = false;
+  if (aux.bank) {
+    if (!PAYOUT_SRC.has(need.payout)) return null;
+    const bs = aux.bank.series.find((x) => x.start <= need.end && x.end >= need.start);
+    if (!bs) return null;
+    want = ceilTo(Math.min(need.spendDeficit ?? need.deficit, Math.round(-bs.min.balance)), RULES.limitStep);
+    importOn = true;
+  }
   const limit = Math.min(want, cl.amount);
   const cost = limitCost(limit, cl.rate_apr, days);
   const partial = limit < need.deficit;
-  // partialWhy: 'cap' — больше банк не предлагает (preapproved), 'savings' — остаток минуса создают взносы в копилку
-  const partialWhy = !partial ? null : limit < want ? 'cap' : 'savings';
-  const p = base(need, 'limit', 'credit', { payday: need.payday, payout: need.payout, days, limit, amount: limit, cost, cost_rub: cost, rate: cl.rate_apr, deficit: need.deficit, partial, partialWhy });
+  // partialWhy: 'cap' — больше банк не предлагает (preapproved или правило И-4), 'savings' — остаток минуса создают взносы в копилку
+  const partialWhy = !partial ? null : limit < want0 ? 'cap' : 'savings';
+  const p = base(need, 'limit', 'credit', { payday: need.payday, payout: need.payout, days, limit, amount: limit, cost, cost_rub: cost, rate: cl.rate_apr, deficit: need.deficit, partial, partialWhy, importOn, basis: importOn ? 'bank_statement' : 'bank' });
   const fc2 = forecast(withProduct(state, p));
   const m = minBetween(fc2, need.start, addDays(need.payday, -1));
   return { ...p, minBefore: need.min.balance, minAfter: m ? m.balance : 0 };
 }
 
-function gapOffers(state, fc, need) {
+function gapOffers(state, fc, need, aux = {}) {
   const move = moveOption(state, fc, need);
   const cut = cutOption(state, fc, need);
   const free = [move, cut && cut.available ? cut : null].filter(Boolean);
-  // Жёсткое правило проекта: кредит — только рядом с бесплатной альтернативой (C-17)
-  const limit = free.length ? limitOption(state, need) : null;
+  // Жёсткое правило проекта: кредит — только рядом с бесплатной альтернативой (C-17) и только с согласием (И-1)
+  const limit = free.length && bankOffersAllowed(state) ? limitOption(state, need, aux) : null;
   need.noFree = !free.length;
   need.cutInfo = cut;
   return [limit, ...free].filter(Boolean);
@@ -705,7 +784,7 @@ function bigOffers(state, fc, need) {
   const b = need.bill;
   const out = [];
   // копилка: выплаты строго между сегодняшним днём и датой платежа (C-6)
-  const dates = fc.days.filter((d) => d.date < b.date && d.events.some((e) => PAYOUT_SRC.has(e.src))).map((d) => d.date);
+  const dates = fc.days.filter((d) => d.date < b.date && d.events.some(isPayoutEv)).map((d) => d.date);
   let savings = null;
   if (dates.length) {
     const per = ceilTo(b.amount / dates.length, RULES.saveStep);
@@ -719,7 +798,7 @@ function bigOffers(state, fc, need) {
   const inst = ctx.preapproved.installment;
   const rate = ctx.preapproved.credit_limit ? ctx.preapproved.credit_limit.rate_apr : 0;
   // рассрочка — только на сумму до max_amount и только рядом с копилкой (бесплатная альтернатива)
-  if (inst && savings && b.amount <= inst.max_amount && rate > 0) {
+  if (inst && savings && b.amount <= inst.max_amount && rate > 0 && bankOffersAllowed(state)) {
     const options = [...inst.months].sort((x, y) => x - y);
     const months = options.includes(6) ? 6 : options[Math.floor(options.length / 2)];
     const terms = Object.fromEntries(options.map((n) => [n, installmentTerms(b.amount, rate, n, b.date)]));
@@ -740,9 +819,12 @@ function incomeGroups(state, fc) {
     const mk = (type, kind, extra) => ({ id: `${type}:${inc.date}`, type, kind, trigger: 'income', group, groupDate: inc.date, date: inc.date, cost_rub: 0, income: inc.amount, vacFrom: inc.from, vacTo: inc.to, ...extra });
     const list = [];
     const tripDays = diffDays(inc.from, inc.to) + 1;
-    list.push(mk('insurance', 'partner', { price: PARTNER.insurancePrice, amount: PARTNER.insurancePrice, tripDays }));
-    if (ctx.travel) list.push(mk('travel_cashback', 'partner', { pct: PARTNER.travelPct, travelSpent: ctx.travel.spent, travelMonth: ctx.travel.month, cashback: Math.round((ctx.travel.spent * PARTNER.travelPct) / 100), amount: 0 }));
-    list.push(mk('fx', 'partner', { remindDate: inc.date, amount: 0 }));
+    // партнёры — только с согласием на предложения банка (И-1, И-5); «отложить из отпускных» — бесплатная подсказка (И-2)
+    if (bankOffersAllowed(state)) {
+      list.push(mk('insurance', 'partner', { price: PARTNER.insurancePrice, amount: PARTNER.insurancePrice, tripDays }));
+      if (ctx.travel) list.push(mk('travel_cashback', 'partner', { pct: PARTNER.travelPct, travelSpent: ctx.travel.spent, travelMonth: ctx.travel.month, cashback: Math.round((ctx.travel.spent * PARTNER.travelPct) / 100), amount: 0 }));
+      list.push(mk('fx', 'partner', { remindDate: inc.date, amount: 0 }));
+    }
     const next = nextPayoutAfter(fc, inc.date);
     const until = next ? addDays(next.date, -1) : ctx.horizonEnd;
     const m = minBetween(fc, inc.date, until);
@@ -759,7 +841,7 @@ function incomeGroups(state, fc) {
 
 /** Дни «много трат»: мягкий кешбэк партнёра, без кредита. */
 function busyGroup(state) {
-  if (!isApi(state)) return null;
+  if (!isApi(state) || !bankOffersAllowed(state) || !state.ctx.history) return null;
   const h = state.ctx.history;
   const wds = busyWeekdays(h);
   if (!wds.length) return null;
@@ -790,9 +872,15 @@ function freeze(offer, opts = {}) {
 export function offers(state, fc = forecast(state)) {
   const needs = findNeeds(state, fc);
   const groups = [];
+  // прогноз только по данным банка — для правила «выписка только уменьшает лимит» (И-4)
+  let aux = {};
+  if (bankOffersAllowed(state) && (state.accounts || []).length) {
+    const fb = forecast(bankOnly(state));
+    aux = { bank: { fc: fb, series: negativeSeries(fb) } };
+  }
   if (isApi(state)) {
     for (const need of needs) {
-      const list = need.trigger === 'big_payment' ? bigOffers(state, fc, need) : need.cause === 'savings' ? savingsGapOffers(state, fc, need) : gapOffers(state, fc, need);
+      const list = need.trigger === 'big_payment' ? bigOffers(state, fc, need) : need.cause === 'savings' ? savingsGapOffers(state, fc, need) : gapOffers(state, fc, need, aux);
       const credit = list.find((o) => o.kind === 'credit');
       need.creditOfferId = credit ? credit.id : null;
       groups.push({ id: need.id, trigger: need.trigger, date: need.date, need, offers: list });
@@ -907,6 +995,7 @@ export const creditOnMonth = (state, month) => monthView(state, month).creditOff
 // «Что банк узнаёт» — скоринг как побочный эффект (9.9, C-2)
 // ---------------------------------------------------------------------
 export function scoringSignals(state) {
+  if (isStatementsMode(state)) return { manual: true, statements: true };
   if (!isApi(state)) return { manual: true };
   const { ctx } = state;
   const to = ctx.asOf, from = addDays(to, -(RULES.historyDays - 1));
@@ -953,8 +1042,17 @@ export function shownPayload(offer, screen) {
  * вариантом или сдвинулась), поэтому список «на экране» начинается заново, а интерфейс заново пишет offer_shown
  * для видимых кредитных офферов (C-35). Уникальные счётчики по offer_id от этого не меняются.
  */
-export function auditCareful(events) {
+export function auditCareful(events, opts = {}) {
   const problems = [];
+  // v3 (5.2, И-1; metrics.md, H10): без действующего согласия на предложения нет ни кредитных, ни партнёрских показов
+  if (opts.requireConsent) {
+    let consent = false;
+    for (const e of events) {
+      if (e.name === 'consent_changed' && e.consent === 'offers') consent = e.value === true;
+      if (e.name === 'data_deleted' && e.what === 'all') consent = false;
+      if (e.name === 'offer_shown' && (e.kind === 'credit' || e.kind === 'partner') && !consent) problems.push([e.offer_id, 'предложение банка без согласия']);
+    }
+  }
   const shown = events.filter((e) => e.name === 'offer_shown');
   for (const c of shown.filter((e) => e.kind === 'credit')) {
     if (!['gap', 'big_payment'].includes(c.trigger)) problems.push([c.offer_id, 'кредит без нехватки или крупного платежа']);
@@ -997,6 +1095,7 @@ export function historyEvents(ctx, month) {
 export function monthEvents(state, month, fc = forecast(state)) {
   const { ctx } = state;
   const out = isApi(state) ? historyEvents(ctx, month) : [];
+  out.push(...statementHistoryEvents(state, month));
   for (const d of fc.days) if (monthKey(d.date) === month) out.push(...d.events);
   return out.sort(byDate);
 }
@@ -1007,18 +1106,30 @@ export function dayInfo(state, date, fc, events) {
   const future = date > ctx.asOf;
   const balance = future ? balanceOn(fc, date) : date === ctx.asOf ? fc.opening : null;
   const evs = events.filter((e) => e.date === date);
-  const payout = evs.find((e) => PAYOUT_SRC.has(e.src)) || null;
-  // «платёж» — обязательный платёж ≥ 5 000 ₽: регулярный, из планов или добавленный вручную (не продукты и не разовые покупки)
+  // регулярное поступление из выписки (подработка) — тоже «доход» в сетке (4.7.7)
+  const stIn = (e) => (e.src === 'st_rec' || e.src === 'st_hist') && e.amount > 0 && !!e.recurringId;
+  const payout = evs.find((e) => isPayoutEv(e) || stIn(e)) || null;
+  // «платёж» — обязательный платёж ≥ 5 000 ₽: регулярный, из планов, из выписки или добавленный вручную (не продукты и не разовые покупки)
   const payment = evs.find((e) => e.dir === 'out' && -e.amount >= RULES.paymentChar &&
-    (e.src === 'planned' || e.src === 'manual' || (e.src === 'recurring' && (!e.category || OBLIGATORY.has(e.category))))) || null;
+    (e.src === 'planned' || e.src === 'manual' || e.src === 'st_rec' || (e.src === 'st_hist' && e.recurringId) || (e.src === 'recurring' && (!e.category || OBLIGATORY.has(e.category))))) || null;
   const off = isOffDay(date, ctx.cal);
-  const char = dayCharacter(isApi(state) ? ctx.history : null, date, { future, balance, payout, payment, off, manual: !isApi(state) });
+  const history = bankMode(state) ? ctx.history : isStatementsMode(state) ? statementHistory(state) : null;
+  const char = dayCharacter(history, date, { future, balance, payout, payment, off, manual: !history });
   return { date, future, balance, events: evs, payout, payment, off, holiday: isHoliday(date, ctx.cal), char };
 }
 
 /** Строки вкладки «Год». */
 export function yearRows(state, fc = forecast(state)) {
   const { ctx } = state;
+  if (isStatementsMode(state)) {
+    // «Мои выписки»: месяцы горизонта (60 дней) с минимумом прогноза, без аванса работодателя
+    return monthsBetween(ctx.asOf, ctx.horizonEnd).map((mk) => {
+      const list = fc.days.filter((d) => monthKey(d.date) === mk);
+      if (mk === monthKey(ctx.asOf)) list.unshift({ date: ctx.asOf, balance: fc.opening });
+      const min = list.reduce((a, d) => (!a || d.balance < a.balance ? { date: d.date, balance: d.balance } : a), null);
+      return { month: mk, wd: null, advance: null, share: 0, past: false, min, big: [], products: [] };
+    });
+  }
   const s = settingsOf(state);
   const g = { cal: ctx.cal, gross: s.gross, ndfl: ctx.ndfl };
   const cur = monthKey(ctx.asOf);

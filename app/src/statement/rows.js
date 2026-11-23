@@ -6,7 +6,7 @@
 // итоги и группы «дата заголовком — операции со временем» разбираются здесь.
 // =====================================================================
 
-import { cleanText, foldText, findDates, amountInText, AMOUNT_IN_TEXT_RE, parseAmount } from './text.js';
+import { cleanText, foldText, findDates, amountInText, amountMatches, parseAmount } from './text.js';
 import { findHeader, isRepeatedHeader, assignLine, hasMoney } from './columns.js';
 
 // номер страницы внутри строки колонтитула: «Иванова И. И. · счёт ••1234 · стр. 2 из 3»
@@ -272,7 +272,7 @@ export function parseLooseLines(lines) {
     const ds = findDates(text);
     const f = foldText(text);
     if (ds.length && ds[0].index === 0 && !TOTAL_LINE_RE.test(f)) {
-      const all = [...text.matchAll(new RegExp(AMOUNT_IN_TEXT_RE.source, 'g'))].filter((m) => m.index >= ds[0].end);
+      const all = amountMatches(text).filter((m) => m.index >= ds[0].end);
       if (!all.length) { metaLines.push(line); last = null; continue; }
       const tail = text.slice(all[all.length - 1].index + all[all.length - 1][0].length).trim();
       if (tail && !/^(₽|руб\.?|rub|rur)$/i.test(tail)) { metaLines.push(line); last = null; continue; }

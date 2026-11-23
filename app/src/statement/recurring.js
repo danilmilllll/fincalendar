@@ -3,6 +3,7 @@
 // Группа — один контрагент и одно направление; регулярна, если интервалы ≈ месяц (25–37 дней,
 // пропуск одного месяца допустим) или ≈ неделя, суммы устойчивы, повторов ≥ 3 (≥ 2 в короткой выписке).
 // Следующая дата — тот же день месяца после «сегодня» (перенос с выходных делает модель календаря).
+// Серия, которая прервалась внутри периода выписки (два ожидаемых повтора не пришли), — не кандидат.
 // =====================================================================
 
 import { daysInMonth, pad2, fromKop, hashLetters, foldText, dayDiff } from './text.js';
@@ -38,6 +39,25 @@ function nextWeekly(lastDate, after) {
   return null;
 }
 
+/**
+ * Две группы чисел месяца (аванс около 25-го и зарплата около 10-го): разрез по двум самым большим промежуткам
+ * между числами по кругу месяца. → [{ tag, idx }] — пусто, если группы не разделяются или они малы.
+ */
+function splitByDay(pairs, minCount) {
+  if (pairs.length < minCount + 1) return [];
+  const days = [...new Set(pairs.map((p) => p[1]))].sort((x, y) => x - y);
+  if (days.length < 2) return [];
+  const gaps = days.map((d, k) => ({ k, size: k + 1 < days.length ? days[k + 1] - d : days[0] + 31 - d }));
+  const [g1, g2] = [...gaps].sort((x, y) => y.size - x.size);
+  if (!g2 || g2.size < 6) return [];
+  const p = Math.min(g1.k, g2.k);
+  const q = Math.max(g1.k, g2.k);
+  const inner = new Set(days.slice(p + 1, q + 1));
+  const a = pairs.filter((x) => inner.has(x[1])).map((x) => x[0]);
+  const b = pairs.filter((x) => !inner.has(x[1])).map((x) => x[0]);
+  return a.length && b.length ? [{ tag: 'a', idx: a }, { tag: 'b', idx: b }] : [];
+}
+
 function kindOf(op, info, salaryNames) {
   if (info.kind === 'loan') return 'loan';
   if (info.kind === 'fee') return 'fee';
@@ -61,7 +81,8 @@ function titleOf(kind, op) {
  * ops — операции выписки (хронологически), info — параллельный массив { kind, groupKey };
  * opts: { today, periodFrom, periodTo, knownOps }.
  * → RecurringCandidate[]: { id, kind, direction, title, counterparty, category, type, amount, amountMin, amountMax,
- *    period: 'month' | 'week', dayOfMonth, occurrences, firstDate, lastDate, nextDate, confidence, operationIds }
+ *    period: 'month' | 'week', dayOfMonth, occurrences, dates, firstDate, lastDate, nextDate, confidence, operationIds }
+ * dates — даты повторов (доказательство «3 раза: 20 июля, 20 августа, 18 сентября»).
  */
 export function findRecurring(ops, info, opts) {
   const o = opts || {};
@@ -78,20 +99,21 @@ export function findRecurring(ops, info, opts) {
     groups.get(key).push(i);
   });
   const out = [];
-  for (const [key, idx] of groups) {
-    if (idx.length < minCount) continue;
+  // одна серия: ежемесячно или еженедельно, устойчивая сумма → кандидат, иначе null
+  const series = (key, idx) => {
+    if (idx.length < minCount) return null;
     // в один день — одна операция группы (дробные оплаты складываем)
     const byDate = new Map();
     for (const i of idx) byDate.set(ops[i].date, (byDate.get(ops[i].date) || 0) + Math.round(ops[i].amount * 100));
     const dates = [...byDate.keys()].sort();
-    if (dates.length < minCount) continue;
+    if (dates.length < minCount) return null;
     const gaps = dates.slice(1).map((d, k) => dayDiff(dates[k], d));
     let period = null;
     const monthly = gaps.every((g) => (g >= 25 && g <= 37) || (g >= 55 && g <= 68));
     const missed = gaps.filter((g) => g >= 55).length;
     if (monthly && missed <= 1 && gaps.some((g) => g <= 37)) period = 'month';
     else if (gaps.every((g) => g >= 6 && g <= 8) && dates.length >= 4) period = 'week';
-    if (!period) continue;
+    if (!period) return null;
     const kops = dates.map((d) => byDate.get(d));
     const absK = kops.map(Math.abs);
     const med = median(absK);
@@ -99,19 +121,35 @@ export function findRecurring(ops, info, opts) {
     const first = ops[idx[0]];
     const inf = info[idx[0]] || {};
     const kind = kindOf(first, inf, salaryNames);
+    // обычные покупки (кафе, магазин) — только от 3 повторов даже в короткой выписке: два похода в кафе — не расписание
+    if (kind === 'payment' && dates.length < 3) return null;
     const limit = first.amount > 0 ? 0.4 : (first.category === 'utilities' ? 0.35 : 0.25);
-    if (spread > limit) continue;
+    if (spread > limit) return null;
     const days = dates.map((d) => Number(d.slice(8, 10)));
-    const dayOfMonth = Math.round(median(days));
+    // списание в конце одного месяца и в начале следующего (28-е и 2-е): считаем дни по кругу
+    const plainJitter = Math.max(...days) - Math.min(...days);
+    const shifted = days.map((d) => (d <= 15 ? d + 31 : d));
+    const wrap = period === 'month' && plainJitter > 15 && Math.max(...shifted) - Math.min(...shifted) <= 15;
     const lastDate = dates[dates.length - 1];
+    const dayOfMonth = wrap ? Number(lastDate.slice(8, 10)) : Math.round(median(days));
+    const dayJitter = wrap ? Math.max(...shifted) - Math.min(...shifted) : plainJitter;
+    // серия прервалась: после последнего повтора в периоде выписки прошло больше двух интервалов
+    const periodEnd = o.periodTo || lastDate;
+    const silence = dayDiff(lastDate, periodEnd);
+    const step = period === 'month' ? 31 : 7;
+    if (silence > step * 2 + (period === 'month' ? 6 : 1)) return null;
+    const overdue = silence > step + (period === 'month' ? 6 : 1);
+    // обычные покупки регулярны, только если сумма почти та же и число месяца устойчиво (проездной, абонемент),
+    // а не три похода в аптеку на похожие суммы
+    if (kind === 'payment' && (spread > 0.1 || (period === 'month' && dayJitter > 4))) return null;
     const nextDate = period === 'month' ? nextMonthly(lastDate, dayOfMonth, after) : nextWeekly(lastDate, after);
     const sign = kops[0] < 0 ? -1 : 1;
     let confidence = dates.length >= 4 ? 0.9 : dates.length === 3 ? 0.8 : 0.6;
     confidence -= Math.min(0.3, spread * 0.5);
     if (missed) confidence -= 0.1;
-    const dayJitter = Math.max(...days) - Math.min(...days);
+    if (overdue) confidence -= 0.2; // очередной повтор уже должен был прийти, но его нет
     if (period === 'month' && dayJitter > 4) confidence -= 0.1;
-    out.push({
+    return {
       id: `rec-${hashLetters(key)}`,
       kind,
       direction: sign > 0 ? 'in' : 'out',
@@ -125,12 +163,25 @@ export function findRecurring(ops, info, opts) {
       period,
       dayOfMonth: period === 'month' ? dayOfMonth : null,
       occurrences: dates.length,
+      dates,
       firstDate: dates[0],
       lastDate,
       nextDate,
       confidence: Math.max(0.3, Math.round(confidence * 100) / 100),
       operationIds: idx.map((i) => ops[i].id),
-    });
+    };
+  };
+  for (const [key, idx] of groups) {
+    const one = series(key, idx);
+    if (one) { out.push(one); continue; }
+    // аванс и зарплата от одного работодателя: две ежемесячные серии в разные числа месяца
+    // (только поступления от организаций: покупки в одном магазине так не делятся — это не расписание)
+    const inf = info[idx[0]] || {};
+    if (!(ops[idx[0]].amount > 0 && (inf.kind === 'salary' || inf.kind === 'org'))) continue;
+    for (const part of splitByDay(idx.map((i) => [i, Number(ops[i].date.slice(8, 10))]), minCount)) {
+      const c = series(`${key}|${part.tag}`, part.idx);
+      if (c) out.push(c);
+    }
   }
   return out.sort((a, b) => (a.nextDate || '').localeCompare(b.nextDate || '') || Math.abs(b.amount) - Math.abs(a.amount));
 }

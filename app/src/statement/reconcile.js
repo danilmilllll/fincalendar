@@ -2,7 +2,7 @@
 // Импорт выписок: сверка — итоги поступлений и списаний, цепочка остатков, дубли с операциями банка.
 // =====================================================================
 
-import { fromKop, toKop, dayDiff } from './text.js';
+import { fromKop, toKop, dayDiff, foldText } from './text.js';
 
 /**
  * Сверка итогов. items — [{ kop, balanceKop }] в хронологическом порядке; meta — из extractMeta.
@@ -53,29 +53,65 @@ export function reconcile(items, meta) {
   return res;
 }
 
+// Перевод между своими счетами: в выписке другого банка и в данных банка он виден с разными знаками
+const OWN_RE = /между своими|своими сч|собственн\S* сч|на свой сч|со? своего сч|own account/;
+
+function isOwnLike(op) {
+  return !!op && (op.ownTransfer === true || OWN_RE.test(foldText(op.counterparty)));
+}
+
+/** Значимые слова названия (от 4 букв): «Такси «Магистраль»» → { такси, магистраль }. */
+function nameWords(s) {
+  return new Set(foldText(s).replace(/[^a-zа-я0-9]+/g, ' ').split(' ').filter((w) => w.length >= 4));
+}
+
+/** Один и тот же получатель: совпадает не меньше половины значимых слов более короткого названия. */
+function sameCounterparty(a, b) {
+  const x = nameWords(a);
+  const y = nameWords(b);
+  if (!x.size || !y.size) return false;
+  let common = 0;
+  for (const w of x) if (y.has(w)) common++;
+  return common > 0 && common >= Math.min(x.size, y.size) / 2;
+}
+
 /**
- * Дубли: операция выписки совпадает с известной (та же сумма до копейки, тот же знак, дата ±1 день).
+ * Дубли: операция выписки уже есть среди известных (операции банка, ранее добавленные выписки).
+ * Совпадение — сумма до копейки, дата ±1 день и:
+ *  • тот же знак и тот же получатель (по словам названия; разные MCC — не дубль): повторный импорт той же операции;
+ *  • противоположный знак, и это перевод между своими счетами: та же сумма ушла из одного банка и пришла в другой.
+ * Одинаковая сумма в один день у разных получателей — не дубль (такси за 1100 ₽ в банке и проездной за 1100 ₽ в выписке).
  * Каждая известная операция используется один раз. → Map(индекс операции → id известной).
  */
 export function findDuplicates(ops, knownOps) {
   const out = new Map();
   if (!Array.isArray(knownOps) || !knownOps.length) return out;
-  const byKop = new Map();
+  const byAbs = new Map();
   knownOps.forEach((k, i) => {
     if (!k || typeof k.date !== 'string' || !Number.isFinite(Number(k.amount))) return;
-    const key = toKop(k.amount);
-    if (!byKop.has(key)) byKop.set(key, []);
-    byKop.get(key).push({ k, i });
+    const key = Math.abs(toKop(k.amount));
+    if (!key) return;
+    if (!byAbs.has(key)) byAbs.set(key, []);
+    byAbs.get(key).push({ k, i, kop: toKop(k.amount) });
   });
   const used = new Set();
   ops.forEach((op, idx) => {
-    const list = byKop.get(toKop(op.amount));
+    const kop = toKop(op.amount);
+    const list = byAbs.get(Math.abs(kop));
     if (!list) return;
     let best = null;
     for (const c of list) {
       if (used.has(c.i)) continue;
       const d = Math.abs(dayDiff(op.date, c.k.date.slice(0, 10)));
-      if (d <= 1 && (!best || d < best.d)) best = { ...c, d };
+      if (d > 1) continue;
+      let match = false;
+      if (c.kop === kop) {
+        const mccDiffer = op.mcc != null && c.k.mcc != null && Number(op.mcc) !== Number(c.k.mcc);
+        match = !mccDiffer && (sameCounterparty(op.counterparty, c.k.counterparty) || (isOwnLike(op) && isOwnLike(c.k)));
+      } else if (c.kop === -kop) {
+        match = isOwnLike(op) || isOwnLike(c.k);
+      }
+      if (match && (!best || d < best.d)) best = { ...c, d };
     }
     if (best) { used.add(best.i); out.set(idx, best.k.id != null ? String(best.k.id) : `known-${best.i}`); }
   });

@@ -484,7 +484,7 @@ function parseArgs(argv) {
     else if (a === '--help' || a === '-h') o.help = true;
     else throw new Error(`неизвестный параметр «${a}» (справка: node tools/serve.mjs --help)`);
   }
-  if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error('порт — целое число от 1 до 65535');
+  if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) throw new Error('порт — целое число от 1 до 65535');
   if (process.env.CI || /^(none|false|0)$/i.test(process.env.BROWSER || '')) o.open = false;
   return o;
 }

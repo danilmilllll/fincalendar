@@ -28,7 +28,7 @@ export function headerRole(text) {
     return 'date';
   }
   if (/^(время|time)( операции)?$/.test(t)) return 'time';
-  if (/\bmcc\b|(?<![а-яёa-z0-9])мсс(?![а-яёa-z0-9])|код категории|код тсп/.test(t)) return 'mcc';
+  if (/\bmcc\b|(?:^|[^а-яёa-z0-9])мсс(?![а-яёa-z0-9])|код категории|код тсп/.test(t)) return 'mcc';
   if (/сумм|amount|итого/.test(t)) {
     if (/валют\S* (операции|транзакции)|в валюте опер|оригинал|original/.test(t)) return 'amountOp';
     return 'amount';

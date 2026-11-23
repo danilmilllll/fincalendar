@@ -3,9 +3,9 @@
 // Без DOM и сети; работает в браузере, Android WebView и Node 18.
 // =====================================================================
 
-const SPACE_RE = /[  -   　\t\r\n\f\v]/g;
+const SPACE_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000\t\r\n\f\v]/g;
 // мягкий перенос, символы нулевой ширины, управляющие символы и символы направления текста
-const INVISIBLE_RE = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F­​-‏‪-‮⁠-⁩﻿]/g;
+const INVISIBLE_RE = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
 /** Unicode NFC, пробелы всех видов → обычный, невидимые и управляющие символы удалены, пробелы схлопнуты, края обрезаны. */
 export function cleanText(s) {
@@ -92,13 +92,39 @@ export function fromKop(kop) {
   return Math.round(kop) / 100;
 }
 
-/** Суммы внутри произвольного текста (метки итогов: «Поступления: 45 000,00 ₽»). */
-export const AMOUNT_IN_TEXT_RE = /(?<![\d.,])[+\-−–]?\s?(?:\d{1,3}(?:[    ]\d{3})+(?:[.,]\d{1,2})?|\d{1,12}[.,]\d{2})(?![\d.,]*\d)/g;
+// ---------------------------------------------------------------------
+// Отложенные шаблоны. Шаблоны с lookbehind ((?<!…)) создаются через new RegExp при первом обращении,
+// а не литералами: литерал с синтаксисом, которого движок не знает, ломает разбор всего встроенного
+// скрипта приложения, а отложенный шаблон — только импорт выписки (pii-redaction-spec.md, раздел 5.1).
+// ---------------------------------------------------------------------
+
+/** Шаблон, который компилируется при первом вызове и дальше переиспользуется. */
+export function lazyRe(source, flags) {
+  let re = null;
+  return () => re || (re = new RegExp(source, flags));
+}
+
+/** Понимает ли движок lookbehind (Chromium 62+, Safari 16.4+, Node 10+). Без него импорт вернёт not_supported. */
+export function supportsLookbehind() {
+  try {
+    return new RegExp('(?<!a)b').test('cb') && !new RegExp('(?<!a)b').test('ab');
+  } catch (_) {
+    return false;
+  }
+}
+
+// Суммы внутри произвольного текста (метки итогов: «Поступления: 45 000,00 ₽»)
+const AMOUNT_IN_TEXT_SRC = String.raw`(?<![\d.,])[+\-−–]?\s?(?:\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})+(?:[.,]\d{1,2})?|\d{1,12}[.,]\d{2})(?![\d.,]*\d)`;
+
+/** Все суммы в тексте — совпадения RegExp (m.index, m[0]) по порядку. */
+export function amountMatches(text) {
+  return [...String(text ?? '').matchAll(new RegExp(AMOUNT_IN_TEXT_SRC, 'g'))];
+}
 
 /** Первая сумма в тексте после позиции from → { value, sign, index, end } или null. */
 export function amountInText(text, from = 0) {
   const s = String(text ?? '');
-  const re = new RegExp(AMOUNT_IN_TEXT_RE.source, 'g');
+  const re = new RegExp(AMOUNT_IN_TEXT_SRC, 'g');
   re.lastIndex = from;
   const m = re.exec(s);
   if (!m) return null;
@@ -120,9 +146,9 @@ const TIME_PART = '(?:\\s*,?\\s*(?:в\\s*)?(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?';
 
 /** Шаблоны дат: 11.10.2026, 11.10.26, 11/10/2026, 2026-10-11, «11 октября 2026» (со временем и без). */
 const DATE_PATTERNS = Object.freeze([
-  { kind: 'dmy', re: new RegExp(`(?<![\\d.])(\\d{1,2})([./])(\\d{1,2})\\2(\\d{4}|\\d{2})(?![\\d])(?:\\s*г\\.)?${TIME_PART}`, 'gi') },
-  { kind: 'iso', re: /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?(?!\d)/g },
-  { kind: 'text', re: new RegExp(`(?<!\\d)(\\d{1,2})\\s+${MONTH_WORD}\\.?\\s+(\\d{4})(?:\\s*(?:г\\.|года|г(?![а-яё])))?${TIME_PART}`, 'gi') },
+  { kind: 'dmy', re: lazyRe(`(?<![\\d.])(\\d{1,2})([./])(\\d{1,2})\\2(\\d{4}|\\d{2})(?![\\d])(?:\\s*г\\.)?${TIME_PART}`, 'gi') },
+  { kind: 'iso', re: lazyRe(String.raw`(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?(?!\d)`, 'g') },
+  { kind: 'text', re: lazyRe(`(?<!\\d)(\\d{1,2})\\s+${MONTH_WORD}\\.?\\s+(\\d{4})(?:\\s*(?:г\\.|года|г(?![а-яё])))?${TIME_PART}`, 'gi') },
 ]);
 
 export function pad2(n) {
@@ -154,9 +180,10 @@ function timeOf(h, mi) {
 
 /** Все даты в тексте: [{ iso, time, index, end }] по порядку. */
 export function findDates(text) {
-  const s = String(text ?? '').replace(/[   ]/g, ' ');
+  const s = String(text ?? '').replace(/[\u00a0\u202f\u2009]/g, ' ');
   const out = [];
-  for (const { kind, re } of DATE_PATTERNS) {
+  for (const { kind, re: get } of DATE_PATTERNS) {
+    const re = get();
     re.lastIndex = 0;
     for (const m of s.matchAll(re)) {
       let iso = null;

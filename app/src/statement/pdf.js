@@ -57,6 +57,7 @@ export async function extractPdfText(bytes, opts) {
   } catch (e) {
     const name = e && e.name;
     try { await task.destroy(); } catch (_) { /* уже закрыт */ }
+    try { data.fill(0); } catch (_) { /* буфер отдан воркеру */ }
     if (name === 'PasswordException') throw new StatementError('encrypted', e.code === 2 ? 'encrypted_wrong' : 'encrypted');
     if (name === 'MissingPDFException') throw new StatementError('empty');
     throw new StatementError('not_supported', 'damaged');
@@ -100,5 +101,7 @@ export async function extractPdfText(bytes, opts) {
     return { pages, images };
   } finally {
     try { await doc.destroy(); } catch (_) { /* уже закрыт */ }
+    // копию байтов затираем: после разбора файл не остаётся в памяти модуля (если воркер забрал буфер, длина уже 0)
+    try { data.fill(0); } catch (_) { /* буфер отдан воркеру */ }
   }
 }

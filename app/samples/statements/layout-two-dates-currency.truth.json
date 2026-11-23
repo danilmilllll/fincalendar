@@ -124,7 +124,14 @@
    "counterparty": "Маркетплейс «Полка»"
   }
  ],
- "recurring": [],
+ "recurring": [
+  {
+   "kind": "subscription",
+   "direction": "out",
+   "amount": -280.59,
+   "titleIncludes": "CLOUD STORAGE SERVICE"
+  }
+ ],
  "redaction": {
   "fio": 1,
   "birth_date": 1,

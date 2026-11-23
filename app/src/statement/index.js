@@ -3,14 +3,17 @@
 //
 //   importStatement(input, opts) → Promise<ImportResult>
 //   input: { bytes: Uint8Array | ArrayBuffer, name?, mime? } — PDF или CSV; { text, name? } — CSV/текст
-//   opts:  { pdfjs, today?: 'YYYY-MM-DD', knownOps?: Operation[], password?: string, diagnostics?: boolean }
+//   opts:  { pdfjs?, today?: 'YYYY-MM-DD', knownOps?: Operation[], password?: string,
+//            onProgress?: (stage, info) => void, diagnostics?: boolean }
+//   pdfjs — объект pdf.js; если не передан, берётся globalThis.pdfjsLib (так он подключён в app/index.html).
+//   onProgress — этапы для экрана разбора: 'read', 'table', 'rows' ({ n } — сколько строк разобрано), 'redact', 'check'.
 //
 // Разбор целиком на устройстве: без сети, без сохранения исходного файла. В результате нет ФИО,
 // паспорта, даты рождения, адреса, ИНН, СНИЛС, телефонов, e-mail, полных номеров карт и счетов.
 // Имя файла используется только для расширения. Устройство модулей и метрики — docs/tech/statement-parser.md.
 // =====================================================================
 
-import { cleanText, foldText, hashLetters, fromKop, pad2 } from './text.js';
+import { cleanText, foldText, hashLetters, fromKop, pad2, supportsLookbehind } from './text.js';
 import { StatementError, LIMITS } from './errors.js';
 import { looksLikePdf, extractPdfText } from './pdf.js';
 import { buildLines } from './lines.js';
@@ -24,10 +27,13 @@ import { findRecurring } from './recurring.js';
 
 export const STATEMENT_PARSER_VERSION = '3.0.0';
 
+/** Порог «неуверенной» строки: ниже него интерфейс ставит чип «проверьте» (docs/ux/mvp-v3-spec.md, Д-4; условно). */
+export const LOW_CONFIDENCE = 0.7;
+
 function emptyResult() {
   return {
     ok: false,
-    statement: { periodFrom: null, periodTo: null, accountMask: null, currency: 'RUB', openingBalance: null, closingBalance: null, layout: null },
+    statement: { periodFrom: null, periodTo: null, accountMask: null, currency: 'RUB', openingBalance: null, closingBalance: null, layout: null, pages: null },
     operations: [],
     checks: { rowsParsed: 0, rowsSkipped: 0, incomeTotal: 0, expenseTotal: 0, totalsMatch: null, balanceChain: null, duplicates: 0 },
     redaction: { removed: [], total: 0 },
@@ -35,11 +41,22 @@ function emptyResult() {
   };
 }
 
-/** Результат с ошибкой: только код и фиксированный текст — ни одного фрагмента файла. */
+/** Результат с ошибкой: код, уточнение и фиксированный текст — ни одного фрагмента файла. */
 function failure(err) {
   const res = emptyResult();
-  res.error = { code: err.code, message: err.message };
+  res.error = { code: err.code, reason: err.reason, message: err.message };
   return res;
+}
+
+/** Сообщить интерфейсу этап разбора; ошибка в обработчике интерфейса разбор не прерывает. */
+function progress(o, stage, info) {
+  if (!o || typeof o.onProgress !== 'function') return;
+  try { o.onProgress(stage, info || {}); } catch (_) { /* обработчик интерфейса — не часть разбора */ }
+}
+
+/** Отдать управление циклу событий, чтобы экран успел показать этап (в Node и браузере). */
+function tick() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function toBytes(input) {
@@ -70,7 +87,8 @@ async function readSource(input, opts) {
   const name = String((input && input.name) || '').toLowerCase();
   const mime = String((input && input.mime) || '').toLowerCase();
   if (looksLikePdf(bytes)) {
-    const { pages } = await extractPdfText(bytes, { pdfjs: opts.pdfjs, password: opts.password });
+    const pdfjs = opts.pdfjs || globalThis.pdfjsLib;
+    const { pages } = await extractPdfText(bytes, { pdfjs, password: opts.password });
     return { source: 'pdf', pages };
   }
   if (name.endsWith('.pdf') || mime.includes('pdf')) throw new StatementError('not_supported', 'damaged');
@@ -128,7 +146,12 @@ function layoutCode(source, t, mode, newestFirst) {
 
 async function run(input, opts) {
   const o = opts || {};
+  // шаблоны маскирования используют lookbehind; без него разбор не начинаем (остальное приложение работает)
+  if (!supportsLookbehind()) throw new StatementError('not_supported', 'engine');
+  progress(o, 'read');
   const src = await readSource(input, o);
+  progress(o, 'table');
+  if (o.onProgress) await tick();
   const t = tableFrom(src);
   const outside = [...(t.metaLines || []), ...(t.trailingLines || []), ...(t.totals || []).map((x) => x.line)];
   const meta = extractMeta(outside, t.totals);
@@ -146,7 +169,9 @@ async function run(input, opts) {
   const { layout, features } = layoutCode(src.source, t, mode, newestFirst);
   const ops = [];
   const info = [];
+  progress(o, 'rows', { n: 0 });
   for (const it of items) {
+    if (o.onProgress && ops.length && ops.length % 50 === 0) { progress(o, 'rows', { n: ops.length }); await tick(); }
     const row = it.row;
     const cls = classifyOperation(row, it.kop, redactor);
     // подсчёт удалённого — по описанию; маска своей кредитной карты остаётся в подписи и не считается
@@ -164,7 +189,8 @@ async function run(input, opts) {
       source: 'statement',
       confidence: 0,
     };
-    const cat = categoryForStatement(op, row);
+    if (cls.kind === 'own') op.ownTransfer = true; // перевод между своими счетами: не трата и не поступление
+    const cat = categoryForStatement(op, cls, row);
     op.category = cat.id;
     op.confidence = rowConfidence(it, row, cat);
     ops.push(op);
@@ -172,6 +198,8 @@ async function run(input, opts) {
     const groupKey = cls.kind === 'p2p_in' || cls.kind === 'p2p_out' ? `p2p:${Math.round(Math.abs(it.kop) / 100)}` : foldText(cls.counterparty);
     info.push({ kind: cls.kind, groupKey });
   }
+  progress(o, 'rows', { n: ops.length });
+  progress(o, 'redact');
   const dates = ops.map((x) => x.date).sort();
   const periodFrom = meta.periodFrom || dates[0];
   const periodTo = meta.periodTo || dates[dates.length - 1];
@@ -182,6 +210,7 @@ async function run(input, opts) {
   for (const [idx, knownId] of dups) ops[idx].duplicateOf = knownId;
   // контрольный проход: ни одна строка результата не должна нести ПДн
   for (const op of ops) if (redactor.leaks(op.counterparty)) op.counterparty = op.amount > 0 ? LABELS.income : LABELS.pay;
+  progress(o, 'check');
   const checks = reconcile(items, meta);
   const today = typeof o.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.today) ? o.today : periodTo;
   const recurring = findRecurring(ops, info, { today, periodFrom, periodTo, knownOps: o.knownOps });
@@ -199,6 +228,7 @@ async function run(input, opts) {
       openingBalance: meta.openingKop != null ? fromKop(meta.openingKop) : null,
       closingBalance: meta.closingKop != null ? fromKop(meta.closingKop) : null,
       layout,
+      pages: src.source === 'pdf' ? t.pages : null,
     },
     operations: ops,
     checks: {
@@ -221,8 +251,9 @@ async function run(input, opts) {
 }
 
 /**
- * Импорт выписки. Никогда не бросает исключение: при ошибке — { ok: false, error: { code, message } }.
- * Код — из контракта (not_supported, encrypted, no_text_layer, no_table, too_large, empty), текст — фиксированный.
+ * Импорт выписки. Никогда не бросает исключение: при ошибке — { ok: false, error: { code, reason, message } }.
+ * Код — из контракта (not_supported, encrypted, no_text_layer, no_table, too_large, empty); reason уточняет вариант
+ * (encrypted_wrong — неверный пароль, damaged, currency, engine — браузер без нужных возможностей, internal); текст фиксированный.
  */
 export async function importStatement(input, opts) {
   try {

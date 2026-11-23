@@ -26,7 +26,7 @@ import pymupdf
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / 'app' / 'samples' / 'statements'
-NB = ' '
+NB = '\u00a0'
 MINUS = '−'
 TODAY = '2026-10-11'
 D = dt.date
@@ -285,6 +285,8 @@ STORY_RECURRING = [
     dict(kind='subscription', direction='out', dayOfMonth=12, amount=-169, nextDate='2026-10-12'),
     dict(kind='bill', direction='out', dayOfMonth=3, amount=-450, nextDate='2026-11-03', titleIncludes='услуг связи'),
     dict(kind='fee', direction='out', dayOfMonth=1, amount=-79, nextDate='2026-11-01'),
+    # проездной пополняется раз в месяц около 8-го (7–8 июля, августа, сентября); октябрьский повтор ещё может прийти
+    dict(kind='payment', direction='out', dayOfMonth=8, amount=-1100, nextDate='2026-11-08', titleIncludes='проездного'),
 ]
 STORY_HEADER_COUNTS = dict(fio=2, passport=1, birth_date=1, address=1, inn=1, snils=1, phone=1, email=1, card=1, account=1)
 STORY_OPENING = 28750.00
@@ -375,7 +377,7 @@ def story_csv(ops):
         lines.append(';'.join([ddmmyyyy(o['date']), o['time'], '*4410', csv_q(o['desc'], ';'), o['bankcat'], str(o['mcc'] or ''), amt, 'RUB', 'Исполнено']))
     # отклонённая операция — в разбор не попадает
     lines.insert(20, ';'.join(['14.07.2026', '19:40', '*4410', 'Оплата товаров и услуг. Аптека «Зелёный лист»', 'Аптеки', '5912', '-2100,00', 'RUB', 'Отклонено']))
-    return '﻿' + '\r\n'.join(lines) + '\r\n'
+    return '\ufeff' + '\r\n'.join(lines) + '\r\n'
 
 
 def csv_q(s, delim):
@@ -750,7 +752,8 @@ def layout4():
                            dict(type='address', value='ул. Звёздная, д. 4, кв. 101', tokens=['звездная']), dict(type='address', value='603000'),
                            dict(type='account', value=SMIRNOVA['account']), dict(type='phone', value='+7 (921) 300-40-50'), dict(type='person_name', value='Олег Р.')],
                       keep=['CLOUD STORAGE SERVICE', 'HOTEL ALPINA', 'ООО «Северный ветер»'],
-                      recurring=[])
+                      # выписка за месяц: подписка списана дважды (2 и 28 сентября) — кандидат «похоже на регулярное»
+                      recurring=[dict(kind='subscription', direction='out', amount=-280.59, titleIncludes='CLOUD STORAGE SERVICE')])
 
 
 # ---------------------------------------------------------------------
@@ -956,7 +959,7 @@ def negatives():
     out.append(dict(file='negative-damaged.pdf', title='Повреждённый PDF: файл обрезан', expect=dict(ok=False, error='not_supported'),
                     pii=[dict(type='fio', value=KIM['fio'])]))
     # CSV, но не выписка
-    csv = '﻿Наименование;Артикул;Цена;Количество\r\nЧайник электрический;A-1021;2490,00;1\r\nКружка;B-77;350,00;4\r\nСкатерть;C-5;1290,00;1\r\n'
+    csv = '\ufeffНаименование;Артикул;Цена;Количество\r\nЧайник электрический;A-1021;2490,00;1\r\nКружка;B-77;350,00;4\r\nСкатерть;C-5;1290,00;1\r\n'
     (OUT / 'negative-not-statement.csv').write_text(csv, encoding='utf-8', newline='')
     out.append(dict(file='negative-not-statement.csv', title='CSV, но не выписка: список товаров', expect=dict(ok=False, error='not_supported'), pii=[]))
     return out

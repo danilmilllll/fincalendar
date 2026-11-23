@@ -6,11 +6,12 @@
 // «Перевод физлицу» / «Перевод от физлица», организации и магазины — по названию.
 // =====================================================================
 
-import { cleanText, foldText, toKop, findDates } from './text.js';
-import { ORG_RE, hasOrganization, maskLast4 } from './pii.js';
+import { cleanText, foldText, toKop, findDates, lazyRe } from './text.js';
+import { orgRe, hasOrganization, maskLast4 } from './pii.js';
 import { explainCategory } from '../categories.js';
 
-const NW = '(?<![а-яёa-z0-9])';
+// граница слова слева без lookbehind: шаблоны ниже только проверяют наличие слова (.test)
+const NW = '(?:^|[^а-яёa-z0-9])';
 const NWA = '(?![а-яёa-z0-9])';
 const INCOME_KW = /зачислени|поступлени|пополнени|возврат|перевод от|от отправител|входящ\S* перевод|заработн|зарплат|аванс|кешб[эе]к|кэшб[эе]к|cashback|бонус|начислени\S* процент|проценты на|выплат|пособи|пенси|стипенди|refund|внесени\S* налич|получен\S* перевод/;
 const EXPENSE_KW = /оплата|покупка|списани|сняти|выдач\S* налич|перевод (для|на|в|клиенту|физ|по номеру|с карты)|исходящ\S* перевод|комисси|плата за|погашени|платеж|оплачено|абонентск/;
@@ -24,23 +25,26 @@ const OWN = /между (своими|собственными) счет|на с
 const LOAN = /погашени|кредитн\S* карт|по кредит|кредит\S* договор|задолженност|ипотек|рассрочк|микрозайм|займ|заём|минимальн\S* платеж/;
 const TRANSFER = new RegExp(`перевод|p2p|card2card|c2c|с карты на карту|по номеру телефона|${NW}сбп${NWA}|система быстрых платежей|отправител|получател`);
 const SALARY = /заработн|зарплат|аванс|оплата труда|оклад|премия|отпускн/;
+/** Категория банка, по которой операция — счёт за услуги (а не покупка): ЖКУ, связь, налоги и штрафы. */
+const BILL_CATEGORY = /жку|жкх|коммунал|квартплат|связь|интернет|телевидени|налог|штраф|госпошлин/;
 const BILL = new RegExp(`${NW}жку${NWA}|${NW}жкх${NWA}|коммунальн|квартплат|управляющ|еирц|электроэнерг|энергосбыт|водоканал|теплоснаб|газоснабж|капремонт|домофон|услуг\\S* связи|оператор связи|мобильн\\S* связ|интернет|телевидени|налог|штраф|госпошлин|обучени|образовани|детск\\S* сад|страхов|оплата услуг|по счету №|по квитанци`);
 const TELECOM = /услуг\S*\s+(?:мобильной\s+|сотовой\s+)?связи|оператор\S*\s+связи|мобильн\S*\s+связ|сотов\S*\s+связ/;
 const SHOP_WORDS = /кафе|ресторан|магазин|аптек|супермаркет/;
 
 const PREFIX_RE = /^(оплата товаров(\s+и|\/)?\s*услуг|оплата по qr-?коду|оплата qr|безналичная оплата|безналичн\S* покупк\S*|покупка товаров|оплата покупки|оплата|покупка|списание( средств)?|операция по карте|операция|retail|pos|card|платеж|платёж|возврат покупки|возврат|отмена покупки|в магазине)\s*[.:,\-–—]?\s*/i;
 const LETTER = 'A-Za-zА-Яа-яЁё';
+// шум в описании покупки: MCC, коды авторизации, маски, суммы в валюте, город и страна, время, длинные номера
 const NOISE_RES = Object.freeze([
-  /(?<![A-Za-z])mcc\s*[:№]?\s*\d{4}(?!\d)/gi,
-  /(код авторизации|авт\.?\s*код|код авт\.?|rrn|arn|референс|ref)\s*[:№]?\s*[\dA-Za-z]{4,}/gi,
-  /(по\s+)?карт[аеыу]?\s*(№\s*)?••\d{4}/gi,
-  /(по\s+)?сч[её]т[ау]?\s*(№\s*)?••\d{4}/gi,
-  /••\d{4}/g,
-  new RegExp(`(?<![\\d.,])\\d{1,3}(?:[  ]\\d{3})*(?:[.,]\\d{2})\\s*(?:RUB|USD|EUR|CNY|KZT|BYN|GBP|TRY|AED|₽|руб\\.?)(?![${LETTER}])`, 'gi'),
-  /(?<![А-Яа-яЁё])(г\.|город)\s*[А-ЯЁ][а-яё\-]+(?:[ \-][А-ЯЁ][а-яё\-]+)?/g,
-  new RegExp(`(?<![${LETTER}])(?:RUS|RU|РФ|Россия|Российская Федерация|MOSCOW|MOSKVA|SANKT[- ]PETERBURG|ST[- ]PETERSBURG|МОСКВА|САНКТ-ПЕТЕРБУРГ)(?![${LETTER}])`, 'gi'),
-  /(?<![\d.])\d{1,2}:\d{2}(:\d{2})?(?!\d)/g,
-  /(?<!\d)\d{6,}(?!\d)/g,
+  lazyRe(String.raw`(?<![A-Za-z])mcc\s*[:№]?\s*\d{4}(?!\d)`, 'gi'),
+  lazyRe(String.raw`(код авторизации|авт\.?\s*код|код авт\.?|rrn|arn|референс|ref)\s*[:№]?\s*[\dA-Za-z]{4,}`, 'gi'),
+  lazyRe(String.raw`(по\s+)?карт[аеыу]?\s*(№\s*)?••\d{4}`, 'gi'),
+  lazyRe(String.raw`(по\s+)?сч[её]т[ау]?\s*(№\s*)?••\d{4}`, 'gi'),
+  lazyRe('••\\d{4}', 'g'),
+  lazyRe(String.raw`(?<![\d.,])\d{1,3}(?:[ \xa0]\d{3})*(?:[.,]\d{2})\s*(?:RUB|USD|EUR|CNY|KZT|BYN|GBP|TRY|AED|₽|руб\.?)(?![${LETTER}])`, 'gi'),
+  lazyRe(String.raw`(?<![А-Яа-яЁё])(г\.|город)\s*[А-ЯЁ][а-яё\-]+(?:[ \-][А-ЯЁ][а-яё\-]+)?`, 'g'),
+  lazyRe(`(?<![${LETTER}])(?:RUS|RU|РФ|Россия|Российская Федерация|MOSCOW|MOSKVA|SANKT[- ]PETERBURG|ST[- ]PETERSBURG|МОСКВА|САНКТ-ПЕТЕРБУРГ)(?![${LETTER}])`, 'gi'),
+  lazyRe(String.raw`(?<![\d.])\d{1,2}:\d{2}(:\d{2})?(?!\d)`, 'g'),
+  lazyRe(String.raw`(?<!\d)\d{6,}(?!\d)`, 'g'),
 ]);
 
 /** Подписи контрагента без персональных данных (раздел 6 правил маскирования). */
@@ -65,9 +69,10 @@ export function safeCounterparty(s, fallback) {
 
 /** Первая организация в тексте: «ООО «Студия Вектор»», «ООО Ромашка». */
 export function firstOrganization(text) {
-  ORG_RE.lastIndex = 0;
-  const m = ORG_RE.exec(String(text ?? ''));
-  ORG_RE.lastIndex = 0;
+  const re = orgRe();
+  re.lastIndex = 0;
+  const m = re.exec(String(text ?? ''));
+  re.lastIndex = 0;
   if (!m) return null;
   const form = m[0].match(/^\S+/)[0];
   if (m[1] != null) return cleanText(`${form} «${cleanText(m[1])}»`);
@@ -77,7 +82,7 @@ export function firstOrganization(text) {
 
 function stripNoise(s) {
   let t = s;
-  for (const re of NOISE_RES) t = t.replace(re, ' ');
+  for (const re of NOISE_RES) t = t.replace(re(), ' ');
   for (const d of findDates(t).reverse()) t = t.slice(0, d.index) + ' ' + t.slice(d.end);
   return cleanText(t);
 }
@@ -163,7 +168,7 @@ export function classifyOperation(row, kop, redactor) {
   const cleaned = redactor.cleanTail(red.text);
   const ownByName = red.found.includes('fio');
   const org = firstOrganization(cleaned);
-  const mccM = raw.match(/(?<![A-Za-z])mcc\s*[:№]?\s*(\d{4})(?!\d)/i);
+  const mccM = raw.match(/(?:^|[^A-Za-z])mcc\s*[:№]?\s*(\d{4})(?!\d)/i);
   const mcc = row.mcc != null ? row.mcc : mccM ? Number(mccM[1]) : null;
   const card = (raw.match(/(?:кредитн\S*\s+карт\S*|карт\S*)\s*(?:№\s*)?((?:\d{4}[ \-]?){3}\d{4}|\d{4,6}[*xхX•·]+\d{4}|[*xхX•·]{1,}\s?\d{4}|••\d{4})/i) || [])[1];
   const clean = (s) => redactor.cleanTail(redactor.redact(s, { count: false, transfer }).text);
@@ -189,7 +194,7 @@ export function classifyOperation(row, kop, redactor) {
     const mask = card ? maskLast4(card) : null;
     counterparty = /карт/.test(f) ? `${LABELS.creditCard}${mask ? ` ${mask}` : ''}` : (org || LABELS.loan);
   } else if (transfer) {
-    const ip = /(?<![А-Яа-яЁё])(ип|индивидуальн\S* предпринимател\S*)(?![А-Яа-яЁё])/i.test(raw);
+    const ip = /(?:^|[^А-Яа-яЁё])(ип|индивидуальн\S* предпринимател\S*)(?![А-Яа-яЁё])/i.test(raw);
     if (hasOrganization(cleaned) && !ip) {
       type = income ? 'income' : 'payment';
       counterparty = org || merchantName(cleaned);
@@ -202,7 +207,8 @@ export function classifyOperation(row, kop, redactor) {
   } else if (income) {
     type = 'income';
     if (org) { counterparty = org; kind = SALARY.test(f) ? 'salary' : 'org'; } else if (SALARY.test(f)) { counterparty = LABELS.salary; kind = 'salary'; } else { counterparty = merchantName(cleaned) || LABELS.income; kind = 'other_in'; }
-  } else if (BILL.test(f) && !SHOP_WORDS.test(f)) {
+  } else if ((BILL.test(foldText(row.description)) || BILL_CATEGORY.test(foldText(row.extCategory))) && !SHOP_WORDS.test(f) && !(mcc >= 5000 && mcc <= 5999)) {
+    // счёт за услуги — по описанию; категория банка «Образование» у книжного или MCC розницы — это покупка картой
     type = 'payment';
     kind = 'bill';
     counterparty = org || (TELECOM.test(f) ? LABELS.telecom : merchantName(cleaned)) || LABELS.pay;
@@ -213,12 +219,13 @@ export function classifyOperation(row, kop, redactor) {
   const fallback = income ? LABELS.income : LABELS.pay;
   counterparty = safeCounterparty(counterparty, fallback);
   if (redactor.leaks(counterparty)) counterparty = fallback;
-  return { type, counterparty, kind, transfer, mcc: Number.isInteger(mcc) && mcc >= 0 && mcc <= 9999 ? mcc : null };
+  // note — очищенное описание: по нему категория «по описанию»; в результат импорта оно не попадает
+  return { type, counterparty, kind, transfer, note: cleaned, mcc: Number.isInteger(mcc) && mcc >= 0 && mcc <= 9999 ? mcc : null };
 }
 
 /** Категория операции выписки (правил клиента здесь нет — они применяются в интерфейсе через categorize). */
-export function categoryForStatement(op, row) {
-  return explainCategory({ amount: op.amount, type: op.type, counterparty: op.counterparty, mcc: op.mcc, note: `${row.description} ${row.extCategory}` }, []);
+export function categoryForStatement(op, cls, row) {
+  return explainCategory({ amount: op.amount, type: op.type, counterparty: op.counterparty, mcc: op.mcc, note: `${cls.note || ''} ${row.extCategory || ''}` }, []);
 }
 
 /** Уверенность разбора строки 0…1. */
