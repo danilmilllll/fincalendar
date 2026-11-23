@@ -547,7 +547,11 @@ function main() {
     const url = `http://${HOST}:${server.address().port}/`;
     console.log(`Финкалендарь: ${url}`);
     console.log('  Сервер принимает запросы только с этого компьютера.');
-    console.log('  Установить как приложение: Chrome или Edge → значок установки в адресной строке (или меню → «Установить приложение»).');
+    if (existsSync(join(o.root, 'manifest.webmanifest'))) {
+      console.log('  Установить как приложение: Chrome или Edge → значок установки в адресной строке (или меню → «Установить приложение»).');
+    } else {
+      console.log('  В сборке нет manifest.webmanifest — приложение работает во вкладке, установка на ПК недоступна.');
+    }
     console.log('  После правок исходников — npm run build и обновить страницу. Остановить сервер — Ctrl+C.');
     if (o.open) openBrowser(url);
   });

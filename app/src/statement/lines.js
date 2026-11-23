@@ -80,6 +80,7 @@ export function buildLines(page) {
     const cells = group(items, 0.9 * h, h);
     return {
       page: page.number,
+      ph: page.height || 0,
       y: line.y,
       h,
       x0: items[0].x0,

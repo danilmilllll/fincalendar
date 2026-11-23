@@ -9,6 +9,8 @@
 import { cleanText, foldText, findDates, amountInText, AMOUNT_IN_TEXT_RE, parseAmount } from './text.js';
 import { findHeader, isRepeatedHeader, assignLine, hasMoney } from './columns.js';
 
+// номер страницы внутри строки колонтитула: «Иванова И. И. · счёт ••1234 · стр. 2 из 3»
+const PAGE_NO_RE = /(?:^|[\s·|,;])(?:стр\.?|страница|page)\s*\d+(?:\s*(?:из|\/|of)\s*\d+)?(?:[\s·|,;]|$)/i;
 const FOOTER_RE = /^(стр(аница)?\.?\s*\d+(\s*(из|\/|of)\s*\d+)?|\d+\s*(из|\/)\s*\d+|[-–—]\s*\d+\s*[-–—]|page\s*\d+(\s*of\s*\d+)?)$/i;
 export const TOTAL_LINE_RE = /^(итого|всего|обороты|сальдо|остаток на (конец|начало)|исходящ\S* (остаток|сальдо)|входящ\S* (остаток|сальдо)|сумма (поступлений|зачислений|списаний|расходов)|поступления за период|списания за период|расходы за период)/;
 const END_RE = /^(выписка сформирована|документ сформирован|дата формирования|сформирован[оа]?|подпись|м\.\s?п\.|ответственн|уполномоченн|настоящ\S* (выписк|документ|справк)|справка выдана|исполнитель|электронн\S* подпис|документ подписан)/;
@@ -133,7 +135,10 @@ export function parseTable(lines) {
     const date = a.dates.date || null;
     const money = hasMoney(a);
     const descText = textsOf(a, 'description');
-    records.push({ line, a, date, time: a.time, money, descText, afterBarrier: barrier, pageHasHeader });
+    // дата заголовком группы может стоять в любой колонке («12 сентября 2026, суббота» над колонкой времени)
+    const head = !money && !date ? findDates(line.text).find((d) => d.index === 0) : null;
+    const headDate = head && line.text.slice(head.end).split(/[\s,]+/).filter(Boolean).every((w) => WEEKDAY_ONLY.test(w)) ? head.iso : null;
+    records.push({ line, a, date, time: a.time, money, descText, headDate, afterBarrier: barrier, pageHasHeader });
     if (date && money) barrier = false;
   }
   // режим «дата — заголовком группы, у операций только время»
@@ -143,7 +148,8 @@ export function parseTable(lines) {
   const dateGroups = timeRows > dateRows && timeRows >= 2;
   if (dateGroups) {
     for (const r of data) {
-      if (r.date && !r.money) {
+      if (r.headDate) r.groupDate = r.headDate;
+      else if (r.date && !r.money) {
         const rest = Object.values(r.a.texts).flat().join(' ').split(/[\s,]+/).filter(Boolean);
         if (rest.every((w) => WEEKDAY_ONLY.test(w))) r.groupDate = r.date.iso;
       }
@@ -214,7 +220,8 @@ export function parseTable(lines) {
         continue;
       }
       // только текст: продолжение описания предыдущей операции (если это не шапка страницы и не текст после итогов)
-      if (last && !(pageTop && rowsOnPage === 0) && !b.recs.some((r) => r.afterBarrier)) {
+      const furniture = b.recs.some((r) => PAGE_NO_RE.test(r.line.text) || (r.line.ph && (r.line.y > 0.95 * r.line.ph || r.line.y < 0.04 * r.line.ph)));
+      if (!furniture && last && !(pageTop && rowsOnPage === 0) && !b.recs.some((r) => r.afterBarrier)) {
         const t = cleanText(b.recs.map((r) => r.descText).join(' '));
         const othersOnly = b.recs.every((r) => !Object.keys(r.a.texts).some((k) => k !== 'description' && k !== 'category'));
         if (t && othersOnly && b.recs[0].line.page === last.page && b.recs[0].line.y - last.y < 4 * pitch + gapLimit) { last.description = cleanText(`${last.description} ${t}`); continue; }

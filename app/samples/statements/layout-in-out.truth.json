@@ -147,7 +147,7 @@
   {
    "date": "2026-08-19",
    "amount": -4800,
-   "type": "payment",
+   "type": "card",
    "category": "education",
    "counterparty": "курсы английского языка"
   },

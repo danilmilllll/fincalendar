@@ -190,7 +190,10 @@ jobs:
                       for e in errors:
                           problem(f'{label}: ошибка в консоли — {e[:300]}')
                       if label == 'server' and not page.query_selector('link[rel="manifest"]'):
-                          problem('server: на странице нет <link rel="manifest"> — установка как приложения недоступна')
+                          if (app / 'manifest.webmanifest').exists():
+                              problem('server: манифест есть, но на странице нет <link rel="manifest"> — установка как приложения недоступна')
+                          else:
+                              print('::warning::нет app/manifest.webmanifest — установка на ПК как приложения недоступна' if os.environ.get('GITHUB_ACTIONS') else 'предупреждение: нет app/manifest.webmanifest')
                       if len(page.inner_text('body').strip()) < 20:
                           problem(f'{label}: страница пустая')
                       page.screenshot(path=str(shots / f'{label}-390x844.png'))

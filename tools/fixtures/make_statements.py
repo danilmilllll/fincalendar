@@ -287,7 +287,7 @@ STORY_RECURRING = [
     dict(kind='fee', direction='out', dayOfMonth=1, amount=-79, nextDate='2026-11-01'),
 ]
 STORY_HEADER_COUNTS = dict(fio=2, passport=1, birth_date=1, address=1, inn=1, snils=1, phone=1, email=1, card=1, account=1)
-STORY_OPENING = 3250.00
+STORY_OPENING = 28750.00
 
 
 def story_html(ops):
@@ -586,7 +586,7 @@ def layout2():
                     (D(2026, 7, 12), 'cinema', 900), (D(2026, 7, 27), 'pharmacy', 640), (D(2026, 8, 8), 'groceries', 2740), (D(2026, 8, 15), 'shoes', 5990),
                     (D(2026, 8, 30), 'taxi', 455), (D(2026, 9, 9), 'books', 1240), (D(2026, 9, 19), 'groceries', 1990.9), (D(2026, 9, 26), 'diy', 3400)]:
         o.buy(d, k, a, desc_fmt='Покупка {m}')
-    o.add(D(2026, 8, 19), 'Оплата ГРОМОВА А.С. курсы английского языка', -4800, 'payment', 'education', 'курсы английского языка', pii={'fio': 1})
+    o.add(D(2026, 8, 19), 'Оплата ГРОМОВА А.С. курсы английского языка', -4800, 'card', 'education', 'курсы английского языка', pii={'fio': 1})
     o.add(D(2026, 9, 3), 'Перевод от ГРОМОВОЙ АЛИНЫ СЕРГЕЕВНЫ', 15000, 'transfer', 'income', 'Перевод между своими счетами', pii={'fio': 1})
     o.add(D(2026, 7, 21), 'Оплата ИП Иванов И И', -650, 'card', 'other', 'ИП', pii={'person_name': 1})
     ops = o.sorted()
@@ -676,7 +676,7 @@ def layout3():
                            dict(type='phone', value=SEMENOV['phone']), dict(type='person_name', value='Кузьмина Ольга Петровна', tokens=['кузьмин', 'петровн']),
                            dict(type='person_name', value='Белова-Сафина Е.Р.', tokens=['сафина'])],
                       keep=['ООО «Лесной проект»', 'Кофейня «Ветка»', 'Пекарня «Тёплый хлеб»'],
-                      recurring=[], redaction_extra={'person_name': 0})
+                      recurring=[])
 
 
 # ---------------------------------------------------------------------
@@ -995,6 +995,7 @@ def main():
         print_html(story_html(s_ops), OUT / 'story-other-bank.pdf')
     inc, exp = totals_of(s_ops)
     bal = balances(s_ops, STORY_OPENING)
+    assert min(bal) > 0, f'остаток уходит в минус: {min(bal)}'
     story = base_truth('story-other-bank.pdf', 'Выписка другого банка за 01.07–10.10.2026: подработка, кредитная карта, подписки, переводы',
                        s_ops, STORY_HEADER_COUNTS, statement=dict(periodFrom='2026-07-01', periodTo='2026-10-10', accountMask='••4417',
                                                                   openingBalance=STORY_OPENING, closingBalance=bal[-1]),

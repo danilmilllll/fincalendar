@@ -9,8 +9,8 @@
   "periodFrom": "2026-07-01",
   "periodTo": "2026-10-10",
   "accountMask": "••4417",
-  "openingBalance": 3250.0,
-  "closingBalance": -17272.5
+  "openingBalance": 28750.0,
+  "closingBalance": 8227.5
  },
  "totals": {
   "totalsMatch": true,
