@@ -6,7 +6,7 @@
 // Отчёт — только типы и количество мест, без самих значений.
 // =====================================================================
 
-import { cleanText, foldText, digitsOf } from './text.js';
+import { cleanText, foldText, digitsOf, capText } from './text.js';
 
 /** Типы в отчёте «Что мы удалили» — в этом порядке. */
 export const PII_TYPES = Object.freeze(['fio', 'person_name', 'passport', 'birth_date', 'address', 'inn', 'snils', 'phone', 'email', 'card', 'account']);
@@ -31,6 +31,17 @@ const PAT_T = `(?:[${UP}][${LO}]+(?:ович|евич|ьич|ич)(?:а|у|ем|
 const PAT_C = `(?:[${UP}]+(?:ОВИЧ|ЕВИЧ|ЬИЧ|ИЧ)(?:А|У|ЕМ|Е)?|[${UP}]+(?:ОВН|ЕВН|ИЧН)(?:А|Ы|Е|У|ОЙ))`;
 const INI2 = `[${UP}]\\.\\s?[${UP}]\\.?`;
 const SEP = '[\\s\\-‑–]{0,2}'; // перенос строки внутри номера даёт «000-12- 34»
+const SEP_P = '[\\s.\\-‑–]{0,2}'; // в телефоне группы разделяют и точками: «8.999.000.12.34»
+
+/**
+ * Предел длины строки для детекторов (знаков). Описание операции в выписке — десятки, редко сотни знаков;
+ * строка длиннее обрезается по границе слова: отброшенный хвост в результат не попадает, а время разбора
+ * не растёт с длиной строки (часть шаблонов на длинной строке без пробелов работает за квадратичное время).
+ */
+export const MAX_REDACT_CHARS = 2000;
+
+// Дефисы и тире между цифрами — разделитель групп номера (раздел 5.1 правил): «8‒999−000–12‑34» → «8-999-000-12-34»
+const DIGIT_DASH_RE = /(\d)[\u2010-\u2015\u2212\ufe58\ufe63\uff0d](?=\d)/g;
 
 const ORG_FORMS = '(?:ООО|ОАО|ЗАО|ПАО|НАО|АО|НКО|АНО|ФГУП|ГУП|МУП|ГБУ|МБУ|ФГБУ|ГАУ|МАУ|ТСЖ|ЖСК|СНТ|МФК|КПК|ЧУ|НОЧУ|ФГАОУ|ФГБОУ|ГБОУ|МБОУ|LLC|LTD|INC)';
 /** Признак организации (раздел 5.3 правил): правовая форма или название в кавычках. Без lookbehind: создаётся сразу. */
@@ -53,6 +64,8 @@ const NAME_SRC = Object.freeze([
   `${NB}${SUR_T}\\s+[${UP}]\\s[${UP}]${NA}`, `${NB}${SUR_C}\\s+[${UP}]\\s[${UP}]${NA}`, // Фамилия И О
   `${NB}[${UP}]\\.\\s?[${UP}]\\.\\s?${SUR_T}${NA}`, `${NB}[${UP}]\\.\\s?[${UP}]\\.\\s?${SUR_C}${NA}`, // И.О. Фамилия
 ]);
+/** Вид шаблона имени по индексу в NAME_SRC: полная форма, «Фамилия И.О.», «И.О. Фамилия». */
+const NAME_KIND = Object.freeze(['full', 'full', 'full', 'full', 'full', 'full', 'surInit', 'surInit', 'surInit', 'surInit', 'initSur', 'initSur']);
 
 // Слова, после которых идёт имя человека (если это не организация).
 // Слово контекста — без учёта регистра («от», «ОТ»), имя — с заглавной буквы; классы [ьяю] расширяются заглавными.
@@ -65,7 +78,8 @@ const EMAIL_RE = /[A-Za-z0-9._%+\-А-Яа-яЁё]+@[A-Za-z0-9\-А-Яа-яЁё]+(
 const BANK_REQ_RE = /(КПП|ОГРН(?:ИП)?|БИК|ОКПО|ОКТМО|ОКВЭД|к\/с|кор\.?\s*сч[её]т|корреспондентск\S*\s+сч[её]т)\s*[:№]?\s*(?:\d[ \-]?){8,19}\d/gi;
 const LABELLED_ACCOUNT_RE = /(лицев\S*\s+сч[её]т\S*|л\/сч?\.?|р\/сч?\.?|номер\s+договора|договор\S*|дог\.|абонентск\S*\s+номер|номер\s+абонента|сч[её]т\S*)\s*(?:№|N|#)?\s*[:№]?\s*([0-9A-Za-zА-Яа-я][0-9A-Za-zА-Яа-я\-\/]{3,24})/gi;
 const INN_LABEL_RE = /ИНН(?:\s+физ\S*\s+лица)?\s*[:№N]?\s*(\d{12}|\d{10})(?!\d)/gi;
-const PASSPORT_RE = /(паспорт\S*(?:\s+(?:гражданина\s+)?(?:РФ|России|Российской Федерации))?|серия)\s*[:№]?\s*\d{2}\s?\d{2}\s*(?:№|N|номер|#)?\s*\d{6}(?!\d)/gi;
+// серия и номер: «паспорт 45 99 000123», «серия 4599 номер 000123», «серия: 4599, № 000123», «паспорт серии 4599 № 000123»
+const PASSPORT_RE = /(паспорт\S*(?:\s+(?:гражданина\s+)?(?:РФ|России|Российской Федерации))?(?:\s*[:,]?\s*сери[яи](?:\s+и\s+номер)?)?|сери[яи](?:\s+и\s+номер)?)\s*[:№]?\s*\d{2}\s?\d{2}[\s,;]*(?:(?:№|N|номер|#)[\s:]*)?\d{6}(?!\d)/gi;
 const PASSPORT_ISSUED_RE = /(?:кем\s+)?выдан[ао]?\s*[:\-]?\s*[^;]{3,160}?(?=(?:,\s*|\s+)?(?:дата выдачи|код подразделения|к\/п)|;|$)/gi;
 const PASSPORT_DATE_RE = /дата\s+выдачи\s*[:\-]?\s*\d{1,2}[./]\d{1,2}[./]\d{2,4}(?:\s*г\.?)?/gi;
 const DIVISION_RE = /(?:код\s+подразделения|к\/п)\s*[:№\-]?\s*\d{3}[\-‑– ]?\d{3}/gi;
@@ -82,6 +96,8 @@ const ADDRESS_FULL_RE = new RegExp(`(?:\\d{6},?\\s*)?(?:(?:г\\.|город|по
 const SUR_ENDINGS = 'ов|ев|ёв|ин|ын|ский|цкий|ской|цкой|ова|ева|ёва|ина|ына|ская|цкая|енко|ко|ук|юк|чук|ян|дзе|швили|ых|их|ец|ман|ер|ич';
 const SUR_END_T = `[${UP}][${LO}]*(?:${SUR_ENDINGS})(?:а|у|ым|ой|ом|е|ой)?`;
 const SUR_END_C = `[${UP}]+(?:${SUR_ENDINGS.toUpperCase()})(?:А|У|ЫМ|ОЙ|ОМ|Е)?`;
+/** Слово похоже на фамилию по окончанию (Петров, КУЗНЕЦОВА, Шевченко); без lookbehind — создаётся сразу. */
+const SUR_END_RE = new RegExp(`^[${UP}${LO}-]*(?:${SUR_ENDINGS})(?:а|у|ым|ой|ом|е)?$`, 'i');
 
 const LAZY_SRC = Object.freeze({
   /** Организация с названием: «ООО «Студия Вектор»», АО "Связь", ООО Ромашка. */
@@ -96,21 +112,28 @@ const LAZY_SRC = Object.freeze({
   CARD_FULL_RE: [String.raw`(?<!\d[ \-]?)(?:\d[ \-]?){15,18}\d(?![ \-]?\d)`, 'g'],
   // маска с первыми цифрами (2200 **** **** 4410, 5536 91** **** 7788) и маска из одних последних цифр (****9921, ••7731, *1234)
   CARD_MASKED_RE: [String.raw`(?<![\d*•·])(?:\d[ \-]?){4,6}[*•·xXхХ]{2}(?:[*•·xXхХ]|[ \-](?=[*•·xXхХ])){0,14}[ \-]?\d{4}(?!\d)`, 'g'],
-  CARD_SHORT_RE: [String.raw`(?<![\d*•·A-Za-zА-Яа-яЁё])(?:[*•·]{1,4}|[*•·xXхХ]{2,}(?:[ \-]?[*•·xXхХ]{2,}){0,3})[ \-]?\d{4}(?!\d)`, 'g'],
+  // маска из одних звёздочек, точек или «х» перед последними 4 цифрами: «*1234», «•• 7731», «**** **** **** 1234», «хххх 1234».
+  // Каждый знак маски разбирается одним способом (разделитель — только перед следующим знаком маски), поэтому
+  // время поиска линейно и на длинной строке звёздочек (раньше «*» × 1000 разбиралась минутами)
+  CARD_SHORT_RE: [String.raw`(?<![\d*•·A-Za-zА-Яа-яЁё])(?:[*•·](?:[*•·xXхХ]|[ \-](?=[*•·xXхХ])){0,40}|[xXхХ](?:[*•·xXхХ]|[ \-](?=[*•·xXхХ])){1,40})[ \-]?\d{4}(?!\d)`, 'g'],
   ACCOUNT_RE: [String.raw`(?<!\d[ .\-]?)(?:\d{5}[ .\-]?\d{3}[ .\-]?\d[ .\-]?\d{4}[ .\-]?\d{7}|(?:\d[ ]?){19}\d)(?![ .\-]?\d)`, 'g'],
   SNILS_RE: [String.raw`СНИЛС\s*[:№N]?\s*\d{11}(?!\d)|(?<!\d)\d{3}[\- ]\d{3}[\- ]\d{3}[\- ]\d{2}(?!\d)`, 'gi'],
   INN12_RE: [String.raw`(?<!\d)\d{12}(?!\d)`, 'g'],
   PASSPORT_BARE_RE: [String.raw`(?<!\d)(?:\d{2}\s\d{2}\s№?\s?\d{6}|\d{4}\s?№\s?\d{6})(?!\d)`, 'g'],
-  PHONE_RE: [`(?<![\\d+])(?:\\+\\s?7|8|7)${SEP}\\(?\\d{3}\\)?${SEP}\\d{3}${SEP}\\d{2}${SEP}\\d{2}(?!\\d)`, 'g'],
-  PHONE_MASKED_RE: [`(?<![\\d+])(?:\\+\\s?7|8)${SEP}\\(?\\d{3}\\)?${SEP}[\\d*•xXх]{3}${SEP}[\\d*•xXх]{2}${SEP}\\d{2}(?!\\d)`, 'g'],
-  PHONE_9_RE: [`(?<![\\d+])\\(?9\\d{2}\\)?${SEP}\\d{3}${SEP}\\d{2}${SEP}\\d{2}(?!\\d)`, 'g'],
+  // +7 (999) 000-12-34, 8 999 000 12 34, 89990001234, 8.999.000.12.34, 7-999-000-12-34
+  PHONE_RE: [`(?<![\\d+])(?:\\+\\s?7|8|7)${SEP_P}\\(?\\d{3}\\)?${SEP_P}\\d{3}${SEP_P}\\d{2}${SEP_P}\\d{2}(?!\\d)`, 'g'],
+  // частично скрытый: +7 999 ***-**-34, +7 (***) ***-12-34, 8 9** *** ** 34, +7 999 000-**-**
+  PHONE_MASKED_RE: [`(?<![\\d+*•])(?:\\+\\s?7|8)${SEP_P}\\(?[\\d*•xXхХ]{3}\\)?${SEP_P}[\\d*•xXхХ]{3}${SEP_P}[\\d*•xXхХ]{2}${SEP_P}[\\d*•xXхХ]{2}(?![\\d*•])`, 'g'],
+  PHONE_9_RE: [`(?<![\\d+])\\(?9\\d{2}\\)?${SEP_P}\\d{3}${SEP_P}\\d{2}${SEP_P}\\d{2}(?!\\d)`, 'g'],
   BIRTH_YEAR_RE: [String.raw`(?<!\d)(?:19|20)\d{2}\s*г\.\s?р\.`, 'gi'],
   POSTCODE_CITY_RE: [`(?<!\\d)\\d{6},\\s*(?:г\\.|город)\\s*[${UP}][а-яё\\-]+`, 'g'],
   CATCH_ALL_RE: [String.raw`(?<!\d)(?:\d[ \-‑–]{0,2}){9,}\d(?!\d)`, 'g'],
   TRANSFER_KW_RE: [String.raw`(?<![А-Яа-яЁёA-Za-z])(?:перевод\S*|сбп|по номеру телефона|с карты на карту|p2p|c2c|card2card)(?![А-Яа-яЁёA-Za-z])`, 'i'],
   NOISE6_RE: [String.raw`(?<!\d)\d{6,}(?!\d)`, 'g'],
-  // Подписи, оставшиеся без значения («тел.:», «получатель», «ИНН»), — убираем из хвоста строки
-  LABEL_TAIL_RE: [String.raw`(?:[,;:.\s\-–]*(?:тел(?:ефон)?\.?|моб\.?|e-?mail|эл\.\s?почта|почта|ИНН|СНИЛС|паспорт\S*|серия|номер|№|получател\S*|отправител\S*|кому|от|для|ФИО|владел\S*|абонент\S*|адрес\S*|дата рождения|по номеру|на имя|карт[аеуы]?|(?<!лицев\S*\s)сч[её]т[ау]?)\s*[:№]?\s*)+$`, 'i'],
+  // Подпись, оставшаяся без значения («тел.:», «получатель», «ИНН»), в конце строки — одна за проход (см. cleanTail).
+  // Слева — граница слова: «Кот» не превращается в «К». Вложенное повторение подписей здесь не используется:
+  // на строке из десятков подписей подряд оно разбиралось экспоненциально долго
+  LABEL_TAIL_RE: [String.raw`[,;:.\s\-–]*(?<![А-Яа-яЁёA-Za-z0-9])(?:тел(?:ефон)?\.?|моб\.?|e-?mail|эл\.\s?почта|почта|ИНН|СНИЛС|паспорт[а-яё]*|серия|номер|№|получател[а-яё]*|отправител[а-яё]*|кому|от|для|ФИО|владел[а-яё]*|абонент[а-яё]*|адрес[а-яё]*|дата рождения|по номеру|на имя|карт[аеуы]?|(?<!лицев[а-яё]*\s)сч[её]т[ау]?)\s*[:№]?\s*$`, 'i'],
 });
 
 let compiled = null;
@@ -129,6 +152,8 @@ export function orgRe() {
   return rx().ORG_RE;
 }
 const GAP_RE = /^[\s.,;:()\-–—/\\|]*$/;
+// разряды суммы: «2 400 000 000» (группы по 3 цифры через одиночный пробел)
+const MONEY_GROUPS_RE = /^\d{1,3}(?: \d{3})+$/;
 
 /** Последние 4 цифры в маске '••1234' или null. */
 export function maskLast4(text) {
@@ -163,6 +188,23 @@ function translit(word, scheme) {
     ? { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: 'ie', ы: 'y', ь: '', э: 'e', ю: 'iu', я: 'ia' }
     : { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
   return [...word].map((c) => (c in A ? A[c] : c)).join('');
+}
+
+/**
+ * Убирает подписи без значения в конце строки («Перевод для тел.:» → «Перевод»), по одной за проход.
+ * Подпись ищется только в последних словах строки: время не зависит от длины описания.
+ */
+function cleanTail(s, re) {
+  let t = cleanText(String(s ?? ''));
+  for (let k = 0; k < 24 && t; k++) {
+    // хвост начинается с пробела: граница слова слева не теряется на месте среза
+    const from = t.length > 160 ? t.indexOf(' ', t.length - 160) : -1;
+    const head = from > 0 ? from : Math.max(0, t.length - 160);
+    const m = t.slice(head).match(re);
+    if (!m) break;
+    t = cleanText(t.slice(0, head + m.index));
+  }
+  return t;
 }
 
 function escapeRe(s) {
@@ -204,9 +246,11 @@ export function createRedactor() {
 
   function buildIdentityRe() {
     const yo = (s) => escapeRe(s).replace(/е/g, '[её]');
-    const alt = (list, tail) => (list.length ? `(?:${list.map((s) => `${yo(s)}${tail}`).join('|')})` : null);
-    const S = alt(id.surnames, '[а-яё]{0,3}');
-    const N = alt(id.firsts, '[а-яё]{0,3}');
+    const alt = (list, tail) => (list.length ? `(?:${list.map((s) => `${yo(s)}${typeof tail === 'function' ? tail(s) : tail}`).join('|')})` : null);
+    // короткая основа (Ким, Вер-а) — только падежные окончания: иначе «Ким» находится в «Кимчи», а «Вер-а» — в «Верба»
+    const ending = (s) => (s.length <= 3 ? '(?:а|у|ы|е|и|я|ю|ом|ем|ой|ей|ым|им)?' : '[а-яё]{0,3}');
+    const S = alt(id.surnames, ending);
+    const N = alt(id.firsts, ending);
     const P = alt(id.patronymics, '[а-яё]{0,4}');
     const I = '[а-яё]\\.\\s?(?:[а-яё]\\.?)?';
     const parts = [];
@@ -256,7 +300,17 @@ export function createRedactor() {
       const start = m.index + (opts && opts.group ? m[0].lastIndexOf(value) : 0);
       const end = start + value.length;
       if (opts && opts.test && !opts.test(value, m)) continue;
-      if (spans.some((s) => start < s.end && end > s.start)) continue;
+      const over = spans.filter((s) => start < s.end && end > s.start);
+      if (over.length) {
+        // имена: «Оплата П.И.» (как «Фамилия И.О.») и «П.И. КУЗНЕЦОВ» (как «И.О. Фамилия») пересекаются —
+        // удаляем объединение, иначе фамилия после инициалов осталась бы в описании
+        if (opts && opts.merge && opts.merge(value) && over.every((s) => s.type === type)) {
+          over[0].start = Math.min(start, ...over.map((s) => s.start));
+          over[0].end = Math.max(end, ...over.map((s) => s.end));
+          for (const s of over.slice(1)) spans.splice(spans.indexOf(s), 1);
+        }
+        continue;
+      }
       spans.push({ start, end, type, repl: opts && opts.repl ? opts.repl(value, m) : ' ' });
     }
   }
@@ -272,7 +326,7 @@ export function createRedactor() {
     const o = opts || {};
     const mode = o.mode || 'description';
     const header = mode === 'header';
-    const raw = cleanText(input);
+    const raw = capText(cleanText(input).replace(DIGIT_DASH_RE, '$1-'), MAX_REDACT_CHARS);
     const spans = [];
     const mask = (v) => ` ${maskLast4(v) || ''} `;
     const al = raw.match(ADDRESS_LABEL_RE);
@@ -302,7 +356,14 @@ export function createRedactor() {
     if (header && lastHeaderAddress && ADDRESS_CONT_RE.test(raw) && !spans.some((s) => s.type === 'address')) spans.push({ start: 0, end: raw.length, type: 'address', repl: ' ' });
     if (identityRe) collect(raw, identityRe, 'fio', spans);
     collect(raw, IP_NAME_RE, 'person_name', spans, { group: 1 });
-    for (const re of NAME_PATTERNS) collect(raw, re, 'person_name', spans);
+    // «Оплата П.И. КУЗНЕЦОВ»: «Оплата П.И.» — не «Фамилия И.О.» (слово операции), имя — «П.И. КУЗНЕЦОВ».
+    // «Иванов И.И. Петров»: обе формы пересекаются, второе слово тоже похоже на фамилию — удаляем объединение;
+    // «Сорокин А.В. Шиномонтаж»: «Шиномонтаж» не похоже на фамилию — остаётся
+    NAME_PATTERNS.forEach((re, k) => {
+      if (NAME_KIND[k] === 'surInit') collect(raw, re, 'person_name', spans, { test: (v) => !NOT_A_NAME.test(v.split(/\s+/)[0]) });
+      else if (NAME_KIND[k] === 'initSur') collect(raw, re, 'person_name', spans, { merge: (v) => SUR_END_RE.test(v.split(/\s+/).pop()) });
+      else collect(raw, re, 'person_name', spans);
+    });
     NAME_CONTEXT_RE.lastIndex = 0;
     for (const m of raw.matchAll(NAME_CONTEXT_RE)) {
       const nameWords = [];
@@ -318,6 +379,8 @@ export function createRedactor() {
       spans.push({ start, end, type: 'person_name', repl: ' ' });
     }
     // сначала длинный номер целиком (16 цифр без проверки Луна — номер договора), потом подписанные номера
+    // сумма с копейками, записанная разрядами («2 400 000 000,00» в строке итогов), — не номер: удаляем без счёта
+    collect(raw, CATCH_ALL_RE, 'noise', spans, { test: (v, m) => MONEY_GROUPS_RE.test(v) && /^[.,]\d{2}(?!\d)/.test(raw.slice(m.index + v.length, m.index + v.length + 4)) });
     collect(raw, CATCH_ALL_RE, 'account', spans);
     collect(raw, LABELLED_ACCOUNT_RE, 'account', spans, { group: 2, test: (v) => /\d{4,}/.test(v) || /\d.*[\/\-]/.test(v) });
     collect(raw, NOISE6_RE, 'noise', spans);
@@ -361,20 +424,22 @@ export function createRedactor() {
   /** Выучить ФИО владельца из строк шапки: «Клиент: …», «ФИО: …», «Владелец счёта: …», «Держатель карты: …». */
   function learn(lines) {
     const LABEL = /(ф\.?\s?и\.?\s?о\.?(\s+клиента)?|клиент|владел\S*(\s+(сч[её]та|карты))?|держател\S*(\s+карты)?|вкладчик|за[её]мщик|получатель|на имя|cardholder|card holder|customer|name on card|имя держателя)\s*[:\-–]?\s*(.+)$/i;
-    const NAME_AT_START = new RegExp(`^(${SUR_T}(?:\\s+${W_T}){1,2}|${SUR_C}(?:\\s+${W_C}){1,2}|${SUR_T}\\s+${INI2}|${SUR_C}\\s+${INI2}|[A-Z][A-Za-z\\-]+(?:\\s+[A-Z][A-Za-z\\-]+){1,2})`);
+    // после подписи: «Фамилия Имя Отчество», «Имя Отчество Фамилия», те же заглавными, «Фамилия И.О.», «И.О. Фамилия», латиница
+    const NAME_AT_START = new RegExp(`^(${SUR_T}(?:\\s+${W_T}){1,2}|${SUR_C}(?:\\s+${W_C}){1,2}|${SUR_T}\\s+${INI2}|${SUR_C}\\s+${INI2}`
+      + `|[${UP}]\\.\\s?[${UP}]\\.\\s?(?:${SUR_T}|${SUR_C})|[A-Z][A-Za-z\\-]+(?:\\s+[A-Z][A-Za-z\\-]+){1,2})`);
     let learned = false;
     for (const line of lines) {
-      const text = cleanText(line && line.text != null ? line.text : line);
+      const text = cleanText(line && line.text != null ? line.text : line).slice(0, 1000);
       const m = text.match(LABEL);
       if (!m) continue;
       const nm = cleanText(m[m.length - 1]).match(NAME_AT_START);
       if (nm) { addIdentity(nm[1].replace(/([А-ЯЁ])\.\s?/g, '')); learned = true; }
     }
     if (!learned) {
-      // подписи нет — ищем ФИО общими шаблонами в первых строках
-      const re = new RegExp(`${NB}(${SUR_T}\\s+${W_T}\\s+${PAT_T}|${SUR_C}\\s+${W_C}\\s+${PAT_C})${NA}`);
+      // подписи нет — ищем ФИО общими шаблонами в первых строках (формы 1–3 раздела 5.3: с отчеством, в обоих порядках)
+      const re = new RegExp(`${NB}(${SUR_T}\\s+${W_T}\\s+${PAT_T}|${SUR_C}\\s+${W_C}\\s+${PAT_C}|${W_T}\\s+${PAT_T}\\s+${SUR_T}|${W_C}\\s+${PAT_C}\\s+${SUR_C})${NA}`);
       for (const line of lines.slice(0, 40)) {
-        const m = cleanText(line && line.text != null ? line.text : line).match(re);
+        const m = cleanText(line && line.text != null ? line.text : line).slice(0, 1000).match(re);
         if (m) { addIdentity(m[1]); break; }
       }
     }
@@ -385,7 +450,7 @@ export function createRedactor() {
     const s = String(str ?? '');
     if (!s) return false;
     if (/@|⟦|⟧/.test(s)) return true;
-    if (/\d{6,}/.test(s.replace(/••\d{4}/g, ' ').replace(/(\d)[\s\-–]+(?=\d)/g, '$1'))) return true;
+    if (/\d{6,}/.test(s.replace(/••\d{4}/g, ' ').replace(DIGIT_DASH_RE, '$1-').replace(/(\d)[\s\-–]+(?=\d)/g, '$1'))) return true;
     if (identityRe) { identityRe.lastIndex = 0; const hit = identityRe.test(s); identityRe.lastIndex = 0; if (hit) return true; }
     for (const re of NAME_PATTERNS) { re.lastIndex = 0; const hit = re.test(s); re.lastIndex = 0; if (hit) return true; }
     for (const re of [PHONE_RE, PHONE_9_RE, PHONE_MASKED_RE]) { re.lastIndex = 0; const hit = re.test(s); re.lastIndex = 0; if (hit) return true; }
@@ -400,6 +465,6 @@ export function createRedactor() {
   return {
     learn, redact, leaks, report, addIdentity,
     hasIdentity: () => !!identityRe,
-    cleanTail: (s) => cleanText(String(s ?? '').replace(LABEL_TAIL_RE, '')),
+    cleanTail: (s) => cleanTail(s, LABEL_TAIL_RE),
   };
 }

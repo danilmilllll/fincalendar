@@ -17,6 +17,15 @@ const ACCOUNT_MASK_RE = /(сч[её]т[ау]?|счета|account)\s*(?:№\s*)?[
 const CARD_RE = /(карт[аеыу]|card)\D{0,20}?((?:\d{4}[ \-]?){3}\d{4}|(?:\d[ \-]?){4,6}[*xхX•·]{2,}[ \-*xхX•·]*\d{4}|[*xхX•·]{2,}\s?\d{4}|••\d{4})/i;
 const CURRENCY_RE = /валют\S*(\s+сч[её]т\S*)?\s*[:\-]?\s*(rub|rur|руб\S*|российск\S* рубл\S*|usd|eur|cny|доллар\S*|евро|юан\S*)/i;
 const MONTH_WORDS = 'январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|августа?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья]';
+// Подытоги внутри таблицы — за страницу, месяц, день, «перенос»: это не итоги и не остатки периода
+const SUBTOTAL_RE = /страниц|перенос|на\s+(начало|конец)\s+(дня|месяца)|^(итого|всего|обороты)\s+(за\s+)?(день|сутки|месяц|январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр|\d{1,2}[./]\d{1,2})/;
+const PERIOD_TOTAL_RE = /за\s+(весь\s+)?период|по\s+выписке|итого\s+по\s+сч[её]ту/;
+/** Строка — подытог (страница, месяц, день), а не итог периода. */
+function isSubtotal(f) {
+  return SUBTOTAL_RE.test(f) && !PERIOD_TOTAL_RE.test(f);
+}
+/** Предел длины строки шапки для разбора (знаков): длинная строка — не подпись поля. */
+const MAX_META_CHARS = 1000;
 
 function labelAmount(f, re) {
   re.lastIndex = 0;
@@ -64,36 +73,43 @@ export function extractMeta(lines, totals) {
   const words = new Set();
   const onDates = [];
   for (const line of lines) {
-    const text = cleanText(line.text);
+    const text = cleanText(line.text).slice(0, MAX_META_CHARS);
     if (!text) continue;
     const f = foldText(text);
     for (const w of ['выписк', 'операци', 'остаток', 'период', 'сч', 'карт', 'поступлен', 'списан', 'баланс', 'движени', 'приход', 'расход', 'дебет', 'кредит', 'зачислен', 'оборот']) if (f.includes(w)) words.add(w);
+    // остаток на начало или конец страницы, итог за месяц или день — не остатки и не итоги периода
+    const sub = isSubtotal(f);
     if (!res.periodFrom) { const p = periodFromText(text); if (p) { res.periodFrom = p.from; res.periodTo = p.to; } }
     if (!res.accountMask) { const m = text.match(ACCOUNT_RE); if (m && digitsOf(m[2]).length === 20) res.accountMask = `••${digitsOf(m[2]).slice(-4)}`; }
     if (!res.accountMask) { const m = text.match(ACCOUNT_MASK_RE); if (m) res.accountMask = `••${m[2]}`; }
     if (!res.cardMask) { const m = text.match(CARD_RE); if (m) res.cardMask = `••${digitsOf(m[2]).slice(-4)}`; }
     const cur = f.match(CURRENCY_RE);
     if (cur && !/rub|rur|руб/.test(cur[2])) res.currencyNote = cur[2];
-    if (res.openingKop == null && OPENING_RE.test(f)) { const a = amountInText(f, f.search(OPENING_RE)); if (a) res.openingKop = (a.sign < 0 ? -1 : 1) * toKop(a.value); }
-    if (res.closingKop == null && CLOSING_RE.test(f)) { const a = amountInText(f, f.search(CLOSING_RE)); if (a) res.closingKop = (a.sign < 0 ? -1 : 1) * toKop(a.value); }
-    if (!OPENING_RE.test(f) && !CLOSING_RE.test(f) && BALANCE_ON_RE.test(f)) {
+    if (!sub && res.openingKop == null && OPENING_RE.test(f)) { const a = amountInText(f, f.search(OPENING_RE)); if (a) res.openingKop = (a.sign < 0 ? -1 : 1) * toKop(a.value); }
+    // исходящий остаток — последний напечатанный (в шапке и в конце таблицы он один и тот же)
+    if (!sub && CLOSING_RE.test(f)) { const a = amountInText(f, f.search(CLOSING_RE)); if (a) res.closingKop = (a.sign < 0 ? -1 : 1) * toKop(a.value); }
+    if (!sub && !OPENING_RE.test(f) && !CLOSING_RE.test(f) && BALANCE_ON_RE.test(f)) {
       const m = f.match(BALANCE_ON_RE);
       const d = findDates(m[3])[0];
       const a = amountInText(f, m.index + m[0].length);
       if (d && a) onDates.push({ iso: d.iso, kop: (a.sign < 0 ? -1 : 1) * toKop(a.value) });
     }
     const looksLikeOborot = /оборот/.test(f);
-    if (looksLikeOborot) {
+    if (looksLikeOborot && !sub) {
       const deb = f.match(/дебет\S*\s*[:\-]?\s*/);
       const cred = f.match(/кредит\S*\s*[:\-]?\s*/);
       if (deb && res.declaredExpenseKop == null) { const a = amountInText(f, deb.index + deb[0].length); if (a) res.declaredExpenseKop = toKop(a.value); }
       if (cred && res.declaredIncomeKop == null) { const a = amountInText(f, cred.index + cred[0].length); if (a) res.declaredIncomeKop = toKop(a.value); }
     }
-    if (res.declaredIncomeKop == null && !OPENING_RE.test(f) && !CLOSING_RE.test(f)) { const a = labelAmount(f, INCOME_RE); if (a) res.declaredIncomeKop = toKop(a.value); }
-    if (res.declaredExpenseKop == null && !OPENING_RE.test(f) && !CLOSING_RE.test(f)) { const a = labelAmount(f, EXPENSE_RE); if (a) res.declaredExpenseKop = toKop(a.value); }
+    if (!sub && res.declaredIncomeKop == null && !OPENING_RE.test(f) && !CLOSING_RE.test(f)) { const a = labelAmount(f, INCOME_RE); if (a) res.declaredIncomeKop = toKop(a.value); }
+    if (!sub && res.declaredExpenseKop == null && !OPENING_RE.test(f) && !CLOSING_RE.test(f)) { const a = labelAmount(f, EXPENSE_RE); if (a) res.declaredExpenseKop = toKop(a.value); }
   }
-  // строки «Итого» в таблице: суммы под колонками «приход» и «расход»
-  for (const t of totals || []) {
+  // строки «Итого» в таблице: суммы под колонками «приход» и «расход». Итог за период важнее подытогов
+  // за месяц и страницу; из нескольких итогов берём последний (нарастающий итог к концу таблицы — итог периода)
+  const scoped = (totals || []).map((t) => ({ t, f: foldText(t.line && t.line.text) }));
+  const period = scoped.filter((x) => PERIOD_TOTAL_RE.test(x.f));
+  const pool = (period.length ? period : scoped.filter((x) => !isSubtotal(x.f))).reverse();
+  for (const { t } of pool) {
     const am = t.a && t.a.amounts ? t.a.amounts : {};
     if (res.declaredIncomeKop == null && am.income && am.income[0]) res.declaredIncomeKop = toKop(am.income[0].value);
     if (res.declaredExpenseKop == null && am.expense && am.expense[0]) res.declaredExpenseKop = toKop(am.expense[0].value);

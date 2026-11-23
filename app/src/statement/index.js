@@ -13,7 +13,7 @@
 // Имя файла используется только для расширения. Устройство модулей и метрики — docs/tech/statement-parser.md.
 // =====================================================================
 
-import { cleanText, foldText, hashLetters, fromKop, pad2, supportsLookbehind } from './text.js';
+import { cleanText, foldText, hashLetters, fromKop, pad2, supportsLookbehind, capText, stripMarkup } from './text.js';
 import { StatementError, LIMITS } from './errors.js';
 import { looksLikePdf, extractPdfText } from './pdf.js';
 import { buildLines } from './lines.js';
@@ -29,6 +29,17 @@ export const STATEMENT_PARSER_VERSION = '3.0.0';
 
 /** Порог «неуверенной» строки: ниже него интерфейс ставит чип «проверьте» (docs/ux/mvp-v3-spec.md, Д-4; условно). */
 export const LOW_CONFIDENCE = 0.7;
+
+/**
+ * Предел длины описания операции (знаков) после очистки от разметки. В выписках описание — десятки, редко
+ * сотни знаков; более длинная строка обрезается по границе слова, чтобы разбор не замедлялся (условно).
+ */
+export const MAX_DESCRIPTION_CHARS = 1000;
+
+/** Описание без разметки HTML и невидимых символов, не длиннее n знаков. */
+function cleanDescription(s, n) {
+  return capText(cleanText(stripMarkup(capText(String(s ?? ''), 20 * n))), n);
+}
 
 function emptyResult() {
   return {
@@ -88,8 +99,8 @@ async function readSource(input, opts) {
   const mime = String((input && input.mime) || '').toLowerCase();
   if (looksLikePdf(bytes)) {
     const pdfjs = opts.pdfjs || globalThis.pdfjsLib;
-    const { pages } = await extractPdfText(bytes, { pdfjs, password: opts.password });
-    return { source: 'pdf', pages };
+    const { pages, images, paths } = await extractPdfText(bytes, { pdfjs, password: opts.password, countMarks: true });
+    return { source: 'pdf', pages, marks: (images || 0) + (paths >= 10 ? paths : 0) };
   }
   if (name.endsWith('.pdf') || mime.includes('pdf')) throw new StatementError('not_supported', 'damaged');
   if (looksBinary(bytes)) throw new StatementError('not_supported');
@@ -109,7 +120,8 @@ function tableFrom(src) {
       chars += s.length;
       good += (s.match(/[А-Яа-яЁёA-Za-z0-9.,:;()«»"№%+\-−–—/₽]/g) || []).length;
     }
-    if (chars < 40) throw new StatementError('no_text_layer');
+    // текста нет: скан или текст в кривых (на страницах что-то нарисовано) — no_text_layer; пустые страницы — empty
+    if (chars < 40) throw new StatementError(src.marks ? 'no_text_layer' : 'empty');
     if (good / chars < 0.6) throw new StatementError('no_text_layer');
     const lines = src.pages.flatMap((p) => buildLines(p));
     const t = parseTable(lines);
@@ -120,7 +132,7 @@ function tableFrom(src) {
   }
   const table = parseCsv(src.text);
   const lines = table.rows.map((r, i) => ({ page: 1, y: i, h: 1, text: cleanText(r.join(' ')) }));
-  const t = csvToRows(table);
+  const t = csvToRows(table, { maxRows: LIMITS.maxRows });
   if (t) return { ...t, lines, loose: false, pages: 1, delimiter: table.delimiter };
   throw new StatementError(isStatementLike(lines) ? 'no_table' : 'not_supported');
 }
@@ -153,16 +165,24 @@ async function run(input, opts) {
   progress(o, 'table');
   if (o.onProgress) await tick();
   const t = tableFrom(src);
-  const outside = [...(t.metaLines || []), ...(t.trailingLines || []), ...(t.totals || []).map((x) => x.line)];
+  // строки шапки, подвала и итогов — без разметки и не длиннее предела (копии: строки разбора не меняются)
+  const plain = (line) => ({ ...line, text: cleanDescription(line.text, MAX_DESCRIPTION_CHARS) });
+  const head = [...(t.metaLines || []), ...(t.trailingLines || [])].map(plain);
+  const outside = [...head, ...(t.totals || []).map((x) => plain(x.line))];
   const meta = extractMeta(outside, t.totals);
   if (meta.currencyNote) throw new StatementError('not_supported', 'currency');
   // шапка и подвал: из них остаются только поля белого списка (период, маска счёта, остатки, итоги);
   // детекторы проходят по строкам, чтобы посчитать удалённое, затем строки отбрасываются
   const redactor = createRedactor();
-  redactor.learn([...(t.metaLines || []), ...(t.trailingLines || [])]);
+  redactor.learn(head);
   for (const line of outside) redactor.redact(line.text, { mode: 'header' });
   if (!t.rows.length) throw new StatementError('empty');
   if (t.rows.length > LIMITS.maxRows) throw new StatementError('too_large');
+  // описания — без разметки и не длиннее предела: по ним дальше работают направление, маскирование и категории
+  for (const r of t.rows) {
+    r.description = cleanDescription(r.description, MAX_DESCRIPTION_CHARS);
+    r.extCategory = cleanDescription(r.extCategory, 200);
+  }
 
   const { items, mode, newestFirst } = resolveDirections(t.rows);
   if (!items.length) throw new StatementError('empty');

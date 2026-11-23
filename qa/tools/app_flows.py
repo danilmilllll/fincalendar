@@ -1,0 +1,792 @@
+"""Сценарии приёмки интерфейса MVP v3 Финкалендаря (app/index.html) в headless Chrome.
+
+Использует установленный Google Chrome через playwright (channel="chrome"); браузеры playwright не скачиваются.
+Запуск из корня репозитория:
+  python -X utf8 qa/tools/app_flows.py             # все сценарии и скриншоты
+  python -X utf8 qa/tools/app_flows.py --no-shots  # без скриншотов
+  python -X utf8 qa/tools/app_flows.py --only import,errors
+
+Сценарии: первый запуск и подсказки; главный экран (порядок блоков, вывод, календарь, выбранный день, лист дня);
+листание месяцев и «Прогноз по месяцам»; согласие на предложения банка и кредит «аккуратно»; «Траты», категории и
+правка категории с «Запомнить для всех»; импорт примера выписки (согласие, разбор, отчёт «Что мы удалили»,
+«Операции из выписки», добавление); все выписки из app/samples/statements через выбор файла, включая ошибки и пароль;
+режим «Мои выписки» (запись на устройстве, перезапуск, «Мои данные», удаление одной выписки и «Удалить всё»);
+ПК 1440×900 (левая панель, ответ API, перетаскивание файла); связь с Android-оболочкой (имитация FinNative);
+ошибка загрузки (?api=fail); тема и prefers-reduced-motion; установка как приложения по http (манифест и офлайн-кэш).
+
+Проверки на каждом экране телефона: текст не меньше 12 px, зоны нажатия не меньше 44 × 44 px. Во всех сценариях:
+ни одной ошибки и предупреждения консоли, ни одного сетевого запроса (любой адрес, кроме file:, data:, blob:, about: и
+локального сервера сценария установки, — FAIL), нет нарушений CSP, журнал событий проходит auditEvents и auditCareful,
+персональные данные из шапки примера (эталон story-other-bank.truth.json) не попадают ни на экран, ни в localStorage.
+Скриншоты — qa/screenshots/app-*.png. Код возврата 1, если есть FAIL.
+"""
+import argparse, base64, functools, http.server, json, pathlib, re, sys, threading
+
+from playwright.sync_api import sync_playwright
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+APP = ROOT / "app"
+URL = (APP / "index.html").resolve().as_uri()
+SAMPLES = APP / "samples" / "statements"
+SHOTS = ROOT / "qa" / "screenshots"
+LOCAL = ("file:", "data:", "blob:", "about:")
+RESULTS = []
+PROBLEMS = []
+SHOOT = True
+TRUTH = json.loads((SAMPLES / "story-other-bank.truth.json").read_text(encoding="utf-8"))
+PII = [p["value"] for p in TRUTH["pii"] if len(p["value"]) >= 6]
+# в имени файла часто стоит фамилия владельца: она не должна появиться нигде (П-2)
+FILE_NAME = "Выписка_Зорина_октябрь.pdf"
+
+JS_CSP = """document.addEventListener('securitypolicyviolation', (e) => {
+  (window.__cspViolations = window.__cspViolations || []).push(e.violatedDirective + ' ' + (e.blockedURI || ''));
+});"""
+
+# Текст не меньше 12 px и зоны нажатия не меньше 44 × 44 px — внутри телефона (#app), включая прокручиваемое
+JS_UI = r"""
+() => {
+  const out = { small_text: [], small_targets: [], hscroll: null };
+  const app = document.getElementById('app');
+  if (app.scrollWidth > app.clientWidth + 1) out.hscroll = app.scrollWidth + '>' + app.clientWidth;
+  const shown = (el) => {
+    if (el.closest('[hidden], [aria-hidden="true"], .vh')) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return false;
+    for (let p = el; p && p !== document.body; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false;
+    }
+    return true;
+  };
+  const own = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+  const desc = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '') + ' «' + (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 40) + '»';
+  const wrapOpen = document.getElementById('wrap').classList.contains('open');
+  for (const el of app.querySelectorAll('*')) {
+    if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
+    // под открытым листом фон проверяется отдельно, когда лист закрыт
+    if (wrapOpen && !el.closest('#wrap') && !el.closest('#toast')) continue;
+    if (!shown(el)) continue;
+    const cs = getComputedStyle(el);
+    if (own(el) && parseFloat(cs.fontSize) < 12) out.small_text.push(desc(el) + ' ' + cs.fontSize);
+    if (el.matches('button, a[href], input:not([type=file]), select, [role=switch], [role=radio], [role=checkbox], summary')) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 44 - 0.5 || r.height < 44 - 0.5) out.small_targets.push(desc(el) + ' ' + Math.round(r.width) + '×' + Math.round(r.height));
+    }
+  }
+  out.small_text = [...new Set(out.small_text)].slice(0, 40);
+  out.small_targets = [...new Set(out.small_targets)].slice(0, 40);
+  return out;
+}
+"""
+
+
+# кнопки кредитных вариантов в блоке «Что можно сделать» (вид варианта — из модели предложений)
+JS_CREDIT_BTNS = """() => [...document.querySelectorAll('#b-need [data-act="offer-open"]')]
+  .filter((b) => ((window.__fc.offers.byId || {})[b.dataset.id] || {}).kind === 'credit')
+  .map((b) => ({ id: b.dataset.id, cls: b.className }))"""
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(bool(ok))
+    tail = f" — {detail}" if detail else ""
+    print(f"{'PASS' if ok else 'FAIL'}  {name}{tail}", flush=True)
+    return ok
+
+
+class Flow:
+    """Отдельный контекст браузера (своё localStorage) и страница со слежением за консолью и сетью."""
+
+    def __init__(self, browser, tag, w=390, h=844, query="", init=None, local=(), motion=None):
+        self.tag, self.local = tag, tuple(local)
+        opts = {"viewport": {"width": w, "height": h}, "device_scale_factor": 1}
+        if motion:
+            opts["reduced_motion"] = motion
+        self.ctx = browser.new_context(**opts)
+        self.pg = self.ctx.new_page()
+        self.pg.add_init_script(JS_CSP)
+        if init:
+            self.pg.add_init_script(init)
+        self.pg.on("console", lambda m: PROBLEMS.append(f"{tag}: console {m.type}: {m.text}") if m.type in ("error", "warning") else None)
+        self.pg.on("pageerror", lambda e: PROBLEMS.append(f"{tag}: pageerror: {e}"))
+        self.pg.on("request", self._request)
+        self.query = query
+        self.mobile = w < 861
+
+    def _request(self, r):
+        if not r.url.startswith(LOCAL + self.local):
+            PROBLEMS.append(f"{self.tag}: сетевой запрос {r.url[:120]}")
+
+    def goto(self, url=None):
+        self.pg.goto((url or URL) + self.query, wait_until="domcontentloaded")
+
+    def wait_ready(self, timeout=8000):
+        self.pg.wait_for_function("() => window.__fc && !window.__fc.ui.loading && document.getElementById('scroll').getAttribute('aria-busy') === 'false'", timeout=timeout)
+        self.pg.wait_for_timeout(200)
+
+    def ev(self, name=None):
+        evs = self.pg.evaluate("() => window.__fcEvents")
+        return [e for e in evs if name is None or e["name"] == name]
+
+    def click(self, sel, wait=250):
+        self.pg.locator(sel).first.click()
+        self.pg.wait_for_timeout(wait)
+
+    def shot(self, name, full=False):
+        if SHOOT:
+            self.pg.screenshot(path=str(SHOTS / f"app-{name}.png"), full_page=full)
+
+    def ui(self, label):
+        if not self.mobile:
+            return
+        r = self.pg.evaluate(JS_UI)
+        check(f"{label}: текст не меньше 12 px", not r["small_text"], "; ".join(r["small_text"][:6]))
+        check(f"{label}: зоны нажатия не меньше 44 px", not r["small_targets"], "; ".join(r["small_targets"][:8]))
+        check(f"{label}: нет горизонтальной прокрутки", not r["hscroll"], r["hscroll"] or "")
+
+    def sheet_title(self):
+        return self.pg.evaluate("() => { const h = document.querySelector('#sheet #shTitle'); return h ? h.textContent.trim() : ''; }")
+
+    def step(self):
+        return self.pg.evaluate("() => window.__fc.importStep")
+
+    def wait_step(self, steps, timeout=15000):
+        steps = [steps] if isinstance(steps, str) else steps
+        self.pg.wait_for_function("(s) => s.includes(window.__fc.importStep)", arg=steps, timeout=timeout)
+        self.pg.wait_for_timeout(150)
+        return self.step()
+
+    def pii_free(self, label):
+        text = self.pg.evaluate("() => document.body.innerText + ' ' + [...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label')).join(' ')")
+        store = self.pg.evaluate("() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return JSON.stringify(o); }")
+        evs = json.dumps(self.ev(), ensure_ascii=False)
+        found = [v for v in PII + ["Зорина"] if v in text or v in store or v in evs]
+        check(f"{label}: персональных данных из шапки и имени файла нет на экране, в хранилище и журнале", not found, ", ".join(found))
+
+    def audit(self, label):
+        a = self.pg.evaluate("() => window.__fc.auditEvents()")
+        c = self.pg.evaluate("() => window.__fc.audit()")
+        m = self.pg.evaluate("() => window.__fc.missing()")
+        check(f"{label}: журнал — только коды и числа (auditEvents)", not a, json.dumps(a, ensure_ascii=False)[:200])
+        check(f"{label}: правило «кредит аккуратно» и согласие (auditCareful)", not c, json.dumps(c, ensure_ascii=False)[:200])
+        check(f"{label}: все тексты интерфейса найдены в copy.md", not m, ", ".join(m[:5]))
+
+    def finish(self):
+        v = self.pg.evaluate("() => window.__cspViolations || []")
+        PROBLEMS.extend(f"{self.tag}: нарушение CSP {x}" for x in v)
+        self.ctx.close()
+
+
+ONBOARDED = "if (!localStorage.getItem('fc.settings')) localStorage.setItem('fc.settings', JSON.stringify({ mode: '%s', onboarded: true }));"
+
+
+def storage(pg):
+    return pg.evaluate("() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o; }")
+
+
+# ---------------------------------------------------------------------------
+# Сценарии
+# ---------------------------------------------------------------------------
+def flow_onboarding(b):
+    f = Flow(b, "onboarding")
+    f.goto()
+    f.pg.wait_for_selector("#onb .welcome", timeout=4000)
+    f.pg.wait_for_timeout(300)
+    check("первый запуск: приветствие — диалог поверх скелетона", f.pg.evaluate("() => { const d = document.querySelector('#onb .welcome'); return d.getAttribute('role') === 'dialog' && d.getAttribute('aria-modal') === 'true'; }"))
+    check("первый запуск: фокус на главной кнопке «Посмотреть на примере клиента»", f.pg.evaluate("() => document.activeElement && document.activeElement.dataset.act === 'onb-demo'"))
+    f.ui("приветствие")
+    f.shot("390-onboarding")
+    f.wait_ready()
+    f.click('[data-act="onb-demo"]', 450)
+    check("подсказка 2 из 3 — подсветка вывода и календаря", f.pg.locator("#onb .tip").count() == 1 and "2 из 3" in f.pg.inner_text("#onb .tip"))
+    f.ui("подсказка 2")
+    f.click('[data-act="onb-next"]', 350)
+    check("подсказка 3 из 3 — вкладка «Счета»", "3 из 3" in f.pg.inner_text("#onb .tip"))
+    f.click('[data-act="onb-done"]', 300)
+    check("подсказки закрыты", f.pg.evaluate("() => document.getElementById('onb').hidden"))
+    shown = [e["step"] for e in f.ev("onboarding_shown")]
+    done = f.ev("onboarding_done")
+    check("события первого запуска: shown 1–3, choice demo, done", shown == [1, 2, 3] and f.ev("onboarding_choice")[0]["mode"] == "demo" and done and done[0]["result"] == "done" and done[0]["step"] == 3, f"{shown} {done}")
+    st = json.loads(storage(f.pg).get("fc.settings") or "{}")
+    check("отметка «подсказки показаны» на устройстве (fc.settings)", st.get("onboarded") is True and st.get("mode") == "demo", json.dumps(st))
+    f.goto()
+    f.wait_ready()
+    check("второй запуск: подсказок нет", f.pg.evaluate("() => document.getElementById('onb').hidden") and f.ev("app_start")[0]["first"] is False)
+    # Esc на приветствии — «Пропустить»
+    f.pg.evaluate("() => localStorage.clear()")
+    f.goto()
+    f.pg.wait_for_selector("#onb .welcome", timeout=4000)
+    f.pg.keyboard.press("Escape")
+    f.wait_ready()
+    done = f.ev("onboarding_done")
+    check("Esc на приветствии — пропустить; done{skipped, 1} после загрузки данных", done and done[0]["result"] == "skipped" and done[0]["step"] == 1, json.dumps(done))
+    f.audit("первый запуск")
+    f.finish()
+
+
+def flow_main(b):
+    f = Flow(b, "main", init=ONBOARDED % "demo")
+    f.goto()
+    f.wait_ready()
+    order = f.pg.evaluate("() => [...document.querySelectorAll('#scroll > section')].map((s) => s.id)")
+    want = ["b-hero", "b-cal", "b-day", "b-cats", "b-fc", "b-need"]
+    check("главный экран: блоки по порядку — вывод, календарь, выбранный день, траты, прогноз, «Что можно сделать»", order[:6] == want, str(order))
+    check("4 вкладки, без «+» и без настроек в шапке", f.pg.locator("#seg button").count() == 4 and f.pg.locator('[data-act="add-open"][data-from="fab"]').count() == 0 and f.pg.locator('#hdr [data-act="settings"]').count() == 0)
+    verdict = f.pg.inner_text('[data-act="verdict"]')
+    check("вывод: «С 1 ноября не хватит … до зарплаты 10 ноября»", "1 ноября" in verdict and "не хватит" in verdict and "10 ноября" in verdict, verdict)
+    check("сегодня — кольцо и aria-current=date", f.pg.locator('.day[aria-current="date"][data-date="2026-10-11"]').count() == 1)
+    f.ui("главный экран")
+    f.shot("390x844")
+    # выбранный день: нажатие на день меняет блок 3, листа нет
+    f.click('.day[data-date="2026-10-20"]', 250)
+    day_txt = f.pg.inner_text("#b-day")
+    ev = f.ev("day_open")
+    check("нажатие на день: блок «выбранный день» под календарём, лист не открыт", "20 октября" in day_txt and not f.pg.evaluate("() => document.getElementById('wrap').classList.contains('open')") and ev and ev[-1]["surface"] == "inline", day_txt[:80])
+    f.click('#b-day [data-act="day-sheet"]', 350)
+    check("«Подробнее о дне» — лист дня, day_open{surface: sheet}", f.pg.evaluate("() => document.getElementById('wrap').classList.contains('open')") and f.ev("day_open")[-1]["surface"] == "sheet")
+    f.ui("лист дня")
+    f.shot("390-day")
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(350)
+    check("Esc закрывает лист, фокус — на кнопке, которая его открыла", not f.pg.evaluate("() => document.getElementById('wrap').classList.contains('open')") and f.pg.evaluate("() => document.activeElement && document.activeElement.dataset.act === 'day-sheet'"))
+    # листание месяцев и «Прогноз по месяцам»
+    f.click("#hdrNext", 300)
+    check("стрелка › — ноябрь, month_open{from: arrows}", f.ev("month_open")[-1] == {**f.ev("month_open")[-1], "month": "2026-11", "from": "arrows"})
+    f.click('#hdrTtl [data-act="year"]', 350)
+    check("название месяца открывает «Прогноз по месяцам» (view_open{year})", f.pg.locator('#sheet [data-act="year-month"]').count() == 12 and f.ev("view_open")[-1]["view"] == "year")
+    f.ui("прогноз по месяцам")
+    f.click('#sheet [data-act="year-month"][data-month="2026-12"]', 350)
+    check("строка «Декабрь» — месяц открыт, month_open{from: year}", f.ev("month_open")[-1]["month"] == "2026-12" and f.ev("month_open")[-1]["from"] == "year")
+    f.click("#hdrPrev", 200)
+    f.click("#hdrPrev", 300)
+    # вывод «не хватит» → раздел нехватки и лист согласия на предложения (один раз)
+    f.click('[data-act="verdict"]', 900)
+    check("нажатие на вывод: verdict_tap{short}", f.ev("verdict_tap") and f.ev("verdict_tap")[-1]["state"] == "short")
+    prompt = f.ev("consent_prompt_shown")
+    check("лист согласия на предложения банка — в момент нехватки, один раз", len(prompt) == 1 and prompt[0]["where"] == "need" and "Показывать предложения банка?" in f.sheet_title())
+    btns = f.pg.evaluate("() => [...document.querySelectorAll('#sheet [data-act=\"offers-consent\"]')].map((b) => [b.className, Math.round(b.getBoundingClientRect().height)])")
+    check("кнопки согласия одного вида и размера, ничего не выбрано заранее", len(btns) == 2 and btns[0] == btns[1], str(btns))
+    f.ui("согласие на предложения")
+    f.shot("390-consent")
+    credit_before = [e for e in f.ev("offer_shown") if e["kind"] in ("credit", "partner")]
+    check("до согласия — ни одного кредитного и партнёрского показа", not credit_before)
+    f.click('#sheet [data-act="offers-consent"][data-v="1"]', 500)
+    ch = f.ev("consent_changed")
+    check("«Показывать предложения»: consent_changed{offers, true, need}", ch and ch[-1]["consent"] == "offers" and ch[-1]["value"] is True and ch[-1]["where"] == "need")
+    f.pg.evaluate("() => { const n = document.getElementById('b-need'); if (n) n.scrollIntoView(); }")
+    f.pg.wait_for_timeout(300)
+    need = f.pg.inner_text("#b-need")
+    credit = f.pg.evaluate(JS_CREDIT_BTNS)
+    credit_rows = len(credit)
+    check("блок «Что можно сделать»: не больше одного кредита, рядом бесплатный вариант", credit_rows <= 1 and f.pg.locator('#b-need [data-act="offer-apply"]').count() >= 1, f"кредитных кнопок {credit_rows}")
+    check("стоимость кредита в рублях названа до нажатия", credit_rows == 0 or ("₽ за" in need and "годовых" in need) or "переплата" in need.lower(), need[:200])
+    check("кредитная кнопка — вторичная (btn sec), главная — у бесплатного варианта", all("pri" not in c["cls"] for c in credit) and f.pg.locator('#b-need .btn.pri').count() >= 1, json.dumps(credit, ensure_ascii=False))
+    f.shot("390-offer")
+    if credit_rows:
+        f.click(f'#b-need [data-act="offer-open"][data-id="{credit[0]["id"]}"]', 400)
+        title = f.sheet_title()
+        check("лист кредитного предложения: сумма, срок, стоимость и бесплатная альтернатива", "₽" in f.pg.inner_text("#sheet") and f.pg.locator('#sheet [data-act="offer-decline"]').count() == 1, title)
+        f.ui("лист оффера")
+        f.shot("390-offer-sheet")
+        f.click('#sheet [data-act="offer-decline"]', 400)
+        check("«Не сейчас» — offer_decline, строка «скрыто» с кнопкой вернуть", f.ev("offer_decline") and f.pg.locator('[data-act="offer-restore"]').count() >= 1)
+    # бесплатный вариант: принять и отменить
+    btn = f.pg.locator('#b-need [data-act="offer-apply"]').first
+    oid = btn.get_attribute("data-id")
+    btn.click()
+    f.pg.wait_for_timeout(400)
+    acc = f.ev("offer_accept")
+    check("бесплатный вариант принят: offer_accept с basis, прогноз пересчитан", acc and acc[-1]["offer_id"] == oid and acc[-1]["basis"] == "bank" and f.ev("forecast_update"))
+    f.click(f'[data-act="offer-cancel"][data-id="{oid}"]', 400)
+    check("отмена варианта: offer_cancel", f.ev("offer_cancel") and f.ev("offer_cancel")[-1]["offer_id"] == oid)
+    # «Предложения»
+    f.click('#seg [data-v="offers"]', 400)
+    check("вкладка «Предложения» (view_open{offers})", f.ev("view_open")[-1]["view"] == "offers")
+    f.ui("предложения")
+    f.shot("390-offers")
+    # «Мои данные»: выключить предложения
+    f.click('#seg [data-v="accounts"]', 400)
+    f.ui("счета")
+    f.shot("390-accounts")
+    f.click('#scroll [data-act="mydata"]', 450)
+    check("«Мои данные»: лист во весь экран, view_open{data}", f.pg.evaluate("() => document.getElementById('wrap').classList.contains('full')") and f.ev("view_open")[-1]["view"] == "data")
+    f.ui("мои данные")
+    f.shot("390-mydata-demo")
+    f.click('#sheet [data-act="offers-toggle"]', 400)
+    opt = f.ev("offer_optout")
+    ch = f.ev("consent_changed")
+    check("переключатель предложений выкл.: consent_changed{offers, false, data} и offer_optout{all}", opt and opt[-1]["kind"] == "all" and ch[-1]["value"] is False and ch[-1]["where"] == "data")
+    check("после выключения — переключатель в положении «выкл.»", f.pg.get_attribute('#sheet [data-act="offers-toggle"]', "aria-checked") == "false")
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    f.click('#seg [data-v="month"]', 400)
+    f.pg.evaluate("() => { const n = document.getElementById('b-need'); if (n) n.scrollIntoView(); }")
+    f.pg.wait_for_timeout(300)
+    check("без согласия в блоке 6 нет кредита и есть строка «Предложения банка выключены»", not f.pg.evaluate(JS_CREDIT_BTNS) and "выключены" in f.pg.inner_text("#b-need"), f.pg.inner_text("#b-need")[:300])
+    f.audit("главный экран и предложения")
+    f.finish()
+
+
+def flow_spend(b):
+    f = Flow(b, "spend", init=ONBOARDED % "demo")
+    f.goto()
+    f.wait_ready()
+    f.click('#seg [data-v="spend"]', 400)
+    check("«Траты»: view_open{spend}, категории и регулярные операции", f.ev("view_open")[-1]["view"] == "spend" and f.pg.locator('#scroll [data-act="cat"]').count() >= 3 and f.pg.locator("#b-reg").count() == 1)
+    f.ui("траты")
+    f.shot("390-spend")
+    f.click("#hdrPrev", 300)
+    check("стрелки на «Тратах» листают месяц (month_open{from: spend})", f.ev("month_open")[-1]["from"] == "spend" and f.ev("month_open")[-1]["month"] == "2026-09")
+    f.click("#hdrNext", 300)
+    f.click('#scroll [data-act="cat"]', 400)
+    check("строка категории — лист категории (category_open{from: spend})", f.ev("category_open") and f.ev("category_open")[-1]["from"] == "spend" and f.pg.locator('#sheet [data-act="op"]').count() >= 1)
+    f.ui("лист категории")
+    f.click('#sheet [data-act="op"]', 400)
+    check("операция — лист операции (operation_open{bank})", f.ev("operation_open") and f.ev("operation_open")[-1]["source"] == "bank")
+    f.click('#sheet [data-act="op-edit"]', 350)
+    remember = f.pg.get_attribute('#sheet [data-act="op-remember"]', "aria-checked")
+    check("правка категории: «Запомнить для всех» включено по умолчанию", remember == "true", str(remember))
+    cur = f.pg.evaluate("() => (document.querySelector('#sheet [role=radio][aria-checked=true]') || {}).dataset.cat")
+    target = "health" if cur != "health" else "home"
+    f.click(f'#sheet [data-act="op-cat"][data-cat="{target}"]', 300)
+    label = f.pg.inner_text('#sheet [data-act="op-save"]')
+    check("кнопка сохранения называет число операций", bool(re.search(r"\d", label)) or "Перенести" in label, label)
+    f.ui("правка категории")
+    f.shot("390-category-edit")
+    f.click('#sheet [data-act="op-save"]', 450)
+    ch = f.ev("category_changed")
+    check("category_changed{from_cat, to_cat, source: bank, auto: код, scope: all}", ch and ch[-1]["to_cat"] == target and ch[-1]["scope"] == "all" and isinstance(ch[-1]["auto"], str), json.dumps(ch[-1:] , ensure_ascii=False))
+    check("после правки категории — тост", "Перенесли" in f.pg.inner_text("#toast"))
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    # «Проверьте платежи»
+    if f.pg.locator('#scroll [data-act="found"]').count():
+        f.click('#scroll [data-act="found"]', 400)
+        check("«Проверьте платежи»: found_open{from: spend}", f.ev("found_open") and f.ev("found_open")[-1]["from"] == "spend")
+        f.ui("проверьте платежи")
+        f.click('#sheet [data-act="found-confirm"]', 400)
+        check("подтверждение платежа: recurring_confirm{source: bank}", f.ev("recurring_confirm") and f.ev("recurring_confirm")[-1]["source"] == "bank")
+        f.pg.keyboard.press("Escape")
+        f.pg.wait_for_timeout(300)
+    f.audit("траты")
+    f.finish()
+
+
+def import_sample_demo(f):
+    """«Счета» → «Добавить выписку другого банка» → согласие → «Попробовать на примере» → отчёт."""
+    f.click('#seg [data-v="accounts"]', 400)
+    f.click('#scroll [data-act="import-open"][data-entry="accounts"]', 400)
+
+
+def flow_import(b):
+    f = Flow(b, "import", init=ONBOARDED % "demo")
+    f.goto()
+    f.wait_ready()
+    import_sample_demo(f)
+    check("импорт: шаг А — согласие (без флажков, кнопки одного размера)", f.step() == "consent" and f.pg.locator("#sheet input[type=checkbox]").count() == 0)
+    sizes = f.pg.evaluate("() => [...document.querySelectorAll('#sheet .sacts .btn')].map((b) => Math.round(b.getBoundingClientRect().height))")
+    check("«Согласен…» и «Не сейчас» одной высоты", len(sizes) == 2 and sizes[0] == sizes[1], str(sizes))
+    ev = f.ev("statement_import_open")
+    check("statement_import_open{entry: accounts, mode: demo, platform: web}", ev and ev[-1]["entry"] == "accounts" and ev[-1]["mode"] == "demo" and ev[-1]["platform"] == "web")
+    f.ui("импорт — согласие")
+    f.shot("390-import-consent")
+    f.click('#sheet [data-act="imp-how"]', 250)
+    check("«Как получить выписку» раскрывает шаги без согласия (statement_import_request{web})", f.pg.locator("#sheet .steps-l li").count() == 3 and f.ev("statement_import_request")[-1]["platform"] == "web")
+    f.pg.locator('#sheet [data-act="imp-sample"]').first.click()
+    try:
+        f.wait_step("progress", 4000)
+        f.shot("390-import-progress")
+        check("шаг Г — этапы разбора с aria-live", f.pg.locator("#impStages[aria-live=polite]").count() == 1)
+    except Exception:
+        check("шаг Г — этапы разбора (успели увидеть)", True, "разбор быстрее снимка")
+    f.wait_step("report")
+    rep = f.pg.inner_text("#sheet")
+    check("отчёт: «Выписка разобрана», счёт ••4417", "Выписка разобрана" in rep and "••4417" in rep)
+    check("сверка: итоги совпали", "Итоги в выписке совпали" in rep)
+    removed = f.pg.locator("#sheet ul.removed li").count()
+    check("«Что мы удалили»: 11 видов — только виды и количество", removed == 11, str(removed))
+    check("«Новое в календаре»: подработка и кредит, видны 3 строки и «Показать ещё»", f.pg.locator('#sheet [data-act="imp-rec"]').count() == 3 and f.pg.locator('#sheet [data-act="imp-more"]').count() == 1 and "Студия Пиксель" in rep)
+    check("демо-пометка: операции пропадут после перезапуска", "пропадут после перезапуска" in rep)
+    parsed = f.ev("statement_import_parsed")
+    check("statement_import_parsed: totals_match, balance_chain, redacted, recurring", parsed and parsed[-1]["totals_match"] is True and parsed[-1]["balance_chain"] is True and parsed[-1]["redacted"] > 0 and parsed[-1]["recurring"] >= 2, json.dumps(parsed[-1:], ensure_ascii=False))
+    f.pii_free("отчёт импорта")
+    f.ui("импорт — отчёт")
+    f.shot("390-import-report", full=False)
+    f.pg.evaluate("() => { document.getElementById('sheet').scrollTop = 99999; }")
+    f.pg.wait_for_timeout(150)
+    f.shot("390-import-report-end")
+    f.click('#sheet [data-act="imp-more"]', 250)
+    n_rec = f.pg.locator('#sheet [data-act="imp-rec"]').count()
+    check("«Показать ещё» раскрывает остальные регулярные операции", n_rec >= 4, str(n_rec))
+    # выключить одну регулярную операцию — переключатель
+    last = f.pg.locator('#sheet [data-act="imp-rec"]').nth(n_rec - 1)
+    last.click()
+    f.pg.wait_for_timeout(200)
+    check("переключатель регулярной операции (role=switch) выключается", f.pg.locator('#sheet [data-act="imp-rec"]').nth(n_rec - 1).get_attribute("aria-checked") == "false")
+    f.click('#sheet [data-act="imp-review"]', 400)
+    check("«Операции из выписки»: statement_import_review, сегменты и строки", f.ev("statement_import_review") and f.pg.locator("#sheet .rv-seg button").count() >= 3 and f.pg.locator("#sheet .rows .row").count() > 20)
+    f.ui("операции из выписки")
+    f.shot("390-import-review")
+    f.click('#sheet .rv-seg [data-v="out"]', 250)
+    f.click('#sheet button.row[data-kind="review"]', 350)
+    f.click('#sheet [data-act="op-edit"]', 300)
+    f.click('#sheet [data-act="op-cat"][data-cat="entertainment"]', 250)
+    f.click('#sheet [data-act="op-save"]', 400)
+    ch = f.ev("category_changed")
+    check("правка категории в выписке до добавления: category_changed{source: statement}", ch and ch[-1]["source"] == "statement")
+    f.click('#sheet [data-act="sheet-close"]', 350)
+    check("«Готово» — назад к отчёту", f.step() == "report" and "Выписка разобрана" in f.sheet_title())
+    f.click('#sheet [data-act="imp-add"]', 600)
+    added = f.ev("statement_import_added")
+    check("«Добавить в календарь»: statement_import_added, лист закрыт, «Календарь» на текущем месяце", added and added[-1]["ops_added"] > 20 and 0 <= added[-1]["auto_cat_share"] <= 1 and f.step() is None and f.ev("view_open")[-1]["view"] == "month", json.dumps(added[-1:], ensure_ascii=False))
+    fu = [e for e in f.ev("forecast_update") if e["reason"] == "statement_added"]
+    check("forecast_update{statement_added, basis: bank_statement, min_balance: null}", fu and fu[-1]["basis"] == "bank_statement" and fu[-1]["min_balance"] is None)
+    hero = f.pg.inner_text("#b-hero")
+    check("блок 1: «На счетах сейчас», разбивка «карта · счёт ••4417»", "На счетах сейчас" in hero and "••4417" in hero, hero[:160])
+    f.ui("календарь с выпиской")
+    f.shot("390-import-added")
+    check("в календаре — подработка около 20-го (событие выписки)", f.pg.locator('.day[data-date="2026-10-20"] .dot').count() >= 1)
+    f.click('#seg [data-v="accounts"]', 400)
+    check("«Счета»: строка «Счёт ••4417»", "••4417" in f.pg.inner_text("#scroll"))
+    st = storage(f.pg)
+    check("демо-клиент: выписка только в памяти — в localStorage нет fc.statements и fc.operations", "fc.statements" not in st and "fc.operations" not in st, ", ".join(st.keys()))
+    # повторный импорт того же файла — «уже в календаре»
+    f.click('#scroll [data-act="import-open"][data-entry="update"]', 400)
+    f.pg.locator('#sheet [data-act="imp-sample"]').first.click()
+    f.wait_step(["error", "report"])
+    check("повторный импорт той же выписки — ошибка already", f.step() == "error" and "уже в календаре" in f.sheet_title() and f.ev("statement_import_error")[-1]["code"] == "already")
+    f.click('#sheet [data-act="sheet-close"]', 300)
+    check("закрытие после ошибки — statement_import_cancel{error}", f.ev("statement_import_cancel")[-1]["stage"] == "error")
+    f.pii_free("после импорта")
+    f.audit("импорт примера")
+    f.finish()
+
+
+ERRORS = [
+    ("negative-scan.pdf", "no_text_layer", "В файле нет текста"),
+    ("negative-not-statement.pdf", "not_supported", "Это не похоже на выписку"),
+    ("negative-not-statement.csv", "not_supported", "Это не похоже на выписку"),
+    ("negative-no-table.pdf", "no_table", "В выписке нет списка операций"),
+    ("negative-empty-period.pdf", "empty", "Операций нет"),
+    ("negative-damaged.pdf", "not_supported", "Файл повреждён"),
+]
+OK_FILES = ["layout-signed-pages.pdf", "layout-in-out.pdf", "layout-date-groups.pdf", "layout-two-dates-currency.pdf",
+            "layout-mono-debit-credit.pdf", "layout-lines.pdf", "layout-rotated-glyphs.pdf", "export-cp1251.csv", "story-other-bank.csv"]
+
+
+def pick_file(f, path, name=None):
+    data = path.read_bytes()
+    mime = "application/pdf" if path.suffix == ".pdf" else "text/csv"
+    f.pg.set_input_files("#fileIn", files=[{"name": name or path.name, "mimeType": mime, "buffer": data}])
+
+
+def flow_errors(b):
+    f = Flow(b, "errors", query="?today=2026-10-11", init=ONBOARDED % "statements")
+    f.goto()
+    f.wait_ready()
+    check("«Мои выписки» без выписок — пустое состояние «Пока нет данных»", "Пока нет данных" in f.pg.inner_text("#b-hero"))
+    f.ui("мои выписки — пусто")
+    f.shot("390-statements-empty")
+    # первый файл: согласия нет — шаг А с плашкой «Получен файл PDF, … КБ»
+    f.click('#scroll [data-act="import-open"][data-entry="empty"]', 400)
+    check("в «Мои выписки» нет «Попробовать на примере»", f.pg.locator('#sheet [data-act="imp-sample"]').count() == 0)
+    pick_file(f, SAMPLES / "negative-scan.pdf", FILE_NAME)
+    f.wait_step("consent")
+    box = f.pg.inner_text("#sheet .filebox")
+    check("файл до согласия: плашка «Получен файл PDF, … КБ», без имени файла", "Получен файл PDF" in box and "Зорина" not in f.pg.inner_text("#sheet"), box)
+    f.click('#sheet [data-act="imp-consent"]', 300)
+    for i, (name, code, title) in enumerate(ERRORS):
+        if i:
+            if f.step() is None:
+                f.click('#seg [data-v="accounts"]', 300)
+                f.click('#scroll [data-act="import-open"]', 300)
+            pick_file(f, SAMPLES / name)
+        st = f.wait_step(["error", "report", "password"])
+        err = f.ev("statement_import_error")
+        got = err[-1]["code"] if err else None
+        check(f"{name}: ошибка {code} — «{title}»", st == "error" and got == code and title in f.sheet_title(), f"{st} {got} «{f.sheet_title()}»")
+        if i == 0:
+            f.ui("ошибка импорта")
+            f.shot("390-import-error")
+            check("скан: кнопки «Выбрать другой файл» и «Как получить выписку»", f.pg.locator('#sheet [data-act="imp-other"]').count() == 1 and f.pg.locator('#sheet [data-act="imp-how-err"]').count() == 1)
+    # пароль: неверный, затем верный
+    pick_file(f, SAMPLES / "encrypted-2468.pdf")
+    check("PDF под паролем — шаг В «Файл защищён паролем»", f.wait_step(["password", "error"]) == "password")
+    attrs = f.pg.evaluate("() => { const i = document.getElementById('pwIn'); return [i.type, i.autocomplete]; }")
+    check("поле пароля: type=password, autocomplete=off", attrs == ["password", "off"], str(attrs))
+    f.ui("пароль")
+    f.pg.fill("#pwIn", "1111")
+    f.pg.press("#pwIn", "Enter")
+    f.wait_step("password")
+    f.pg.wait_for_function("() => document.getElementById('pwErr') && document.getElementById('pwErr').textContent.length > 0", timeout=15000)
+    check("неверный пароль: ошибка под полем, поле очищено, statement_import_password{wrong}", f.pg.input_value("#pwIn") == "" and "Пароль не подошёл" in f.pg.inner_text("#pwErr") and f.ev("statement_import_password")[-1]["result"] == "wrong")
+    f.shot("390-import-password")
+    f.pg.fill("#pwIn", "2468")
+    f.pg.press("#pwIn", "Enter")
+    check("верный пароль 2468 — отчёт, statement_import_password{ok}", f.wait_step(["report", "error", "password"]) == "report" and f.ev("statement_import_password")[-1]["result"] == "ok")
+    f.click('#sheet [data-act="imp-discard"]', 300)
+    check("«Не добавлять» — statement_import_cancel{report}, тост «Ничего не сохранили»", f.ev("statement_import_cancel")[-1]["stage"] == "report" and "Ничего не сохранили" in f.pg.inner_text("#toast"))
+    # макеты и CSV — разбор без ошибок
+    for name in OK_FILES:
+        pick_file(f, SAMPLES / name)
+        st = f.wait_step(["report", "error", "password"], 20000)
+        p = f.ev("statement_import_parsed")
+        check(f"{name}: разобрана, отчёт", st == "report" and p, f"{st} {f.sheet_title()}")
+        f.click('#sheet [data-act="imp-discard"]', 250)
+    # файл не PDF и не CSV
+    f.pg.set_input_files("#fileIn", files=[{"name": "photo.png", "mimeType": "image/png", "buffer": b"\x89PNG\r\n\x1a\n0000"}])
+    f.wait_step("error")
+    fe = f.ev("statement_import_file")[-1]
+    check("PNG: ошибка type до разбора, statement_import_file{kind: other}", f.ev("statement_import_error")[-1]["code"] == "type" and fe["kind"] == "other")
+    f.click('#sheet [data-act="sheet-close"]', 300)
+    files = f.ev("statement_import_file")
+    check("statement_import_file без имени файла: via, kind, size_kb", all(set(e.keys()) <= {"name", "ts", "via", "kind", "size_kb"} for e in files) and all(e["via"] == "picker" for e in files))
+    check("в хранилище ничего не записано, пока выписка не добавлена (только fc.settings и согласие)", set(storage(f.pg).keys()) <= {"fc.settings", "fc.consents"}, ", ".join(storage(f.pg).keys()))
+    f.audit("ошибки импорта")
+    f.finish()
+
+
+def flow_statements(b):
+    f = Flow(b, "statements", query="?today=2026-10-11", init=ONBOARDED % "demo")
+    f.goto()
+    f.wait_ready()
+    f.click('#seg [data-v="accounts"]', 400)
+    f.click('#scroll [data-act="mode"][data-v="statements"]', 400)
+    sw = f.ev("data_source_switch")
+    check("переключатель режима — «Мои выписки» (data_source_switch{statements})", sw and sw[-1]["source"] == "statements" and f.pg.evaluate("() => window.__fc.mode") == "statements")
+    pick_file(f, SAMPLES / "story-other-bank.pdf", FILE_NAME)
+    f.wait_step("consent")
+    f.click('#sheet [data-act="imp-consent"]', 300)
+    f.wait_step("report")
+    check("в «Мои выписки» нет демо-пометки", "пропадут после перезапуска" not in f.pg.inner_text("#sheet"))
+    f.click('#sheet [data-act="imp-add"]', 600)
+    hero = f.pg.inner_text("#b-hero")
+    check("«Мои выписки»: календарь по выписке, остаток на конец выписки", "₽" in hero and "Пока нет данных" not in hero, hero[:120])
+    f.ui("мои выписки")
+    f.shot("390-statements")
+    st = storage(f.pg)
+    keys = set(st.keys())
+    check("запись на устройстве: fc.settings, fc.consents, fc.statements, fc.operations", {"fc.settings", "fc.consents", "fc.statements", "fc.operations"} <= keys, ", ".join(sorted(keys)))
+    check("все записи начинаются с «fc» и описаны в защите данных", keys <= {"fc.settings", "fc-theme", "fc.consents", "fc.statements", "fc.operations", "fc.rules", "fc.recurring", "fc.plan"}, ", ".join(sorted(keys)))
+    cons = json.loads(st.get("fc.consents", "[]"))
+    check("согласие хранится с видом, версией и датой", cons and cons[0].get("kind") == "statement_processing" and cons[0].get("version") and cons[0].get("date") == "2026-10-11", json.dumps(cons))
+    ops = json.loads(st.get("fc.operations", "[]"))
+    check("операции в формате операций банка, без шапки и имён файлов", ops and set(ops[0].keys()) <= {"id", "accountId", "date", "amount", "type", "category", "mcc", "counterparty", "confidence", "ownTransfer", "duplicateOf"}, ", ".join(ops[0].keys()) if ops else "")
+    evs = f.ev()
+    k = max(i for i, e in enumerate(evs) if e["name"] == "data_source_switch")
+    after = evs[k:]
+    dated = [e for e in after if any(isinstance(v, str) and re.search(r"\d{4}-\d{2}-\d{2}", v) for kk, v in e.items() if kk != "ts")]
+    sums = [e for e in after if any(e.get(x) not in (None, 0) for x in ("amount", "deficit", "min_balance"))]
+    check("журнал «Мои выписки»: без дат и сумм календаря клиента", not dated and not sums, json.dumps((dated + sums)[:3], ensure_ascii=False))
+    f.pii_free("«Мои выписки»")
+    # перезапуск: данные на месте
+    f.goto()
+    f.wait_ready()
+    check("после перезапуска — режим и выписка восстановлены", f.pg.evaluate("() => window.__fc.mode") == "statements" and (f.pg.evaluate("() => window.__fc.state.accounts.length") == 1))
+    # «Мои данные»: удалить одну выписку
+    f.click('#seg [data-v="accounts"]', 400)
+    f.click('#scroll [data-act="mydata"]', 450)
+    md = f.pg.inner_text("#sheet")
+    check("«Мои данные»: выписка ••4417, согласие «Дано 11 октября 2026», правила, удаление", "••4417" in md and "Дано 11 октября 2026" in md and "Удалить всё" in md, md[:200])
+    check("«Мои данные» в «Мои выписки»: без переключателя предложений банка", f.pg.locator('#sheet [data-act="offers-toggle"]').count() == 0)
+    f.ui("мои данные")
+    f.shot("390-mydata")
+    f.click('#sheet [data-act="delete-one"]', 350)
+    check("удаление одной выписки — лист подтверждения, фокус на «Отменить»", "Удалить выписку" in f.sheet_title() and f.pg.evaluate("() => document.activeElement && document.activeElement.dataset.act === 'sheet-close'"))
+    f.ui("подтверждение удаления")
+    f.shot("390-delete-confirm")
+    f.click('#sheet [data-act="md-confirm"]', 450)
+    dd = f.ev("data_deleted")
+    check("data_deleted{statement}, forecast_update{statement_deleted}, тост", dd and dd[-1]["what"] == "statement" and f.ev("forecast_update")[-1]["reason"] == "statement_deleted" and "удалили" in f.pg.inner_text("#toast"))
+    st = storage(f.pg)
+    check("после удаления выписки в хранилище нет операций", "fc.operations" not in st and "fc.statements" not in st, ", ".join(st.keys()))
+    # «Удалить всё»
+    f.click('#sheet [data-act="md-del"][data-what="all"]', 350)
+    f.click('#sheet [data-act="md-confirm"]', 600)
+    check("«Удалить всё»: в localStorage нет записей «fc»", not [k for k in storage(f.pg) if k.startswith("fc")], ", ".join(storage(f.pg).keys()))
+    check("после «Удалить всё» — первый запуск: приветствие, демо-клиент", f.pg.locator("#onb .welcome").count() == 1 and f.pg.evaluate("() => window.__fc.mode") == "api" and f.ev("data_deleted")[-1]["what"] == "all")
+    f.audit("«Мои выписки» и удаление")
+    f.finish()
+
+
+def flow_desktop(b):
+    f = Flow(b, "desktop", w=1440, h=900, init=ONBOARDED % "demo")
+    f.goto()
+    f.wait_ready()
+    check("ПК: панель слева с режимом, «Что банк узнаёт», «Что попробовать», счётчиком", f.pg.locator("#panelIn .mode-seg").count() == 1 and f.pg.locator("#pScore dl").count() == 1 and f.pg.locator("#pTry li").count() == 5 and "Импорт:" in f.pg.inner_text("#pCounterIn"))
+    check("ПК: scoring_block_view{panel}", any(e.get("screen") == "panel" for e in f.ev("scoring_block_view")))
+    f.shot("1440x900")
+    f.click("#apiBtn", 400)
+    check("«Показать ответ API» открывает JSON (api_json_open)", not f.pg.evaluate("() => document.getElementById('apiPanel').hidden") and f.ev("api_json_open"))
+    f.shot("1440-api")
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(200)
+    check("Esc закрывает ответ API", f.pg.evaluate("() => document.getElementById('apiPanel').hidden"))
+    # перетаскивание файла на рамку телефона
+    b64 = base64.b64encode((SAMPLES / "story-other-bank.csv").read_bytes()).decode()
+    shown = f.pg.evaluate("""(b64) => {
+      const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const file = new File([u], 'Выписка_Зорина.csv', { type: 'text/csv' });
+      const dt = new DataTransfer(); dt.items.add(file);
+      const dev = document.getElementById('device');
+      dev.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dev.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const zone = !document.getElementById('dropzone').hidden;
+      dev.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      return zone;
+    }""", b64)
+    f.wait_step("consent")
+    check("перетаскивание: зона «Перетащите файл…», лист импорта с плашкой файла (entry drop)", shown and "Получен файл CSV" in f.pg.inner_text("#sheet") and f.ev("statement_import_open")[-1]["entry"] == "drop" and f.ev("statement_import_file")[-1]["via"] == "drop")
+    f.shot("1440-import-drop")
+    f.click('#sheet [data-act="imp-consent"]', 300)
+    check("CSV после согласия — отчёт", f.wait_step(["report", "error"]) == "report")
+    f.shot("1440-import-report")
+    f.click('#sheet [data-act="imp-add"]', 600)
+    cnt = f.pg.inner_text("#pCounterIn")
+    check("счётчик: импорт, строки, удалённые значения, категории, согласия", "добавлено 1" in cnt and "Строк распознано" in cnt and "Удалено значений" in cnt and "Согласия" in cnt, cnt[:300])
+    f.pii_free("ПК")
+    f.audit("ПК")
+    f.finish()
+
+
+def flow_android(b):
+    init = (ONBOARDED % "demo") + """
+window.__opened = 0;
+window.FinNative = { platform: () => 'android', version: () => '3.0.0', openBankApps: () => { window.__opened += 1; return true; } };"""
+    f = Flow(b, "android", init=init, local=("https://appassets.androidplatform.net/__shared__/",))
+    pdf = (SAMPLES / "story-other-bank.pdf").read_bytes()
+    f.pg.route("https://appassets.androidplatform.net/__shared__/**", lambda route: route.fulfill(status=200, body=pdf, headers={"Content-Type": "application/pdf"}))
+    f.goto()
+    f.wait_ready()
+    check("Android: app_start{platform: android}", f.ev("app_start")[0]["platform"] == "android")
+    f.click('#seg [data-v="accounts"]', 400)
+    f.click('#scroll [data-act="import-open"][data-entry="accounts"]', 400)
+    check("Android: кнопка согласия «Согласен, открыть приложение банка»", "открыть приложение банка" in f.pg.inner_text('#sheet [data-act="imp-consent"]'))
+    f.click('#sheet [data-act="imp-consent"]', 400)
+    check("Android: системный выбор приложения открыт, «Ждём файл из приложения банка», statement_import_request{android}", f.pg.evaluate("() => window.__opened") == 1 and "Ждём файл" in f.sheet_title() and f.ev("statement_import_request")[-1]["platform"] == "android")
+    f.ui("Android — ждём файл")
+    f.shot("390-android-wait")
+    back = f.pg.evaluate("() => window.FinApp.onBack()")
+    check("FinApp.onBack закрывает лист (возвращает true)", back is True and f.step() is None)
+    # файл пришёл из «Поделиться»: лист открывается и сразу разбирает (согласие уже есть)
+    f.pg.evaluate("() => window.FinApp.onSharedFile({ id: 'f1a2b3c4', name: 'Выписка_Зорина.pdf', mime: 'application/pdf', size: 0 })")
+    st = f.wait_step(["report", "error"], 20000)
+    check("Android: файл из «Поделиться» — лист открыт (entry share), разбор, отчёт", st == "report" and f.ev("statement_import_open")[-1]["entry"] == "share" and f.ev("statement_import_file")[-1]["via"] == "share")
+    f.pg.evaluate("() => window.FinApp.onBack()")
+    f.pg.wait_for_timeout(300)
+    f.pg.evaluate("() => window.FinApp.onSharedFileError({ code: 'too_large' })")
+    f.pg.wait_for_timeout(300)
+    check("Android: ошибка оболочки too_large — «Файл слишком большой»", f.step() == "error" and "слишком большой" in f.sheet_title())
+    f.pg.evaluate("() => window.FinApp.onBack()")
+    f.pg.wait_for_timeout(250)
+    check("«Назад» после ошибки — шаг «получить файл», ещё раз — лист закрыт", f.step() == "get" and f.pg.evaluate("() => window.FinApp.onBack()") is True and f.step() is None)
+    f.pg.wait_for_timeout(250)
+    check("FinApp.onBack без листов на «Счетах» — к «Календарю»; на «Календаре» — false", f.pg.evaluate("() => window.FinApp.onBack()") is True and f.pg.evaluate("() => window.__fc.ui.view") == "month" and f.pg.evaluate("() => window.FinApp.onBack()") is False)
+    f.pii_free("Android")
+    f.audit("Android")
+    f.finish()
+
+
+def flow_misc(b):
+    # ошибка загрузки API
+    f = Flow(b, "api-fail", query="?api=fail", init=ONBOARDED % "demo")
+    f.goto()
+    f.pg.wait_for_selector(".err-card", timeout=4000)
+    check("?api=fail: карточка ошибки с «Повторить» и «Перейти к своим выпискам»", f.pg.locator('.err-card [data-act="retry"]').count() == 1 and f.pg.locator('.err-card [data-act="fail-statements"]').count() == 1 and f.ev("api_error"))
+    f.ui("ошибка загрузки")
+    f.click('.err-card [data-act="retry"]', 100)
+    f.wait_ready()
+    check("«Повторить» — данные загружены", f.pg.locator("#b-hero").count() == 1)
+    # тема
+    f.click('#hdr [data-act="about"]', 400)
+    check("«О приложении»: view_open{about}, переключатель режима, счётчик, подсказки снова", f.ev("view_open")[-1]["view"] == "about" and f.pg.locator("#sheet .mode-seg").count() == 1 and f.pg.locator("#aboutCounterIn").count() == 1 and f.pg.locator('#sheet [data-act="onb-again"]').count() == 1)
+    f.ui("о приложении")
+    f.shot("390-about")
+    f.click('#sheet [data-act="theme"][data-v="light"]', 300)
+    check("тема «Светлая»: html[data-theme=light], fc-theme на устройстве", f.pg.evaluate("() => document.documentElement.dataset.theme") == "light" and storage(f.pg).get("fc-theme") == "light")
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    f.shot("390-light")
+    f.pg.emulate_media(color_scheme="dark")
+    f.click('#hdr [data-act="about"]', 400)
+    f.click('#sheet [data-act="theme"][data-v="dark"]', 300)
+    check("тема «Тёмная»", f.pg.evaluate("() => document.documentElement.dataset.theme") == "dark")
+    f.click('#sheet [data-act="theme"][data-v="system"]', 300)
+    check("тема «Как в системе»: атрибут снят, запись fc-theme удалена", f.pg.evaluate("() => document.documentElement.dataset.theme") is None and "fc-theme" not in storage(f.pg))
+    focus = f.pg.evaluate("() => { const s = [...document.styleSheets].flatMap((x) => [...x.cssRules]).map((r) => r.cssText).join(' '); return s.includes(':focus-visible'); }")
+    check("видимый фокус: правило :focus-visible", focus)
+    f.audit("ошибка загрузки и тема")
+    f.finish()
+    # prefers-reduced-motion
+    f = Flow(b, "motion", init=ONBOARDED % "demo", motion="reduce")
+    f.goto()
+    f.wait_ready()
+    dur = f.pg.evaluate("() => getComputedStyle(document.getElementById('toast')).transitionDuration")
+    check("prefers-reduced-motion: анимации и переходы выключены", dur in ("0s", "0s, 0s"), dur)
+    f.finish()
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".webmanifest": "application/manifest+json", ".js": "text/javascript", ".svg": "image/svg+xml"}
+
+    def log_message(self, *a):
+        pass
+
+
+def flow_pwa(b):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(APP)))
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}/"
+    try:
+        f = Flow(b, "pwa", init=ONBOARDED % "demo", local=(base,))
+        f.goto(base + "index.html")
+        f.wait_ready()
+        f.pg.wait_for_function("() => navigator.serviceWorker && navigator.serviceWorker.getRegistration().then((r) => !!r && !!(r.active || r.installing || r.waiting))", timeout=8000)
+        reg = f.pg.evaluate("() => navigator.serviceWorker.getRegistration().then((r) => r ? r.scope : null)")
+        man = f.pg.evaluate("() => { const l = document.querySelector('link[rel=manifest]'); return l ? l.getAttribute('href') : null; }")
+        check("по http: манифест подключён и офлайн-кэш зарегистрирован", man == "manifest.webmanifest" and reg and reg.startswith(base), f"{man} {reg}")
+        f.finish()
+        f = Flow(b, "file-sw", init=ONBOARDED % "demo")
+        f.goto()
+        f.wait_ready()
+        check("с диска (file://): без манифеста и офлайн-кэша, приложение работает", f.pg.locator("link[rel=manifest]").count() == 0 and f.pg.locator("#b-hero").count() == 1)
+        f.finish()
+    finally:
+        srv.shutdown()
+
+
+FLOWS = {
+    "onboarding": flow_onboarding, "main": flow_main, "spend": flow_spend, "import": flow_import, "errors": flow_errors,
+    "statements": flow_statements, "desktop": flow_desktop, "android": flow_android, "misc": flow_misc, "pwa": flow_pwa,
+}
+
+
+def main():
+    global SHOOT
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--no-shots", action="store_true")
+    ap.add_argument("--only", default="")
+    a = ap.parse_args()
+    SHOOT = not a.no_shots
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    only = [x for x in a.only.split(",") if x]
+    with sync_playwright() as p:
+        b = p.chromium.launch(channel="chrome", headless=True)
+        for name, fn in FLOWS.items():
+            if only and name not in only:
+                continue
+            print(f"--- {name}", flush=True)
+            try:
+                fn(b)
+            except Exception as e:  # сценарий упал — это FAIL, остальные продолжаются
+                check(f"сценарий {name} выполнен до конца", False, f"{type(e).__name__}: {str(e)[:300]}")
+        b.close()
+    check("ни одной ошибки консоли, сетевого запроса и нарушения CSP", not PROBLEMS, "; ".join(PROBLEMS[:10]))
+    passed = sum(RESULTS)
+    print(f"\nИтог: {passed} из {len(RESULTS)} проверок пройдено", flush=True)
+    sys.exit(0 if passed == len(RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

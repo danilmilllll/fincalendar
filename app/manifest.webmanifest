@@ -1,0 +1,19 @@
+{
+  "name": "Финкалендарь",
+  "short_name": "Финкалендарь",
+  "description": "Календарь денежных событий: поступления, обязательные платежи и прогноз остатка по дням. Работает без интернета.",
+  "lang": "ru",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#06154D",
+  "theme_color": "#0B2380",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icons/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

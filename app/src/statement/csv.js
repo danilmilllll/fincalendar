@@ -6,7 +6,7 @@
 
 import { cleanText, foldText, parseAmount, parseDateCell, parseTimeCell } from './text.js';
 import { headerRole, columnsFromCells } from './columns.js';
-import { TOTAL_LINE_RE, NO_OPS_RE } from './rows.js';
+import { TOTAL_LINE_RE, DATED_TOTAL_RE, NO_OPS_RE } from './rows.js';
 
 // Windows-1251, байты 0x80–0xBF; 0xC0–0xFF — «А»…«я» подряд
 const CP1251_HIGH = 'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u0098™љ›њќћџ\u00a0ЎўЈ¤Ґ¦§Ё©Є«¬\u00ad®Ї°±Ііґµ¶·ё№є»јЅѕї';
@@ -87,8 +87,10 @@ function parseWith(text, delim, maxRows) {
 export function parseCsv(text) {
   const src = String(text ?? '').replace(/^\ufeff/, '');
   let best = { delim: ';', score: -1 };
+  // разделитель — по первым 64 КБ: этого хватает на 60 строк, а огромный файл без переводов строк не читается четыре раза
+  const head = src.length > 65536 ? src.slice(0, 65536) : src;
   for (const delim of [';', '\t', ',', '|']) {
-    const sample = parseWith(src, delim, 60).filter((r) => r.some((c) => c.trim()));
+    const sample = parseWith(head, delim, 60).filter((r) => r.some((c) => c.trim()));
     const counts = new Map();
     for (const r of sample) if (r.length >= 2) counts.set(r.length, (counts.get(r.length) || 0) + 1);
     let mode = 0;
@@ -106,8 +108,10 @@ const FAILED_STATUS = /^(failed|declined|rejected|error|canceled|cancelled|от�
 /**
  * Таблица CSV → { header, columns, rows, skipped, totals, metaLines, noOps } или null (шапки нет).
  * Формат строк — как у PDF-разбора (rows.js), чтобы дальше всё шло одним путём.
+ * opts.maxRows — разбор останавливается, когда операций стало больше предела (импорт ответит too_large).
  */
-export function csvToRows(table) {
+export function csvToRows(table, opts) {
+  const maxRows = (opts && opts.maxRows) || Infinity;
   const rows = table.rows;
   let hIdx = -1;
   let cols = null;
@@ -137,7 +141,8 @@ export function csvToRows(table) {
     const cells = {};
     r.forEach((c, k) => { const role = roleAt.get(k); if (role && c) (cells[role] = cells[role] || []).push(c); });
     const one = (role) => (cells[role] ? cells[role][0] : '');
-    if (TOTAL_LINE_RE.test(firstCell) && !parseDateCell(one('date'))) {
+    // «Итого» в первой ячейке или «05.10.2026;Итого за день;…» — строка итогов, не операция
+    if ((TOTAL_LINE_RE.test(firstCell) && !parseDateCell(one('date'))) || DATED_TOTAL_RE.test(foldText(one('description')))) {
       const amounts = {};
       for (const role of ['amount', 'income', 'expense', 'balance']) if (cells[role]) amounts[role] = cells[role].map(parseAmount).filter(Boolean);
       totals.push({ line: { page: 1, y: i, h: 1, text }, a: { amounts, texts: {}, dates: {} } });
@@ -164,7 +169,8 @@ export function csvToRows(table) {
       continue;
     }
     out.push(row);
+    if (out.length > maxRows) break;
   }
-  const noOps = rows.some((r) => NO_OPS_RE.test(foldText(r.join(' '))));
+  const noOps = out.length ? false : rows.some((r) => NO_OPS_RE.test(foldText(r.join(' '))));
   return { header: { index: hIdx, columns: cols }, columns: cols, rows: out, skipped, totals, metaLines, trailingLines: [], noOps, dateGroups: false };
 }

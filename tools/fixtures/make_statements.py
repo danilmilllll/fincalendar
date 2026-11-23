@@ -354,17 +354,20 @@ def esc(s):
     return str(s).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
 
-def print_html(html, pdf_path):
+def print_html(html, pdf_path, header=''):
+    """HTML → PDF печатью в Chrome (playwright page.pdf): шапка таблицы повторяется на каждой странице,
+    внизу — «Страница N из M»; header — текст верхнего колонтитула на каждой странице."""
     from playwright.sync_api import sync_playwright
     tmp = pdf_path.with_suffix('.tmp.html')
     tmp.write_text(html, encoding='utf-8')
+    head = f'<div style="font-size:7pt;width:100%;text-align:center;color:#555">{esc(header)}</div>' if header else '<div></div>'
     try:
         with sync_playwright() as pw:
             b = pw.chromium.launch(channel='chrome')
             pg = b.new_page()
             pg.goto(tmp.resolve().as_uri())
             pg.pdf(path=str(pdf_path), format='A4', print_background=True, prefer_css_page_size=True, display_header_footer=True,
-                   header_template='<div></div>',
+                   header_template=head,
                    footer_template='<div style="font-size:7pt;width:100%;text-align:center;color:#555">Страница <span class="pageNumber"></span> из <span class="totalPages"></span></div>')
             b.close()
     finally:

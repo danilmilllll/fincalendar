@@ -1,25 +1,38 @@
 import {
-  buildContext, initialState, settingsOf, offers, monthView, monthEvents, dayInfo, yearRows, forecast,
-  scoringSignals, auditCareful, shownPayload, acceptOffer, cancelOffer, hideOffer, restoreOffer,
-  balanceOn, minBetween, workingDays, advance, payDate, monthKey, monthParts, monthDays, shiftMonth,
-  weekday, daysInMonth, addDays, isOffDay, spendCharacter, RULES,
+  RULES, buildContext, buildStatementsContext, initialState, settingsOf, offers, monthView, monthEvents, dayInfo, yearRows,
+  scoringSignals, auditCareful, auditEvents, shownPayload, acceptOffer, cancelOffer, hideOffer, restoreOffer, forecast,
+  balanceOn, minBetween, workingDays, advance, payDate, monthKey, monthParts, monthDays, shiftMonth, addDays, diffDays,
+  weekday, daysInMonth, isOffDay, inCalendar, spendCharacter, verdict, spendView, spendOps, categoryOps, categoryInfo,
+  ruleAllowed, ruleScope, withCategoryRule, regularView, foundList, setRecurringStatus, planImport, addStatement,
+  removeStatement, removeAllStatements, storedRecords, restoreRecords, STORE_KEYS, bankOffersAllowed, basisOf, avgDaily, statementHistory,
+  recurringIdFor, BANK_NAME_ID, ymd,
 } from './model.js';
+import { CATEGORIES, categoryById, categorize, foldForMatch, isOwnTransfer } from './categories.js';
+import { importStatement, LOW_CONFIDENCE } from './statement/index.js';
+import { platform, hasNative, openBankApps, readPickedFile, installBridge, FILE_ACCEPT, SHELL_ORIGIN } from './bridge.js';
 
 // =====================================================================
-// Финкалендарь — рендер и события интерфейса (DOM). Модель — app/src/model.js (чистые функции).
-// Сборка app/build.mjs склеивает модули и этот файл в один <script type="module"> в app/index.html.
-// Порядок: тексты и форматирование → журнал событий → загрузка «из API» → экраны «Месяц», «Год»,
-// «Предложения» → листы (день, оффер, добавление, настройки, «О демо», ответ API) → левая панель → обработчики.
+// Финкалендарь — интерфейс MVP v3 (DOM). Модель — app/src/model.js и app/src/categories.js (чистые функции),
+// разбор выписок — app/src/statement/, связь с Android-оболочкой — app/src/bridge.js.
+// Экраны и правила — docs/ux/mvp-v3-spec.md, тексты — app/copy.md, хранение — docs/analytics/data-protection.md, §3.
+// Порядок: тексты и форматирование → журнал событий → состояние и хранение → загрузка → шапка и вкладки →
+// «Календарь» (блоки 1–6) → «Траты» → «Предложения» → «Счета» → листы → импорт выписки → «Мои данные» →
+// первый запуск → левая панель → действия и старт.
+// Все строки из выписок и данных попадают в разметку только через esc().
 // =====================================================================
 
 const $ = (id) => document.getElementById(id);
 const COPY = JSON.parse($('copy-ru').textContent);
-const NB = '\u00A0';
-const DEBUG = /[?&]debug=1(&|$)/.test(location.search);
-const FAIL_API = /[?&]api=fail(&|$)/.test(location.search);
+const NB = ' ';
+const QS = new URLSearchParams(location.search);
+const DEBUG = QS.get('debug') === '1';
+const FAIL_API = QS.get('api') === 'fail';
 const EV = (window.__fcEvents = window.__fcEvents || []);
 window.__fcMissing = [];
 const isDesktop = () => matchMedia('(min-width: 861px)').matches;
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const PLATFORM = platform();
+const NATIVE = hasNative();
 
 // ---------------------------------------------------------------------
 // Тексты (app/copy.md) и форматирование чисел и дат
@@ -40,7 +53,7 @@ function fill(tpl, p = {}, key = '') {
       return String(p[k]);
     })
     .replace(/отпускные придёт/g, 'отпускные придут') // согласование по числу (copy.md, 17.1)
-    .replace(/ +—/g, `${NB}—`); // перед тире — неразрывный пробел и в подставленных значениях (copy.md, раздел 0; C-41)
+    .replace(/ +—/g, `${NB}—`); // перед тире — неразрывный пробел и в подставленных значениях (copy.md, раздел 0)
 }
 /** Текст по ключу copy.md; edit — правка шаблона до подстановки (например, убрать хвост без даты). */
 function t(key, p, edit) {
@@ -49,29 +62,44 @@ function t(key, p, edit) {
   if (edit) s = edit(s);
   return fill(s, p, key);
 }
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** Текст для HTML (с экранированием). */
 const te = (key, p, edit) => esc(t(key, p, edit));
 /** Варианты текста через « / » (aria-label дня); ненайденный ключ попадает в window.__fcMissing, как у t(). */
 const alts = (key) => { if (COPY.t[key] == null) window.__fcMissing.push(key); return (COPY.t[key] || '').split(' / '); };
+/**
+ * Текст с выделенными значениями: параметры из marks подставляются в <b> (сумма нехватки красным в выводе, 4.1.1).
+ * Знак ₽ после значения входит в выделение. Всё остальное экранируется.
+ */
+function teMark(key, p, marks, edit) {
+  const tok = {};
+  const q = { ...p };
+  marks.forEach((k, i) => { tok[k] = `\u0001${i}\u0001`; q[k] = tok[k]; });
+  let html = te(key, q, edit);
+  marks.forEach((k) => { html = html.replace(new RegExp(`${tok[k]}(${NB}₽)?`), (_, r) => `<b>${esc(p[k])}${r || ''}</b>`); });
+  return html;
+}
 
 const NF = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
-const num = (n) => NF.format(Math.abs(Math.round(n))).replace(/[\u202F ]/g, NB);
+const num = (n) => NF.format(Math.abs(Math.round(n))).replace(/[  ]/g, NB);
 const sgn = (n) => (Math.round(n) < 0 ? '−' : '') + num(n);
 const rub = (n) => `${sgn(n)}${NB}₽`;
 const srub = (n) => `${Math.round(n) > 0 ? '+' : Math.round(n) < 0 ? '−' : ''}${num(n)}${NB}₽`;
 const pctOf = (rate) => String(Math.round(rate * 100));
 const MON = COPY.months, WD = COPY.weekdays, NAMES = COPY.names, PAY = COPY.payouts, CH = COPY.chars;
-let YEAR = 2026;
+const API_JSON = JSON.parse($('bank-api').textContent);
+const CAL_JSON = JSON.parse($('calendar-2026').textContent);
+const YEAR = CAL_JSON.year;
 const mon = (date) => MON[+date.slice(5, 7) - 1];
+const monOf = (mk) => mon(`${mk}-01`);
 /** «1 ноября»; год — только если он не 2026: «10 января 2027». */
 const fdate = (date) => `${+date.slice(8, 10)}${NB}${mon(date).gen}${+date.slice(0, 4) !== YEAR ? ` ${date.slice(0, 4)}` : ''}`;
+const fullDate = (date) => `${+date.slice(8, 10)}${NB}${mon(date).gen} ${date.slice(0, 4)}`;
 const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const nameOf = (id) => NAMES[id] || { name: id, lc: id, acc: id };
 const payw = (kind) => PAY[kind] || { cap: 'Поступление', nom: 'поступление', gen: 'поступления' };
-/** Конец окна лимита трат: день выплаты, а если выплаты в горизонте нет — 31 декабря (последний день прогноза). */
+/** Конец окна лимита трат: день выплаты, а если выплаты в горизонте нет — последний день прогноза. */
 const cutTill = (o) => o.payday || o.until;
-/** «до зарплаты» / «до 31 декабря» — для текстов лимита трат. */
 const cutGen = (o) => (o.payday ? payw(o.payout).gen : fdate(o.until));
 /** Лимит трат с завтрашнего дня или с более поздней даты (окно после предыдущего минуса, C-36): тогда текст называет начало. */
 const cutKey = (o, key) => (o.fromTomorrow === false ? `${key}_from` : key);
@@ -82,13 +110,44 @@ function wdList(wds) {
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} и ${parts[parts.length - 1]}`;
 }
 const half = (h) => (h === 'after_salary' ? 'после зарплаты' : 'после аванса'); // {half}, copy.md раздел 0
+/** Размер файла для плашки «Файл PDF, 240 КБ»: имя файла не показываем нигде (П-2). */
+function fsize(bytes) {
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1).replace('.', ',')}${NB}МБ`;
+  return `${num(Math.max(1, Math.round(bytes / 1024)))}${NB}КБ`;
+}
+const kindName = (kind) => (kind === 'pdf' ? 'PDF' : kind === 'csv' ? 'CSV' : '');
+const catName = (id) => (COPY.t[`cat.name.${id}`] != null ? COPY.t[`cat.name.${id}`] : (categoryById(id) || { name: id }).name);
+const catColor = (id) => (categoryById(id) || { color: '#9AA8D6' }).color;
+const ICON = {
+  chev: '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.4-7.5 9.5-4.4-1.1-7.5-4.9-7.5-9.5V6z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5v.5"/></svg>',
+};
 
 // ---------------------------------------------------------------------
-// Журнал событий для метрик: window.__fcEvents (docs/04-demo-spec.md, 9.13)
+// Журнал событий для метрик: window.__fcEvents (docs/ux/mvp-v3-spec.md, раздел 7).
+// Только коды, счётчики, флаги и даты прогноза демо-клиента; без текстов операций и имён файлов (7.4).
 // ---------------------------------------------------------------------
 let counterTimer = 0;
+const DATE_ANY = /\d{4}-\d{2}-\d{2}/;
+const DATE_ALL = /\d{4}-\d{2}-\d{2}/g;
+const NO_SUMS = new Set(['amount', 'deficit', 'min_balance']);
+/** «Мои выписки»: в журнале нет дат и сумм календаря клиента — только коды и счётчики (7.4, П-9). */
+function scrub(params) {
+  if (MODE !== 'statements') return params;
+  const out = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (NO_SUMS.has(k) && typeof v === 'number') out[k] = null;
+    else if (typeof v === 'string' && DATE_ANY.test(v)) out[k] = /^\d{4}-\d{2}-\d{2}$/.test(v) ? null : v.replace(DATE_ALL, 'd');
+    else out[k] = v;
+  }
+  return out;
+}
 function track(name, params = {}) {
-  const e = { name, ts: new Date().toISOString(), ...params };
+  const e = { name, ts: new Date().toISOString(), ...scrub(params) };
   EV.push(e);
   if (DEBUG) console.log('[fc]', name, params);
   if (!counterTimer) counterTimer = setTimeout(() => { counterTimer = 0; updateCounters(); }, 30);
@@ -100,11 +159,14 @@ const gapWarned = new Set();
 let pendingGaps = [];
 function newScreen() { shownKeys = new Set(); }
 function queueShown(o, screen) { if (o && o.status === 'new') pendingShown.push([o, screen]); }
+/** gap_warning_shown — один раз на дату разрыва; при выписке в прогнозе суммы не пишутся (5.2, И-7). */
+function queueGap(n) { if (n) pendingGaps.push(n); }
 function flushShown() {
+  const basis = basisOf(S);
   for (const n of pendingGaps) {
     if (gapWarned.has(n.date)) continue;
     gapWarned.add(n.date);
-    track('gap_warning_shown', { date: n.date, deficit: n.deficit, cause: n.cause });
+    track('gap_warning_shown', { date: n.date, deficit: basis === 'bank_statement' ? null : n.deficit, cause: n.cause || 'spending', basis });
   }
   pendingGaps = [];
   const list = pendingShown;
@@ -113,39 +175,157 @@ function flushShown() {
     const k = `${screen}|${o.id}`;
     if (shownKeys.has(k)) continue;
     shownKeys.add(k);
-    track('offer_shown', shownPayload(o, screen));
+    track('offer_shown', shownPayload(o, screen, basis));
   }
 }
 function forgetShown(id) { for (const k of [...shownKeys]) if (k.endsWith(`|${id}`)) shownKeys.delete(k); }
 
 // ---------------------------------------------------------------------
-// Состояние: модель (S) и интерфейс (UI). Всё только в памяти.
+// Хранение на устройстве (docs/analytics/data-protection.md, §3). Все записи начинаются с «fc»:
+// «Удалить всё» удаляет их одним проходом. Демо-клиент хранит в памяти всё, кроме режима, темы и отметки
+// о подсказках; «Мои выписки» — выписки, правила, решения по регулярным событиям, согласия и fc.plan.
 // ---------------------------------------------------------------------
-let ctx = null, S = null, O = null;
-const UI = { view: 'month', month: null, filter: 'all', loading: true, failedOnce: false, foundDone: false, terms: {}, apiOpen: false, sheet: null, charForm: {}, pendingFocus: null, scoredPanel: false };
-const API_JSON = JSON.parse($('bank-api').textContent); // разбирается сразу, «приходит» после имитации запроса
-const CAL_JSON = JSON.parse($('calendar-2026').textContent);
-YEAR = CAL_JSON.year;
-const asOf = () => (ctx ? ctx.asOf : API_JSON.meta.as_of);
-const isManual = () => S && S.mode === 'manual';
+const store = {
+  get(k) { try { const v = localStorage.getItem(k); return v == null ? null : JSON.parse(v); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* хранилище недоступно или заполнено — данные только на сеанс */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* нечего удалять */ } },
+  wipe() {
+    try {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('fc')) keys.push(k); }
+      for (const k of keys) localStorage.removeItem(k);
+    } catch (e) { /* хранилище недоступно — в нём и нет записей */ }
+  },
+  keys() {
+    const out = [];
+    try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('fc')) out.push(k); } } catch (e) { /* нет хранилища */ }
+    return out;
+  },
+};
+const PLAN_KEY = 'fc.plan';
+const SETTINGS_KEY = STORE_KEYS.settings;
+const THEME_KEY = STORE_KEYS.theme;
+const CONSENT_VERSION = 1; // версия текстов согласий (docs/analytics/data-protection.md, §9)
 
-function recompute() { O = offers(S); }
-function changed(reason) {
-  recompute();
-  track('forecast_update', { min_balance: Math.round(O.fc.min.balance), min_date: O.fc.min.date, gap_date: O.fc.firstNegative, reason });
-  // новый прогноз — новое состояние экрана: видимые кредитные офферы пишутся в журнал заново (аудит «аккуратно», C-35)
-  for (const k of [...shownKeys]) if (/\|(limit|installment):/.test(k)) shownKeys.delete(k);
+/** «Сегодня» в «Мои выписки» — дата устройства (4.10); ?today=ГГГГ-ММ-ДД — только для проверок. */
+function deviceToday() {
+  const q = QS.get('today');
+  if (q && /^\d{4}-\d{2}-\d{2}$/.test(q)) return q;
+  const d = new Date();
+  return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
+}
+const TODAY = deviceToday();
+
+function readSettings() {
+  const s = store.get(SETTINGS_KEY);
+  return { mode: s && s.mode === 'statements' ? 'statements' : 'demo', onboarded: !!(s && s.onboarded === true) };
+}
+const SETTINGS = readSettings();
+function saveSettings() { store.set(SETTINGS_KEY, { mode: MODE === 'statements' ? 'statements' : 'demo', onboarded: SETTINGS.onboarded }); }
+
+/** Согласия: вид, значение, версия текста, дата (без ФИО). offers — только у демо-клиента и только в памяти. */
+const CONSENT = { statement_processing: null, offers: null };
+(function readConsents() {
+  const list = store.get(STORE_KEYS.consents);
+  if (!Array.isArray(list)) return;
+  for (const c of list) {
+    if (c && c.kind === 'statement_processing' && c.value === true && typeof c.date === 'string') {
+      CONSENT.statement_processing = { value: true, version: Number(c.version) || CONSENT_VERSION, date: c.date, stored: true };
+    }
+  }
+})();
+const hasStatementConsent = () => !!(CONSENT.statement_processing && CONSENT.statement_processing.value);
+
+const okDate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+const okManual = (m) => m && typeof m.id === 'string' && typeof m.name === 'string' && m.name.length <= 40 && Number(m.amount) > 0
+  && Number.isInteger(m.day) && m.day >= 1 && m.day <= 31 && ['monthly', 'semi', 'once'].includes(m.freq) && /^\d{4}-\d{2}$/.test(m.month);
+/** Принятые варианты, платежи вручную и указанный остаток режима «Мои выписки» (fc.plan). */
+function planRecord(st) {
+  const products = (st.products || []).filter((p) => p.type === 'move' || p.type === 'cut');
+  const status = {};
+  for (const [k, v] of Object.entries(st.status || {})) if (v === 'accepted' || v === 'hidden') status[k] = v;
+  const balance = st.settings && Number.isFinite(st.settings.balance) ? st.settings.balance : null;
+  if (!products.length && !Object.keys(status).length && !(st.manual || []).length && balance == null) return null;
+  return { products, status, manual: st.manual || [], balance };
 }
 
 // ---------------------------------------------------------------------
-// Загрузка: имитация запроса к API банка (600–900 мс) со стеклянным скелетоном
+// Состояние: модели двух режимов (MS), активная (S), предложения (O) и интерфейс (UI)
+// ---------------------------------------------------------------------
+const ctx = buildContext(API_JSON, CAL_JSON);
+function statementsState() {
+  let st = initialState(buildStatementsContext(CAL_JSON, TODAY));
+  const data = {};
+  for (const k of [STORE_KEYS.statements, STORE_KEYS.operations, STORE_KEYS.recurring, STORE_KEYS.rules]) data[k] = store.get(k);
+  st = restoreRecords(st, data, TODAY);
+  const plan = store.get(PLAN_KEY);
+  if (plan && typeof plan === 'object') {
+    const status = {};
+    if (plan.status && typeof plan.status === 'object') for (const [k, v] of Object.entries(plan.status)) if (v === 'accepted' || v === 'hidden') status[k] = v;
+    st = {
+      ...st,
+      products: Array.isArray(plan.products) ? plan.products.filter((p) => p && typeof p.id === 'string' && (p.type === 'move' || p.type === 'cut') && okDate(p.date || p.from)) : [],
+      status,
+      manual: Array.isArray(plan.manual) ? plan.manual.filter(okManual) : [],
+      settings: Number.isFinite(plan.balance) ? { balance: plan.balance } : {},
+    };
+  }
+  return st;
+}
+const MS = { api: initialState(ctx, { offersConsent: null }), statements: statementsState() };
+let MODE = SETTINGS.mode === 'statements' ? 'statements' : 'api';
+let S = MS[MODE];
+let O = null;
+const UI = {
+  view: 'month', month: monthKey(S.ctx.asOf), sel: null, loading: false, failedOnce: false, terms: {}, apiOpen: false,
+  charForm: {}, theme: 'system', scoredPanel: false, consentAsked: false, regOpen: false, installEvt: null, loadTimer: 0,
+};
+const isStatements = () => MODE === 'statements';
+const modeCode = () => (isStatements() ? 'statements' : 'demo');
+const asOf = () => S.ctx.asOf;
+const curMonth = () => monthKey(S.ctx.asOf);
+function setS(next) { S = next; MS[MODE] = next; }
+
+/** Записать «Мои выписки» и согласие на разбор выписок; пустые записи удаляются (минимум данных на устройстве). */
+function persist() {
+  const st = MS.statements;
+  const recs = storedRecords(st);
+  for (const k of [STORE_KEYS.statements, STORE_KEYS.operations, STORE_KEYS.recurring, STORE_KEYS.rules]) {
+    if (recs[k] && recs[k].length) store.set(k, recs[k]); else store.del(k);
+  }
+  const plan = planRecord(st);
+  if (plan) store.set(PLAN_KEY, plan); else store.del(PLAN_KEY);
+  const c = CONSENT.statement_processing;
+  if (c && c.value && (c.stored || isStatements() || (st.accounts || []).length)) {
+    c.stored = true;
+    store.set(STORE_KEYS.consents, [{ kind: 'statement_processing', value: true, version: c.version, date: c.date }]);
+  } else store.del(STORE_KEYS.consents);
+}
+
+function recompute() { O = offers(S); }
+/** Прогноз изменился: событие forecast_update; при выписке в прогнозе суммы не пишутся (И-7). */
+function changed(reason) {
+  recompute();
+  const basis = basisOf(S);
+  const min = O.fc.min;
+  track('forecast_update', { min_balance: basis === 'bank_statement' || !min ? null : Math.round(min.balance), min_date: min ? min.date : null, gap_date: O.fc.firstNegative, reason, basis });
+  // новый прогноз — новое состояние экрана: видимые кредитные офферы пишутся в журнал заново (аудит «аккуратно», C-35)
+  for (const k of [...shownKeys]) if (/\|(limit|installment):/.test(k)) shownKeys.delete(k);
+}
+/** Границы листания месяцев: демо — 2026 год; «Мои выписки» — от первой выписки до конца горизонта (60 дней). */
+function monthRange() {
+  if (!isStatements()) return [`${YEAR}-01`, `${YEAR}-12`];
+  let lo = curMonth();
+  for (const a of S.accounts || []) if (monthKey(a.periodFrom) < lo) lo = monthKey(a.periodFrom);
+  return [lo, monthKey(S.ctx.horizonEnd)];
+}
+
+// ---------------------------------------------------------------------
+// Загрузка демо-клиента: имитация запроса к API банка (600–900 мс) со стеклянным скелетоном (4.1.7)
 // ---------------------------------------------------------------------
 function skeletonHtml() {
-  const first = API_JSON.transactions.reduce((m, x) => (x.date < m ? x.date : m), API_JSON.meta.as_of);
-  return `<div class="load-h"><h2 role="status">${te('load.title')}</h2><p>${te('load.sub', { first_tx_date: fdate(first) })}</p></div>
-<div class="sk sk-hero glass" aria-hidden="true"></div><div class="sk sk-card glass" aria-hidden="true"></div>
-<div class="sk sk-grid glass" aria-hidden="true">${'<i></i>'.repeat(35)}</div>
-<div class="sk sk-row glass" aria-hidden="true"></div><div class="sk sk-row glass" aria-hidden="true"></div>`;
+  return `<div class="load-h"><h2 role="status">${te('load.title')}</h2><p>${te('load.sub', { first_tx_date: fdate(ctx.firstTxDate) })}</p></div>
+<div class="sk sk-hero glass" aria-hidden="true"></div><div class="sk sk-grid glass" aria-hidden="true">${'<i></i>'.repeat(35)}</div>`;
 }
 function startLoad(reason) {
   UI.loading = true;
@@ -157,55 +337,62 @@ function startLoad(reason) {
   renderTabs();
   track('api_request', { source: 'bank_api' });
   const t0 = performance.now();
-  setTimeout(() => {
+  clearTimeout(UI.loadTimer);
+  UI.loadTimer = setTimeout(() => {
+    if (MODE !== 'api') return;
     if (FAIL_API && !UI.failedOnce) { UI.failedOnce = true; showLoadError(); return; }
-    if (!ctx) {
-      ctx = buildContext(API_JSON, CAL_JSON);
-      S = initialState(ctx);
-      UI.month = monthKey(ctx.asOf);
-      buildPanel();
-    }
-    S = { ...S, mode: 'api' };
     UI.loading = false;
-    recompute();
-    render({ flush: false });
     track('api_loaded', { ms: Math.round(performance.now() - t0), transactions: ctx.txCount });
-    if (reason === 'load' || reason === 'retry') {
+    if (reason === 'switch') {
+      changed('mode_switch');
+      newScreen();
+      track('view_open', { view: UI.view });
+      toast(t('toast.mode.demo'));
+    } else {
+      recompute();
       newScreen();
       track('view_open', { view: UI.view });
       if (UI.view === 'month') track('month_open', { month: UI.month, from: 'load' });
-    } else {
-      changed('source');
-      toast(t('toast.source_api'));
     }
-    flushShown();
-    renderPanel();
-    if (isDesktop() && !UI.scoredPanel) { UI.scoredPanel = true; track('scoring_block_view', { screen: 'panel' }); }
-    measureCharForms();
+    render();
+    afterData();
   }, 600 + Math.floor(Math.random() * 301));
 }
 function showLoadError() {
   track('api_error');
   const sc = $('scroll');
   sc.setAttribute('aria-busy', 'false');
-  sc.innerHTML = `<section class="card glass alert err-card" role="alert"><h3>${te('load.error.title')}</h3><p>${te('load.error.text')}</p>
-<div class="acts"><button class="btn pri" type="button" data-act="retry">${te('load.error.retry')}</button><button class="btn sec" type="button" data-act="fail-manual">${te('load.error.manual')}</button></div></section>`;
+  sc.removeAttribute('aria-label');
+  sc.innerHTML = `<section class="card glass err-card" role="alert"><h3>${te('load.error.title')}</h3><p>${te('load.error.text_statements')}</p>
+<div class="acts"><button class="btn pri" type="button" data-act="retry">${te('load.error.retry')}</button><button class="btn sec" type="button" data-act="fail-statements">${te('load.error.statements')}</button></div></section>`;
+}
+/** «Мои выписки»: данные читаются с устройства сразу, без загрузки из API (4.1.7). */
+function showStatements(reason) {
+  clearTimeout(UI.loadTimer);
+  UI.loading = false;
+  if (reason === 'switch') changed('mode_switch'); else recompute();
+  newScreen();
+  track('view_open', { view: UI.view });
+  if (UI.view === 'month' && reason !== 'switch') track('month_open', { month: UI.month, from: 'load' });
+  render();
+  afterData();
 }
 
 // ---------------------------------------------------------------------
-// Общий рендер
+// Общий рендер, шапка и вкладки
 // ---------------------------------------------------------------------
 function render(opts = {}) {
   renderHeader();
   renderTabs();
-  if (UI.loading || !S) return;
+  if (UI.loading) return;
   const sc = $('scroll');
   const keep = opts.keepScroll ? sc.scrollTop : 0;
   const act = document.activeElement;
   const fk = opts.focus || (act && sc.contains(act) && act.dataset ? act.dataset.fk : null);
   pendingShown = [];
   pendingGaps = [];
-  sc.innerHTML = UI.view === 'year' ? yearHtml() : UI.view === 'offers' ? offersHtml() : monthHtml();
+  const v = UI.view;
+  sc.innerHTML = v === 'spend' ? spendHtml() : v === 'offers' ? offersHtml() : v === 'accounts' ? accountsHtml() : monthHtml();
   sc.setAttribute('aria-busy', 'false');
   sc.removeAttribute('aria-label');
   sc.scrollTop = keep;
@@ -214,28 +401,41 @@ function render(opts = {}) {
     if (el) el.focus({ preventScroll: true });
   }
   if (opts.flush !== false) flushShown();
+  observeNeeds();
   renderPanel();
 }
 
 function renderHeader() {
-  const mk = UI.month || monthKey(asOf());
-  const m = +mk.slice(5, 7);
-  $('hdr').dataset.view = UI.view;
-  let small, title;
-  if (UI.view === 'year') { small = t('hdr.year_small_year', { as_of: fdate(asOf()) }); title = t('hdr.year_title'); }
-  else if (UI.view === 'offers') { small = t('hdr.offers_small'); title = t('hdr.offers_title'); }
-  else { small = t('hdr.year_small'); title = t('hdr.month', { month: MON[m - 1].name }); }
-  $('hdrSmall').textContent = small;
-  $('hdrTitle').textContent = title;
-  document.querySelector('[data-act="prev"]').disabled = UI.loading || UI.view !== 'month' || m === 1;
-  document.querySelector('[data-act="next"]').disabled = UI.loading || UI.view !== 'month' || m === 12;
+  const v = UI.view, mk = UI.month || curMonth();
+  $('hdr').dataset.view = v;
+  const name = monOf(mk).name;
+  let html;
+  if (v === 'month') {
+    html = `<button class="ttl" type="button" data-act="year" data-fk="hdr-year" aria-label="${esc(t('aria.month_btn', { month: `${name} ${mk.slice(0, 4)}` }))}"${UI.loading ? ' disabled' : ''}><small>${esc(mk.slice(0, 4))}</small><strong>${te('hdr.month', { month: name })}${ICON.down}</strong></button>`;
+  } else if (v === 'spend') {
+    html = `<div class="ttl"><small>${te('hdr.spend_small')}</small><strong>${te('hdr.month', { month: name })} ${esc(+mk.slice(0, 4) !== YEAR ? mk.slice(0, 4) : '')}</strong></div>`;
+  } else if (v === 'offers') {
+    html = `<div class="ttl"><small>${te('hdr.offers_small')}</small><strong>${te('hdr.offers_title')}</strong></div>`;
+  } else {
+    html = `<div class="ttl"><small>${te('hdr.accounts_small')}</small><strong>${te('hdr.accounts_title')}</strong></div>`;
+  }
+  const keepFocus = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.fk === 'hdr-year';
+  $('hdrTtl').innerHTML = html;
+  if (keepFocus) { const b = $('hdrTtl').querySelector('button'); if (b) b.focus({ preventScroll: true }); }
+  const [lo, hi] = monthRange();
+  const nav = v === 'month' || v === 'spend';
+  const prev = $('hdrPrev'), next = $('hdrNext');
+  prev.classList.toggle('hide', !nav);
+  next.classList.toggle('hide', !nav);
+  prev.disabled = UI.loading || !nav || mk <= lo;
+  next.disabled = UI.loading || !nav || mk >= hi;
 }
 function renderTabs(squish) {
   const seg = $('seg');
   seg.dataset.v = UI.view;
   seg.setAttribute('aria-disabled', String(UI.loading));
   for (const b of seg.querySelectorAll('button')) {
-    b.setAttribute('aria-pressed', String(b.dataset.v === UI.view));
+    if (b.dataset.v === UI.view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     b.setAttribute('aria-disabled', String(UI.loading));
   }
   moveBlob(squish);
@@ -252,12 +452,17 @@ function moveBlob(squish) {
 // ---------------------------------------------------------------------
 // Названия и подписи событий
 // ---------------------------------------------------------------------
+const recOf = (id) => (S.stRec || []).find((x) => x.id === id) || null;
+const recTitle = (id) => { const r = recOf(id); return r ? r.name || r.title : ''; };
+const isFoundEv = (e) => (e.src === 'recurring' || e.src === 'st_rec') && e.status === 'found';
 function evName(e) {
   switch (e.src) {
     case 'advance': case 'salary': case 'vacation_pay': return payw(e.src).cap;
     case 'recurring': return nameOf(e.recurringId).name;
     case 'planned': return nameOf(e.billId).name;
     case 'manual': return e.name;
+    case 'st_rec': return recTitle(e.recurringId);
+    case 'st_hist': return e.recurringId ? recTitle(e.recurringId) : e.counterparty || '';
     case 'limit_in': return t('month.list.row.limit_in');
     case 'limit_out': return t('month.list.row.limit_out');
     case 'save_in': return t('month.list.row.save_in');
@@ -271,8 +476,8 @@ function evName(e) {
 function evNote(e) {
   const mk = monthKey(e.date);
   const shiftNote = (requested) => (requested && requested !== e.date ? ` · ${t('month.list.note.shift')}` : '');
-  const req = (day) => { const { y, m } = monthParts(mk); return `${mk}-${String(Math.min(day, daysInMonth(y, m))).padStart(2, '0')}`; };
-  if (e.src === 'salary') return t('month.list.note.salary', { prev_month_gen: mon(`${shiftMonth(mk, -1)}-01`).gen }) + shiftNote(e.requested || (e.hist ? req(ctx.salaryDay) : null));
+  const req = (day) => { const { y, m } = monthParts(mk); return ymd(y, m, Math.min(day, daysInMonth(y, m))); };
+  if (e.src === 'salary') return t('month.list.note.salary', { prev_month_gen: monOf(shiftMonth(mk, -1)).gen }) + shiftNote(e.requested || (e.hist ? req(ctx.salaryDay) : null));
   if (e.src === 'advance') {
     const w = workingDays(mk, ctx.cal);
     return t('month.list.note.advance', { h: w.firstHalf, wd: w.total }) + shiftNote(e.requested || (e.hist ? req(ctx.advanceDay) : null));
@@ -280,8 +485,11 @@ function evNote(e) {
   if (e.src === 'vacation_pay') return t('month.list.note.vacation_pay');
   if (e.src === 'recurring') {
     if (e.movedFrom) return t('month.list.note.moved', { old_date: fdate(e.movedFrom) });
-    const st = S.recurringStatus[e.recurringId];
-    return t(st === 'found' ? 'month.list.note.monthly_found' : 'month.list.note.monthly_confirmed');
+    return t(S.recurringStatus[e.recurringId] === 'found' ? 'month.list.note.monthly_found' : 'month.list.note.monthly_confirmed');
+  }
+  if (e.src === 'st_rec' || e.src === 'st_hist') {
+    if (e.movedFrom) return t('month.list.note.moved', { old_date: fdate(e.movedFrom) });
+    return t(e.status === 'found' && !e.hist ? 'day.event.statement_found' : 'day.event.statement', { mask: e.mask || '' });
   }
   if (e.src === 'planned') return t('month.list.note.semi_planned');
   if (e.src === 'manual') return t(e.freq === 'semi' ? 'month.list.note.manual_semi' : e.freq === 'once' ? 'month.list.note.manual_once' : 'month.list.note.manual_monthly');
@@ -291,39 +499,220 @@ function evNote(e) {
 }
 const shownEvent = (e) => e.src !== 'other';
 
-// ---------------------------------------------------------------------
-// Экран «Месяц»
-// ---------------------------------------------------------------------
-function monthHtml() {
-  const mk = UI.month, cur = monthKey(ctx.asOf), past = mk < cur;
-  const events = monthEvents(S, mk, O.fc).filter(shownEvent);
-  let html = heroHtml(mk);
-  if (isManual()) html += manualBannerHtml();
-  if (!past) {
-    const mv = monthView(S, mk, O);
-    for (const c of mv.cards) html += needHtml(c);
-    if (mv.more) html += moreHtml(mv);
-    if (mv.ok) html += `<section class="card glass alert ok"><h3>${te('month.ok.title')}</h3><p>${te('month.ok.text')}</p></section>`;
-  }
-  html += advanceHtml(mk);
-  html += calendarHtml(mk, events);
-  if (!past) html += foundHtml(mk === cur);
-  if (!past) html += incomeHtml(mk);
-  html += listHtml(mk, events);
-  html += `<section class="card glass foot"><p class="sub">${te('month.footer.text')}</p><div class="acts"><button class="btn sec" type="button" data-act="add-open" data-from="footer" data-fk="footer-add">${te('month.footer.btn')}</button></div></section>`;
-  return html;
+// --- характер дня (9.3) ---
+function charLines(key) {
+  const c = CH[key];
+  if (!c) return [];
+  return UI.charForm[key] === 'fallback' ? c.fallback : c.grid;
+}
+/** Легенда подписи (copy.md, раздел 4) — той же формой, что в сетке. */
+function legendOf(key) {
+  const c = CH[key];
+  if (!c) return '';
+  return UI.charForm[key] === 'fallback' ? c.legend.replace(c.grid.join(' '), c.fallback.join(' ')) : c.legend;
+}
+function charFull(info) {
+  const c = CH[info.char.key];
+  if (info.char.key === 'payout') return fill(c.full[0], { payout: info.payout && PAY[info.payout.src] ? payw(info.payout.src).nom : payw('').nom });
+  if (info.char.key === 'off') return info.holiday ? c.full[1] || c.full[0] : c.full[0];
+  return c.full[0];
+}
+function savePayAria(e) {
+  const a = alts('aria.day.save_pay');
+  const p = { name_lc: nameOf(e.billId).lc, amount: num(e.info), back: num(e.amount), saved: num(e.saved + e.interest), card: num(e.amount) };
+  if (e.amount < 0) return fill(a[2], p, 'aria.day.save_pay');
+  return fill(e.saved > e.info ? a[1] : a[0], p, 'aria.day.save_pay');
+}
+function dayAria(info) {
+  const d = info.date, w = WD[weekday(d)];
+  const ev = alts('aria.day.events');
+  const parts = info.events.filter((e) => e.amount !== 0 || e.src === 'inst_pay').map((e) => {
+    if (e.src === 'save_pay') return savePayAria(e);
+    if (e.src === 'inst_pay') return t('aria.day.inst_pay', { name_lc: nameOf(e.billId).lc, amount: num(e.info) });
+    if (e.dir === 'in' || e.amount > 0) return fill(ev[0], { payout: PAY[e.src] ? payw(e.src).nom : evName(e).toLowerCase(), amount: num(e.amount) });
+    if (isFoundEv(e)) return fill(ev[2], { name_lc: evName(e).toLowerCase(), amount: num(e.amount) });
+    return fill(ev[1], { name_lc: evName(e).toLowerCase(), amount: num(e.amount) });
+  });
+  const fcs = alts('aria.day.forecast');
+  const fcTxt = info.future && info.balance != null && !O.fc.noBalance ? fill(info.balance < 0 ? fcs[1] : fcs[0], { balance: sgn(info.balance) }) : fcs[2];
+  return t('aria.day', { d: +d.slice(8, 10), month_gen: mon(d).gen, weekday: w.name, char_full: charFull(info), events: parts.length ? parts.join('; ') : ev[3], forecast: fcTxt });
 }
 
+// ---------------------------------------------------------------------
+// «Календарь»: блок 1 — «На карте сейчас» и вывод (4.1.1)
+// ---------------------------------------------------------------------
+const VERDICT_KEY = { short: 'month.verdict.short', short_nopay: 'month.verdict.short_nopay', now_negative: 'month.verdict.now_negative', ok: 'month.verdict.ok', ok_days: 'month.verdict.ok_days' };
+const ICON_OK = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function splitLine(fc) {
+  const accs = (fc.accounts || []).filter((a) => a.balance != null);
+  if (!accs.length || (isStatements() && S.settings && S.settings.balance != null)) return '';
+  const [cardT, accT] = (COPY.t['month.hero.split'] || '').split(' · ');
+  const accE = (COPY.t['month.hero.split_est'] || '').split(' · ')[1] || accT || '';
+  const parts = [];
+  if (fc.card != null && cardT) parts.push(fill(cardT, { card_balance: sgn(fc.card) }, 'month.hero.split'));
+  for (const a of accs) parts.push(fill(a.estimated ? accE : accT || '', { mask: a.mask || '', acc_balance: sgn(a.balance) }, 'month.hero.split'));
+  return parts.join(' · ').replace(/ {2,}/g, ' ');
+}
+function lastAccount() {
+  return (S.accounts || []).reduce((m, a) => (!m || a.periodTo > m.periodTo ? a : m), null);
+}
+function sourceLine() {
+  const last = lastAccount();
+  if (isStatements()) return last ? t('month.hero.source_statements', { until: fdate(last.periodTo) }) : '';
+  if (last) return t('month.hero.source_import', { as_of: fdate(asOf()), mask: last.mask || '', until: fdate(last.periodTo) });
+  return t('month.hero.source', { as_of: fdate(asOf()) });
+}
+/** Выписка устарела, если конец её периода раньше «сегодня» больше чем на 14 дней (Д-5). */
+const staleAccount = () => (S.accounts || []).find((a) => diffDays(a.periodTo, asOf()) > RULES.staleDays) || null;
+function verdictHtml(fc) {
+  if (fc.noBalance) {
+    return `<div class="verdict none"><span class="vi" aria-hidden="true">?</span><span class="vt">${te('month.verdict.no_balance')}</span></div>
+<div class="acts"><button class="btn pri" type="button" data-act="balance" data-fk="set-balance">${te('month.hero.set_balance')}</button></div>`;
+  }
+  const v = verdict(fc);
+  UI.verdict = v;
+  const key = VERDICT_KEY[v.key];
+  const p = { gap_date: v.date ? fdate(v.date) : '', deficit: num(v.deficit || 0), payout_gen: payw(v.payout).gen, payday: v.payday ? fdate(v.payday) : '', days: v.days || 0 };
+  const text = t(key, p);
+  const short = v.state === 'short';
+  if (short) {
+    const n = O.needs.find((x) => x.start <= v.date && x.end >= v.date) || null;
+    queueGap({ date: n ? n.date : v.date, deficit: v.deficit, cause: n ? n.cause : 'spending' });
+  }
+  const go = t(short ? 'month.verdict.go_short' : 'month.verdict.go_ok');
+  return `<button class="verdict ${v.state}" type="button" data-act="verdict" data-state="${v.state}" data-fk="verdict" aria-label="${esc(t('aria.verdict', { verdict: text, go }))}"><span class="vi" aria-hidden="true">${short ? '!' : ICON_OK}</span><span class="vt">${short ? teMark(key, p, ['deficit']) : esc(text)}</span>${ICON.chev}</button>`;
+}
+function heroHtml() {
+  const fc = O.fc;
+  const accs = S.accounts || [];
+  if (isStatements() && !accs.length && fc.noBalance) {
+    return `<section class="card glass hero empty-hero" id="b-hero"><div class="big">${te('month.hero.no_data')}</div><p class="sub">${te('mode.empty.text')}</p>
+<div class="acts"><button class="btn pri full" type="button" data-act="import-open" data-entry="empty" data-fk="empty-add">${te('mode.empty.btn')}</button></div>
+<div class="links"><button class="lnk" type="button" data-act="mode" data-v="api" data-fk="empty-demo">${te('mode.empty.demo_link')}</button><button class="lnk" type="button" data-act="add-open" data-from="empty" data-fk="empty-manual">${te('mode.empty.manual')}</button></div></section>`;
+  }
+  const label = accs.length ? 'month.hero.now_label_all' : 'month.hero.now_label';
+  let html = `<section class="card glass hero" id="b-hero"><div class="lbl">${te(label)}</div><div class="big${!fc.noBalance && fc.opening < 0 ? ' neg' : ''}">${fc.noBalance ? '—' : rub(fc.opening)}</div>`;
+  const split = fc.noBalance ? '' : splitLine(fc);
+  if (split) html += `<p class="split">${esc(split)}</p>`;
+  html += verdictHtml(fc);
+  const src = sourceLine();
+  if (src) html += `<p class="src"><i aria-hidden="true"></i>${esc(src)}</p>`;
+  const stale = staleAccount();
+  if (stale) html += `<div class="stale"><p>${te('month.hero.stale', { mask: stale.mask || '', until: fdate(stale.periodTo) })}</p><button class="lnk" type="button" data-act="import-open" data-entry="update" data-fk="stale">${te('month.hero.stale_btn')}</button></div>`;
+  return `${html}</section>`;
+}
+
+// ---------------------------------------------------------------------
+// Блок 2 — календарь месяца (4.1.2)
+// ---------------------------------------------------------------------
+function dayCell(info) {
+  const d = info.date, key = info.char.key, today = asOf();
+  const cls = ['day'];
+  if (d < today) cls.push('past');
+  if (info.off) cls.push('off');
+  if (d === today) cls.push('today');
+  if (d === UI.sel) cls.push('sel');
+  if (info.future && info.balance != null && info.balance < 0 && !O.fc.noBalance) cls.push('minus');
+  const dots = info.events.filter((e) => e.amount !== 0).slice(0, 3).map((e) => `<i class="dot ${e.amount > 0 ? 'in' : isFoundEv(e) ? 'sg' : 'out'}"></i>`).join('');
+  const lines = charLines(key);
+  const lab = lines.length ? `<span class="cl c-${key}" aria-hidden="true">${lines.map((l) => `<span>${esc(l)}</span>`).join('')}</span>` : '';
+  return `<button class="${cls.join(' ')}" type="button" data-act="day" data-date="${d}" data-fk="day|${d}" aria-pressed="${d === UI.sel}" aria-label="${esc(dayAria(info))}"${d === today ? ' aria-current="date"' : ''}><span class="dn" aria-hidden="true">${+d.slice(8, 10)}</span><span class="dots" aria-hidden="true">${dots}</span>${lab}</button>`;
+}
+function calendarHtml(mk, events) {
+  const days = monthDays(mk);
+  let grid = '<span aria-hidden="true"></span>'.repeat(weekday(days[0]));
+  for (const d of days) grid += dayCell(dayInfo(S, d, O.fc, events));
+  const wk = (COPY.t['cal.weekdays'] || '').split(' · ').map((w) => `<span>${esc(w)}</span>`).join('');
+  let foot = '';
+  const found = foundList(S);
+  if (found.length) foot += `<button class="found-row" type="button" data-act="found" data-from="calendar" data-fk="found-cal"><i class="dot sg" aria-hidden="true"></i><span>${te('cal.found_row', { n: found.length })}</span><span class="go" aria-hidden="true">${te('cal.found_btn')}</span></button>`;
+  foot += `<div class="links"><button class="lnk" type="button" data-act="events" data-fk="events">${te('cal.events_btn', { month_gen: monOf(mk).gen })}</button><button class="lnk" type="button" data-act="legend" data-fk="legend">${te('cal.legend.open')}</button></div>`;
+  if (!inCalendar(mk, S.ctx.cal)) foot += `<p class="nocal">${te('cal.no_prodcal', { year: mk.slice(0, 4) })}</p>`;
+  return `<section class="card glass cal" id="b-cal" aria-label="${esc(`${monOf(mk).name} ${mk.slice(0, 4)}`)}"><div class="wk" aria-hidden="true">${wk}</div><div class="grid">${grid}</div><div class="cal-foot">${foot}</div></section>`;
+}
+
+// ---------------------------------------------------------------------
+// Блок 3 — выбранный день (4.1.3): нажатие на день меняет этот блок, лист не открывается
+// ---------------------------------------------------------------------
+function evRowHtml(e) {
+  const chip = e.mask ? ` <span class="chip na">${te('day.event.statement', { mask: e.mask })}</span>` : '';
+  const amt = e.src === 'inst_pay' ? `<span class="a mut">${rub(e.info)}</span>` : `<span class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</span>`;
+  return `<div class="ev-r"><span class="t">${esc(evName(e))}${chip}</span>${amt}</div>`;
+}
+function dayBlockHtml(date, events) {
+  const info = dayInfo(S, date, O.fc, events);
+  const key = info.char.key, today = asOf();
+  const d = +date.slice(8, 10);
+  const title = date === today ? t('day.inline.today', { d, month_gen: mon(date).gen }) : t('day.inline.title', { d, month_gen: mon(date).gen, weekday: WD[weekday(date)].name });
+  const chf = key !== 'normal' && charFull(info) ? `<span class="chf c-${key}">${esc(charFull(info))}</span>` : '';
+  let html = `<h3>${esc(title)}${chf}</h3>`;
+  if (date < today) html += `<p class="bal mut">${te('day.inline.past')}</p>`;
+  else if (info.balance != null && !O.fc.noBalance) {
+    const neg = info.balance < 0;
+    html += `<p class="bal${neg ? ' neg' : ''}">${te('day.inline.balance', { balance: sgn(info.balance) })}</p>`;
+    if (neg) html += `<button class="lnk" type="button" data-act="show-gap" data-date="${date}" data-fk="day-gap">${te('day.inline.short_link')}</button>`;
+  }
+  const evs = info.events.filter((e) => (e.amount !== 0 || e.src === 'inst_pay') && evName(e));
+  if (evs.length) {
+    html += `<div class="evs">${evs.slice(0, 3).map(evRowHtml).join('')}</div>`;
+    if (evs.length > 3) html += `<p class="sub">${te('day.inline.more_events', { n: evs.length - 3 })}</p>`;
+  } else html += `<p class="sub">${te('day.inline.empty')}</p>`;
+  html += `<div class="acts"><button class="btn sec" type="button" data-act="day-sheet" data-date="${date}" data-fk="day-more">${te('day.inline.more')}</button></div>`;
+  return html;
+}
+function selectDay(date, btn) {
+  UI.sel = date;
+  const mk = monthKey(date);
+  const events = monthEvents(S, mk, O.fc).filter(shownEvent);
+  const info = dayInfo(S, date, O.fc, events);
+  track('day_open', { date, character: info.char.key, surface: 'inline' });
+  for (const b of $('scroll').querySelectorAll('.day.sel')) { b.classList.remove('sel'); b.setAttribute('aria-pressed', 'false'); }
+  if (btn) { btn.classList.add('sel'); btn.setAttribute('aria-pressed', 'true'); }
+  const box = $('b-day');
+  if (box) box.innerHTML = dayBlockHtml(date, events);
+}
+
+// ---------------------------------------------------------------------
+// Блок 4 — траты месяца (4.1.4) и общие части «Трат»
+// ---------------------------------------------------------------------
+function compareText(v, where) {
+  if (v.compare === 'none') return t(where === 'month' ? 'month.cats.none' : 'cat.compare.none');
+  const pm = shiftMonth(v.month, -1);
+  const p = { delta: num(Math.abs(v.delta)), d: +v.prevTo.slice(8, 10), prev_month_gen: monOf(pm).gen, prev_month_prep: monOf(pm).prep };
+  const keys = where === 'month'
+    ? (v.current ? { less: 'month.cats.less', more: 'month.cats.more', same: 'month.cats.same' } : { less: 'month.cats.less_past', more: 'month.cats.more_past', same: 'month.cats.same_past' })
+    : (v.current ? { less: 'cat.compare.less_cur', more: 'cat.compare.more_cur', same: 'cat.compare.same_cur' } : { less: 'cat.compare.less', more: 'cat.compare.more', same: 'cat.compare.same' });
+  return t(keys[v.compare], p);
+}
+const barHtml = (cats) => `<div class="cbar" aria-hidden="true">${cats.map((c) => `<i style="width:${(c.share * 100).toFixed(2)}%;background:${esc(c.color)}"></i>`).join('')}</div>`;
+function catRowHtml(c, from, full) {
+  const pct = Math.round(c.share * 100);
+  const chip = full && c.deltaPct != null ? `<span class="dchip ${c.deltaPct > 0 ? 'up' : 'down'}">${te(c.deltaPct > 0 ? 'cat.delta.up' : 'cat.delta.down', { pct: Math.abs(c.deltaPct) })}</span>` : '';
+  const aria = t('aria.cat_row', { category: catName(c.id), amount: num(c.amount), pct });
+  return `<button class="crow" type="button" data-act="cat" data-cat="${esc(c.id)}" data-from="${from}" data-fk="cat|${from}|${esc(c.id)}" aria-label="${esc(aria)}"><i class="cd" style="background:${esc(c.color)}" aria-hidden="true"></i><span class="cn">${esc(catName(c.id))}</span>${chip}<span class="ca">${rub(c.amount)}${full ? `<small>${pct}${NB}%</small>` : ''}</span></button>`;
+}
+function catsHtml(mk) {
+  const cur = curMonth();
+  if (mk > cur) return '';
+  const v = spendView(S, mk);
+  const head = `<h3>${te('month.cats.title', { month_prep: monOf(mk).prep })}</h3>`;
+  if (!v.cats.length) return mk === cur ? `<section class="card glass" id="b-cats">${head}<p class="sub">${te('month.cats.empty', { month_prep: monOf(mk).prep })}</p></section>` : '';
+  return `<section class="card glass" id="b-cats">${head}<p class="sub">${esc(t('month.cats.total', { spent: num(v.total), compare: compareText(v, 'month') }))}</p>${barHtml(v.cats)}
+${v.cats.slice(0, 3).map((c) => catRowHtml(c, 'month', false)).join('')}<button class="lnk" type="button" data-act="view" data-v="spend" data-fk="cats-all">${te('month.cats.all')}</button></section>`;
+}
+
+// ---------------------------------------------------------------------
+// Блок 5 — прогноз остатка (4.1.5)
+// ---------------------------------------------------------------------
 function monthPoints(mk) {
   const pts = O.fc.days.filter((d) => monthKey(d.date) === mk).map((d) => ({ date: d.date, balance: d.balance }));
-  if (mk === monthKey(ctx.asOf)) pts.unshift({ date: ctx.asOf, balance: O.fc.opening });
+  if (mk === curMonth()) pts.unshift({ date: asOf(), balance: O.fc.opening });
   return pts;
 }
 function sparkSvg(pts, mk, label) {
   if (pts.length < 2) return '';
   const W = 330, H = 84, n = daysInMonth(+mk.slice(0, 4), +mk.slice(5, 7));
   const lo = Math.min(0, ...pts.map((p) => p.balance)), hi = Math.max(...pts.map((p) => p.balance), 1);
-  // ось — от первого дня прогноза (в текущем месяце — от «сегодня») до конца месяца
   const d0 = +pts[0].date.slice(8, 10), span = Math.max(1, n - d0);
   const x = (date) => 4 + ((+date.slice(8, 10) - d0) / span) * (W - 8);
   const y = (b) => 6 + ((hi - b) / (hi - lo || 1)) * (H - 16);
@@ -336,8 +725,9 @@ function sparkSvg(pts, mk, label) {
 function acceptedList() {
   const parts = [];
   for (const p of S.products) {
+    const recName = (id) => (recOf(id) ? recTitle(id) : nameOf(id).lc);
     if (p.type === 'limit') parts.push(`лимит до ${fdate(p.payday)}`);
-    else if (p.type === 'move') parts.push(`перенос: ${nameOf(p.recurringId).lc}${NB}— ${fdate(p.to)}`);
+    else if (p.type === 'move') parts.push(`перенос: ${recName(p.recurringId)}${NB}— ${fdate(p.to)}`);
     else if (p.type === 'cut') parts.push(`траты до ${num(p.cap)}${NB}₽ в день`);
     else if (p.type === 'installment') parts.push(`рассрочку на ${nameOf(p.billId).acc}`);
     else if (p.type === 'savings') parts.push(`копилку на ${nameOf(p.billId).acc}`);
@@ -345,44 +735,111 @@ function acceptedList() {
   }
   return parts.join(', ');
 }
-function heroHtml(mk) {
-  const cur = monthKey(ctx.asOf);
-  const src = isManual() ? t('month.hero.source_manual') : t('month.hero.source', { as_of: fdate(ctx.asOf) });
-  const srcLine = `<p class="src"><i aria-hidden="true"></i>${esc(src)}</p>`;
-  if (mk < cur) return `<section class="card glass hero"><div class="lbl">${te('month.hero.end_label')}</div><div class="big">—</div><p class="sub">${te('month.hero.past', { as_of: fdate(ctx.asOf) })}</p>${srcLine}</section>`;
+function forecastHtml(mk) {
+  const head = `<h3 id="b-fc-t" tabindex="-1">${te('month.forecast.title')}</h3>`;
+  if (mk < curMonth()) return `<section class="card glass" id="b-fc"><p class="sub">${te('month.hero.past', { as_of: fdate(asOf()) })}</p></section>`;
   const pts = monthPoints(mk);
+  if (!pts.length) return '';
   const mn = pts.reduce((a, p) => (p.balance < a.balance ? p : a), pts[0]);
   const last = pts[pts.length - 1];
-  const top = mk === cur
-    ? `<div class="lbl">${te('month.hero.now_label')}</div><div class="big">${rub(O.fc.opening)}</div>`
-    : `<div class="lbl">${te('month.hero.end_label')}</div><div class="big ${last.balance < 0 ? 'neg' : ''}">${rub(last.balance)}</div>`;
-  const minTxt = t('month.hero.min', { month_prep: mon(`${mk}-01`).prep, min: sgn(mn.balance), min_date: fdate(mn.date) });
-  const chart = sparkSvg(pts, mk, t('aria.chart', { month_gen: mon(`${mk}-01`).gen, min: sgn(mn.balance), min_date: fdate(mn.date) }));
-  const accList = isManual() ? '' : acceptedList();
-  const withList = accList ? `<p class="sub" style="margin-top:6px">${te('month.hero.with', { accepted_list: accList })}</p>` : '';
-  return `<section class="card glass hero">${top}<p class="sub ${mn.balance < 0 ? 'neg' : ''}">${esc(minTxt)}</p>${chart}${srcLine}${withList}</section>`;
+  const minTxt = t('month.hero.min', { month_prep: monOf(mk).prep, min: sgn(mn.balance), min_date: fdate(mn.date) });
+  const chart = sparkSvg(pts, mk, t('aria.chart', { month_gen: monOf(mk).gen, min: sgn(mn.balance), min_date: fdate(mn.date) }));
+  const acc = acceptedList();
+  const endKnown = last.date === ymd(+mk.slice(0, 4), +mk.slice(5, 7), daysInMonth(+mk.slice(0, 4), +mk.slice(5, 7)));
+  let html = `<section class="card glass" id="b-fc">${head}<p class="sub${mn.balance < 0 ? ' neg' : ''}">${esc(minTxt)}</p>${chart}`;
+  if (endKnown) html += `<p class="fc-end${last.balance < 0 ? ' neg' : ''}">${te('month.forecast.end', { month_gen: monOf(mk).gen, balance: sgn(last.balance) })}</p>`;
+  if (acc) html += `<p class="sub" style="margin-top:6px">${te('month.hero.with', { accepted_list: acc })}</p>`;
+  html += `<div class="links"><button class="lnk" type="button" data-act="how" data-fk="fc-how">${te('month.forecast.how')}</button><button class="lnk" type="button" data-act="year" data-fk="fc-year">${te('month.forecast.year')}</button></div></section>`;
+  return html;
 }
-function manualBannerHtml() {
-  return `<section class="card glass alert info"><h3>${te('manual.banner.title')}</h3><p>${te('manual.banner.text')}</p><div class="acts"><button class="btn pri" type="button" data-act="add-open" data-from="manual_banner">${te('manual.banner.add')}</button><button class="btn sec" type="button" data-act="source" data-v="api">${te('manual.banner.back')}</button></div></section>`;
-}
+
+// ---------------------------------------------------------------------
+// Блок 6 — «Что можно сделать» (4.1.6): разделы потребностей и строки вариантов
+// ---------------------------------------------------------------------
 const gid = (id) => `g-${id.replace(/[^a-z0-9]+/gi, '-')}`;
+/** Название регулярного платежа: банк — общее название из словаря (17.1), выписка — название из разбора. */
+function recName(id) {
+  const r = recOf(id);
+  if (!r) return nameOf(id);
+  const n = r.name || r.title || '';
+  const lc = n.charAt(0).toLowerCase() + n.slice(1);
+  return { name: n, lc, acc: lc };
+}
 function btn(cls, act, o, label, extra = '') {
   return `<button class="btn ${cls}" type="button" data-act="${act}" data-id="${esc(o.id)}" data-fk="${act}|${esc(o.id)}"${extra}>${label}</button>`;
 }
-function whyHtml(o, screen) {
-  if (!o) return '';
-  const id = `why-${screen}-${o.id.replace(/[^a-z0-9]+/gi, '-')}`;
-  return `<button class="lnk" type="button" data-act="why" data-id="${esc(o.id)}" data-screen="${screen}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(t('aria.why', { title: offerTitle(o) }))}" data-fk="why|${screen}|${esc(o.id)}">${te('common.why')}</button><p class="why" id="${id}" hidden>${esc(whyText(o))}</p>`;
+const CHIP = { credit: 'offers.chip.credit', savings: 'offers.chip.savings', partner: 'offers.chip.partner', advice: 'offers.chip.advice' };
+const chipHtml = (o) => `<span class="chip ${o.kind === 'credit' ? 'wr' : o.kind === 'partner' ? 'ac' : 'ok'}">${te(CHIP[o.kind])}</span>`;
+function termsOf(o) {
+  if (o.type !== 'installment' || o.status === 'accepted') return o;
+  const m = UI.terms[o.id] || o.months;
+  return { ...o.terms[m], months: m };
 }
+/** Эффект копилки на прогноз: «в плюсе» — только если минуса нет совсем; если минус есть и без копилки — так и сказано. */
+function saveEffect(o) {
+  if (!o.effect) return '';
+  if (!o.effect.ok) return t('savings.effect_bad', { effect_date: fdate(o.effect.date) });
+  return o.effect.left ? t('savings.effect_ok_left', { left_date: fdate(o.effect.left) }) : t('savings.effect_ok');
+}
+/** «Откладывать по {per_safe} ₽»: «минуса не будет» — только если после уменьшения взноса в прогнозе нет дней с минусом (C-18). */
+function reduceText(o) {
+  const p = { date: fdate(o.billDate), saved: num(o.saved), amount: num(o.billAmount) };
+  return o.leftNegative ? t('month.savings_gap.reduce.text_left', { ...p, left_date: fdate(o.leftNegative) }) : t('month.savings_gap.reduce.text', p);
+}
+const cutUnavailable = (ci) => t('month.gap.cut.unavailable', { min_after: sgn(ci.minAfter), from: fdate(ci.from) });
+/** Вариантов без кредита нет — значит, и кредита нет (C-17). */
+const noFreeText = (n) => (n && n.cutInfo ? t(n.payday ? 'month.gap.no_free' : 'month.gap.no_free_nopay', { min_after: sgn(n.cutInfo.minAfter), from: fdate(n.cutInfo.from) }) : '');
+/** Горизонт прогноза в тексте «следующая выплата — за горизонтом»: в «Мои выписки» он — 60 дней, а не 31 декабря. */
+const noPaydayText = () => (isStatements() ? t('month.gap.no_payday', null, (s) => s.replace(/: он строится до 31.декабря/, '').replace(/ Кредит без.*$/, '')) : t('month.gap.no_payday'));
 
-function needHtml(c) {
-  if (!c.need) return statusCardHtml(c);
-  if (c.need.trigger === 'big_payment') return bigHtml(c);
-  if (c.need.cause === 'savings') return savingsGapHtml(c);
-  return gapHtml(c);
+function variantRow(v, need, cls, screen) {
+  queueShown(v, screen);
+  const pw = payw(v.payout || (need && need.payout));
+  const head = `<div class="tags">${chipHtml(v)}</div>`;
+  const sc = ` data-screen="${screen}"`;
+  if (v.type === 'limit') {
+    if (v.status === 'hidden') return `<div class="vrow off"><p class="vd">${te('month.gap.limit.hidden')}</p><div class="acts">${btn('sec', 'offer-restore', v, te('month.gap.limit.restore'))}</div></div>`;
+    const partial = v.partial ? `<p class="vd">${te(v.partialWhy === 'savings' ? 'month.gap.limit.partial_save' : 'month.gap.limit.partial', { limit: num(v.limit), deficit: num(v.deficit) })}</p>` : '';
+    return `<div class="vrow">${head}<h4>${te('month.gap.limit.title', { limit: num(v.limit), payday: fdate(v.payday) })}</h4>
+<p class="vd cost">${te('month.gap.limit.cost', { cost: num(v.cost), days: v.days, rate: pctOf(v.rate) })}</p>${partial}
+<div class="acts">${btn('sec', 'offer-open', v, te('month.gap.limit.btn', { limit: num(v.limit) }), sc)}${btn('sec', 'offer-decline', v, te('common.not_now'), sc)}</div></div>`;
+  }
+  if (v.type === 'move') {
+    const r = recName(v.recurringId);
+    return `<div class="vrow">${head}<h4>${te('month.gap.move.title', { name_acc: r.acc, new_date: fdate(v.to) })}</h4>
+<p class="vd free">${te('month.gap.move.short')}</p>${v.partial ? `<p class="vd bad">${te('month.gap.move.partial', { min_after: sgn(v.minAfter) })}</p>` : ''}
+<div class="acts">${btn(cls, 'offer-apply', v, te('month.gap.move.btn', { new_date: fdate(v.to) }), sc)}</div></div>`;
+  }
+  if (v.type === 'cut') {
+    return `<div class="vrow">${head}<h4>${esc(cutTitle(v, 'month.gap.cut.title'))}</h4><p class="vd free">${te('month.gap.cut.short', cutP(v))}</p>
+<div class="acts">${btn(cls, 'offer-apply', v, te('month.gap.cut.btn', { cap: num(v.cap) }), sc)}</div></div>`;
+  }
+  if (v.type === 'installment') {
+    if (v.status === 'hidden') return `<div class="vrow off"><p class="vd">${te('month.big.inst.hidden')}</p><div class="acts">${btn('sec', 'offer-restore', v, te('month.big.inst.restore'))}</div></div>`;
+    const tm = termsOf(v);
+    return `<div class="vrow">${head}<h4>${te('month.big.inst.title', { months: tm.months, monthly: num(tm.monthly) })}</h4>
+<p class="vd cost">${te('month.big.inst.cost', { overpay: num(tm.overpay), rate: pctOf(v.rate) })}</p>
+<div class="acts">${btn('sec', 'offer-open', v, te('month.big.inst.btn', { amount: num(v.amount) }), sc)}${btn('sec', 'offer-decline', v, te('common.not_now'), sc)}</div></div>`;
+  }
+  if (v.type === 'savings') {
+    return `<div class="vrow">${head}<h4>${te('month.big.save.title', { per: num(v.per) })}</h4>
+<p class="vd free">${te('month.big.save.cost', { interest: num(v.interest), save_rate: pctOf(v.rate) })}</p><p class="vd${v.effect && !v.effect.ok ? ' bad' : ''}">${esc(saveEffect(v))}</p>
+<div class="acts">${btn(cls, 'offer-open', v, te('month.big.save.btn', { per: num(v.per) }), sc)}</div></div>`;
+  }
+  if (v.type === 'savings_reduce') {
+    return `<div class="vrow">${head}<h4>${te('month.savings_gap.reduce.title', { per_safe: num(v.per_safe) })}</h4>
+<p class="vd free">${te('month.savings_gap.reduce.short', { date: fdate(v.billDate), saved: num(v.saved), amount: num(v.billAmount) })}</p>
+<div class="acts">${btn(cls, 'offer-apply', v, te('month.savings_gap.reduce.btn', { per_safe: num(v.per_safe) }), sc)}</div></div>`;
+  }
+  if (v.type === 'savings_cancel') {
+    return `<div class="vrow">${head}<h4>${te('month.savings_gap.cancel.title')}</h4><p class="vd">${te('month.savings_gap.cancel.text')}</p>
+<div class="acts">${btn(cls, 'offer-apply', v, te('month.savings_gap.cancel.btn'), sc)}</div></div>`;
+  }
+  return '';
 }
-function acceptedBlocks(list) {
-  return list.map((p) => {
+/** Принятые варианты — строки-статусы с кнопкой отмены (4.1.6, «Вариант принят»). */
+function acceptedRows(list) {
+  return list.filter((p) => S.products.some((x) => x.id === p.id)).map((p) => {
     const pw = payw(p.payout);
     let title = '', text = '', b = '';
     if (p.type === 'limit') {
@@ -391,7 +848,7 @@ function acceptedBlocks(list) {
       text = t('month.gap.accepted.limit.text', { payday: fdate(p.payday), payout_gen: pw.gen, limit: num(p.limit), cost: num(p.cost), min_after: sgn(m ? m.balance : 0) });
       b = t('month.gap.accepted.limit.btn');
     } else if (p.type === 'move') {
-      title = t('month.gap.accepted.move.title', { name: nameOf(p.recurringId).name, new_date: fdate(p.to) });
+      title = t('month.gap.accepted.move.title', { name: recName(p.recurringId).name, new_date: fdate(p.to) });
       text = t('month.gap.accepted.move.text');
       b = t('month.gap.accepted.move.btn', { old_date: fdate(p.from) });
     } else if (p.type === 'cut') {
@@ -405,307 +862,152 @@ function acceptedBlocks(list) {
       b = t('month.big.accepted.inst.btn');
     } else if (p.type === 'savings') {
       title = t('month.big.accepted.save.title', { name_acc: nameOf(p.billId).acc, per: num(p.per) });
-      // взносы не набирают всю сумму (после «Откладывать по …»): сколько оплатит копилка и сколько карта — как в aria-label дня
       const saved = p.per * p.dates.length;
       text = saved < p.amount
         ? t('month.big.accepted.save.text_partial', { per: num(p.per), date: fdate(p.date), saved: num(saved + p.interest), interest: num(p.interest), rest: num(p.amount - saved - p.interest) })
         : t('month.big.accepted.save.text', { date: fdate(p.date), interest: num(p.interest) });
       b = t('month.big.accepted.save.btn');
     } else return '';
-    return `<div class="done"><h4>${esc(title)}</h4><p>${esc(text)}</p><div class="acts"><button class="btn sec" type="button" data-act="offer-cancel" data-id="${esc(p.id)}" data-fk="offer-cancel|${esc(p.id)}">${esc(b)}</button></div></div>`;
+    return `<div class="vrow done"><h4>${esc(title)}</h4><p class="vd">${esc(text)}</p><div class="acts"><button class="btn sec" type="button" data-act="offer-cancel" data-id="${esc(p.id)}" data-fk="offer-cancel|${esc(p.id)}">${esc(b)}</button></div></div>`;
   }).join('');
 }
-function statusCardHtml(c) {
-  return `<section class="card glass alert ok" id="${gid(c.id)}" data-group="${esc(c.id)}" tabindex="-1"><div class="vars" style="margin-top:0">${acceptedBlocks(c.products)}</div></section>`;
+function whyLink(o, screen) {
+  if (!o) return '';
+  const id = `why-${screen}-${o.id.replace(/[^a-z0-9]+/gi, '-')}`;
+  return `<button class="lnk" type="button" data-act="why" data-id="${esc(o.id)}" data-screen="${screen}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(t('aria.why', { title: offerTitle(o) }))}" data-fk="why|${screen}|${esc(o.id)}">${te('common.why')}</button><p class="why" id="${id}" hidden>${esc(whyText(o))}</p>`;
 }
-function variantHtml(v, need, cls, screen) {
-  queueShown(v, screen);
-  const pw = payw(v.payout || (need && need.payout));
-  if (v.type === 'limit') {
-    if (v.status === 'hidden') return `<div class="var"><p>${te('month.gap.limit.hidden')}</p><div class="acts">${btn('sec', 'offer-restore', v, te('month.gap.limit.restore'))}</div></div>`;
-    // лимит меньше дефицита минус не закрывает — тогда без «остаток не уйдёт в минус»
-    return `<div class="var"><h4>${te('month.gap.limit.title', { limit: num(v.limit), payday: fdate(v.payday) })}</h4>
-<p>${te(v.partial ? 'month.gap.limit.text_partial' : 'month.gap.limit.text', { payout_gen: pw.gen, payday: fdate(v.payday), limit: num(v.limit) })}</p>
-${v.partial ? `<p>${te(v.partialWhy === 'savings' ? 'month.gap.limit.partial_save' : 'month.gap.limit.partial', { limit: num(v.limit), deficit: num(v.deficit) })}</p>` : ''}
-<p class="cost">${te('month.gap.limit.cost', { cost: num(v.cost), days: v.days, rate: pctOf(v.rate) })}</p>
-<div class="acts">${btn(cls, 'offer-open', v, te('month.gap.limit.btn', { limit: num(v.limit) }), ` data-screen="${screen}"`)}${btn('sec', 'offer-decline', v, te('common.not_now'), ` data-screen="${screen}"`)}</div></div>`;
+/** Заголовки раздела: строка события и заголовок (4.1.6). */
+function needHeads(n) {
+  if (n.trigger === 'big_payment') {
+    return [t('offers.group.big', { date: fdate(n.bill.date), name_lc: nameOf(n.bill.id).lc, amount: num(n.bill.amount) }), t('month.need.big_title')];
   }
-  if (v.type === 'move') {
-    const r = nameOf(v.recurringId);
-    return `<div class="var"><h4>${te('month.gap.move.title', { name_acc: r.acc, new_date: fdate(v.to) })}</h4>
-<p>${te('month.gap.move.text', { name: r.name })}</p>${v.partial ? `<p class="eff bad">${te('month.gap.move.partial', { min_after: sgn(v.minAfter) })}</p>` : ''}
-<div class="acts">${btn(cls, 'offer-apply', v, te('month.gap.move.btn', { new_date: fdate(v.to) }), ` data-screen="${screen}"`)}</div></div>`;
-  }
-  if (v.type === 'cut') {
-    return `<div class="var"><h4>${esc(cutTitle(v, 'month.gap.cut.title'))}</h4>
-<p>${te('month.gap.cut.text', cutP(v))}</p>
-<div class="acts">${btn(cls, 'offer-apply', v, te('month.gap.cut.btn', { cap: num(v.cap) }), ` data-screen="${screen}"`)}</div></div>`;
-  }
-  if (v.type === 'installment') {
-    const tm = termsOf(v);
-    if (v.status === 'hidden') return `<div class="var"><p>${te('month.big.inst.hidden')}</p><div class="acts">${btn('sec', 'offer-restore', v, te('month.big.inst.restore'))}</div></div>`;
-    return `<div class="var"><h4>${te('month.big.inst.title', { months: tm.months, monthly: num(tm.monthly) })}</h4>
-<p>${te('month.big.inst.text', { amount: num(v.amount), date: fdate(v.date), first_date: fdate(tm.first_date) })}</p>
-<p class="cost">${te('month.big.inst.cost', { overpay: num(tm.overpay), rate: pctOf(v.rate) })}</p>
-<div class="acts">${btn(cls, 'offer-open', v, te('month.big.inst.btn', { amount: num(v.amount) }), ` data-screen="${screen}"`)}${btn('sec', 'offer-decline', v, te('common.not_now'), ` data-screen="${screen}"`)}</div></div>`;
-  }
-  if (v.type === 'savings') {
-    return `<div class="var"><h4>${te('month.big.save.title', { per: num(v.per) })}</h4>
-<p>${te('month.big.save.text', { n: v.n, date: fdate(v.date), amount: num(v.per * v.n) })}</p>
-<p class="eff ${v.effect.ok ? '' : 'bad'}">${esc(saveEffect(v))}</p>
-<p class="cost free">${te('month.big.save.cost', { interest: num(v.interest), save_rate: pctOf(v.rate) })}</p>
-<div class="acts">${btn(cls, 'offer-open', v, te('month.big.save.btn', { per: num(v.per) }), ` data-screen="${screen}"`)}</div></div>`;
-  }
-  if (v.type === 'savings_reduce') {
-    return `<div class="var"><h4>${te('month.savings_gap.reduce.title', { per_safe: num(v.per_safe) })}</h4>
-<p>${esc(reduceText(v))}</p>
-<div class="acts">${btn(cls, 'offer-apply', v, te('month.savings_gap.reduce.btn', { per_safe: num(v.per_safe) }), ` data-screen="${screen}"`)}</div></div>`;
-  }
-  if (v.type === 'savings_cancel') {
-    return `<div class="var"><h4>${te('month.savings_gap.cancel.title')}</h4><p>${te('month.savings_gap.cancel.text')}</p>
-<div class="acts">${btn(cls, 'offer-apply', v, te('month.savings_gap.cancel.btn'), ` data-screen="${screen}"`)}</div></div>`;
-  }
-  return '';
+  if (n.cause === 'savings') return [t('month.need.savings_head', { gap_date: fdate(n.date) }), t('month.savings_gap.title', { gap_date: fdate(n.date) })];
+  const p = { gap_date: fdate(n.date), deficit: num(n.deficit), payout_gen: payw(n.payout).gen };
+  return [n.payday ? t('month.need.gap_head', p) : t('month.need.gap_head', p, (s) => s.replace(/ до \{payout_gen\}/, '')), t('month.gap.variants')];
 }
-/** Эффект копилки на прогноз: «в плюсе» — только если минуса нет совсем; если минус есть и без копилки — так и сказано. */
-function saveEffect(o) {
-  if (!o.effect.ok) return t('savings.effect_bad', { effect_date: fdate(o.effect.date) });
-  return o.effect.left ? t('savings.effect_ok_left', { left_date: fdate(o.effect.left) }) : t('savings.effect_ok');
-}
-/** «Откладывать по {per_safe} ₽»: «минуса не будет» — только если после уменьшения взноса в прогнозе нет дней с минусом (C-18). */
-function reduceText(o) {
-  const p = { date: fdate(o.billDate), saved: num(o.saved), amount: num(o.billAmount) };
-  return o.leftNegative ? t('month.savings_gap.reduce.text_left', { ...p, left_date: fdate(o.leftNegative) }) : t('month.savings_gap.reduce.text', p);
-}
-function variantsHtml(c, screen = 'month') {
-  if (!c.variants.length) return '';
-  // основной стиль — у первого бесплатного варианта; кредит не выделяется ярче бесплатных (9.2.4, C-37)
+function needSection(c) {
+  const n = c.need;
+  if (!n) {
+    const p0 = c.products[0] || {};
+    const head = p0.trigger === 'big_payment' ? t('offers.group.big', { date: fdate(p0.date), name_lc: nameOf(p0.billId).lc, amount: num(p0.amount) }) : t('offers.group.gap', { gap_date: fdate(c.date) });
+    return `<div class="need" id="${gid(c.id)}" data-group="${esc(c.id)}" tabindex="-1"><p class="nhead">${esc(head)}</p>${acceptedRows(c.products)}</div>`;
+  }
+  if (n.trigger === 'gap' && n.cause !== 'savings') queueGap(n);
+  const [head, title] = needHeads(n);
+  let html = `<div class="need" id="${gid(n.id)}" data-group="${esc(n.id)}" data-trigger="${n.trigger}" tabindex="-1"><p class="nhead">${esc(head)}</p><h3 id="${gid(n.id)}-t">${esc(title)}</h3>`;
+  html += acceptedRows(c.accepted);
+  // основной стиль — у первого бесплатного варианта; кредит не выделяется ярче бесплатных (5.1, п. 11)
   const pri = c.variants.find((v) => v.status === 'new' && v.kind !== 'credit');
-  const items = c.variants.map((v) => variantHtml(v, c.need, v === pri ? 'pri' : 'sec', screen)).join('');
-  return `<div class="vars"><h4>${te('month.gap.variants')}</h4>${items}</div>`;
+  html += c.variants.map((v) => variantRow(v, n, v === pri ? 'pri' : 'sec', 'month')).join('');
+  if (n.trigger === 'gap' && !n.payday) html += `<p class="mline">${esc(noPaydayText())}</p>`;
+  if (n.trigger === 'gap' && n.cutInfo && !n.cutInfo.available && !n.noFree) html += `<p class="mline">${esc(cutUnavailable(n.cutInfo))}</p>`;
+  if (n.trigger === 'gap' && n.noFree) html += `<p class="mline">${esc(noFreeText(n))}</p>`;
+  if (n.trigger === 'big_payment' && n.noSave) html += `<p class="mline">${te('month.big.save.none')}</p>`;
+  const links = [];
+  const first = c.variants.find((v) => v.status === 'new');
+  if (first) links.push(whyLink(n.cause === 'savings' ? { ...first, whyKey: 'savings_gap' } : first, 'month'));
+  if (!isStatements() && n.creditOfferId && !c.slot) links.push(`<button class="lnk" type="button" data-act="goto-offers" data-group="${esc(n.id)}" data-fk="all|${esc(n.id)}">${te('month.all_variants')}</button>`);
+  if (links.length) html += `<div>${links.join('')}</div>`;
+  return `${html}</div>`;
 }
-function gapHtml(c) {
-  const n = c.need;
-  pendingGaps.push(n);
-  const pw = payw(n.payout);
-  const text = n.payday
-    ? t('month.gap.text', { gap_date: fdate(n.date), min: sgn(n.min.balance), min_date: fdate(n.min.date), payout: pw.nom, payday: fdate(n.payday) })
-    : t('month.gap.text', { gap_date: fdate(n.date), min: sgn(n.min.balance), min_date: fdate(n.min.date) }, (s) => s.replace(/, \{payout\} придёт \{payday\}/, ''));
-  let html = `<section class="card glass alert" id="${gid(n.id)}" data-group="${esc(n.id)}" tabindex="-1"><h3>${te('month.gap.title')}</h3><p>${esc(text)}</p>`;
-  if (c.accepted.length) html += `<div class="vars">${acceptedBlocks(c.accepted.filter((p) => S.products.some((x) => x.id === p.id)))}</div>`;
-  html += variantsHtml(c);
-  if (!n.payday) html += `<p class="eff">${te('month.gap.no_payday')}</p>`;
-  // если бесплатных вариантов нет совсем, одна строка no_free (в ней и оценка снижения трат), иначе — отдельная строка про траты
-  if (n.cutInfo && !n.cutInfo.available && !n.noFree && !isManual()) html += `<p class="eff">${esc(cutUnavailable(n.cutInfo))}</p>`;
-  if (n.noFree && !isManual()) html += `<p class="eff">${esc(noFreeText(n))}</p>`;
-  if (!c.slot && n.creditOfferId) html += `<div><button class="lnk" type="button" data-act="goto-offers" data-group="${esc(n.id)}">${te('month.all_variants')}</button></div>`;
-  html += whyHtml(c.variants.find((v) => v.status === 'new'), 'month');
-  return `${html}</section>`;
-}
-/** «До {выплаты} {даты} не хватит {deficit} ₽» у крупного платежа; если выплаты в горизонте нет — без хвоста про выплату. */
-function bigShort(key, n) {
-  const p = { payout_gen: payw(n.payout).gen, next_payday: n.payday ? fdate(n.payday) : '', deficit: num(n.deficit) };
-  return n.payday ? t(key, p) : t(key, p, (s) => s.replace(/ до \{payout_gen\} \{next_payday\}/, ''));
-}
-function bigHtml(c) {
-  const n = c.need, b = n.bill, nm = nameOf(b.id);
-  let html =`<section class="card glass alert soft" id="${gid(n.id)}" data-group="${esc(n.id)}" tabindex="-1"><h3>${te('month.big.title', { date: fdate(b.date), name_lc: nm.lc, amount: num(b.amount) })}</h3>`;
-  html += n.deficit > 0 ? `<p>${esc(bigShort('month.big.text_short', n))}</p>` : `<p>${te('month.big.text_ok')}</p>`;
-  if (b.prev) html += `<p class="sub">${te('month.big.source', { prev_date: fdate(b.prev.date), prev_amount: num(b.prev.amount) })}</p>`;
-  if (c.accepted.length) html += `<div class="vars">${acceptedBlocks(c.accepted.filter((p) => S.products.some((x) => x.id === p.id)))}</div>`;
-  html += variantsHtml(c);
-  if (n.noSave && !isManual()) html += `<p class="eff">${te('month.big.save.none')}</p>`;
-  // у крупного платежа ссылка в «Предложения» есть всегда (9.2.4)
-  if (!isManual()) html += `<div><button class="lnk" type="button" data-act="goto-offers" data-group="${esc(n.id)}">${te('month.all_variants')}</button></div>`;
-  html += whyHtml(c.variants.find((v) => v.status === 'new'), 'month');
-  return `${html}</section>`;
-}
-/** Снижение трат минус не закрывает: оценка при 300 ₽ в день с начала окна (C-4, C-36). */
-const cutUnavailable = (ci) => t('month.gap.cut.unavailable', { min_after: sgn(ci.minAfter), from: fdate(ci.from) });
-/** Вариантов без кредита нет — значит, и кредита нет (C-17); оценка снижения трат — в той же строке. Без выплаты в горизонте про кредит уже сказано в no_payday. */
-const noFreeText = (n) => (n && n.cutInfo ? t(n.payday ? 'month.gap.no_free' : 'month.gap.no_free_nopay', { min_after: sgn(n.cutInfo.minAfter), from: fdate(n.cutInfo.from) }) : '');
-function savingsGapHtml(c) {
-  const n = c.need;
-  pendingGaps.push(n);
-  const sav = S.products.find((p) => p.id === n.savingsId);
-  let html = `<section class="card glass alert" id="${gid(n.id)}" data-group="${esc(n.id)}" tabindex="-1"><h3>${te('month.savings_gap.title', { gap_date: fdate(n.date) })}</h3>
-<p>${te('month.savings_gap.text', { per: num(sav ? sav.per : 0), gap_date: fdate(n.date) })}</p>`;
-  html += variantsHtml(c);
-  if (n.cutInfo && !n.cutInfo.available) html += `<p class="eff">${esc(cutUnavailable(n.cutInfo))}</p>`;
-  const why = c.variants.find((v) => v.status === 'new');
-  html += why ? whyHtml({ ...why, whyKey: 'savings_gap', per: sav ? sav.per : 0 }, 'month') : '';
-  return `${html}</section>`;
-}
-function moreHtml(mv) {
+function needsHtml(mk) {
+  if (O.fc.noBalance) return '';
+  const mv = monthView(S, mk, O);
+  if (mv.past) return '';
+  let html = mv.cards.map(needSection).join('');
+  const hasCreditNeed = mv.cards.some((c) => c.need && (c.need.trigger === 'big_payment' || c.need.cause !== 'savings'));
+  // причина, по которой кредитной строки нет: сначала режим, потом согласие (4.1.6)
+  if (hasCreditNeed && isStatements()) html += `<p class="mline">${te('month.need.credit_off_mode')}</p>`;
+  else if (hasCreditNeed && S.offersConsent === false) html += `<div class="row-link"><p class="mline" style="margin:0!important">${te('consent.offers.off_hint')}</p><button class="lnk" type="button" data-act="mydata" data-fk="need-data">${te('month.need.offers_link')}</button></div>`;
   const byMonth = new Map();
-  for (const n of mv.moreNeeds) { const mk = monthKey(n.date); byMonth.set(mk, (byMonth.get(mk) || 0) + 1); }
-  // в ручном режиме «Предложений» нет — без ссылки на них (как в листе дня, C-42)
-  const manual = isManual();
-  return [...byMonth].map(([mk, cnt]) => `<section class="card glass alert soft"><p>${te('month.more_gaps', { n: cnt, month_prep: mon(`${mk}-01`).prep }, manual ? (s) => s.replace(/ Подробности.*$/, '') : undefined)}</p>${manual ? '' : `<div class="acts"><button class="btn sec" type="button" data-act="goto-offers">${te('month.more_gaps.btn')}</button></div>`}</section>`).join('');
-}
-function advanceHtml(mk) {
-  const s = settingsOf(S);
-  const g = { cal: ctx.cal, gross: s.gross, ndfl: ctx.ndfl };
-  const w = workingDays(mk, ctx.cal);
-  const a = advance(mk, g);
-  const share = w.firstHalf / w.total;
-  const pd = payDate(mk, s.advanceDay, ctx.cal);
-  const { y, m } = monthParts(mk);
-  const reqDay = Math.min(s.advanceDay, daysInMonth(y, m));
-  const R = 24, C = 2 * Math.PI * R;
-  const pct = Math.round(share * 100);
-  // «50 %» — с неразрывным пробелом, как во всех текстах (copy.md, раздел 0); 12 px помещается во внутренний круг 42 px
-  const ring = `<svg class="ring" viewBox="0 0 58 58" role="img" aria-label="${esc(t('aria.ring', { pct }))}"><circle cx="29" cy="29" r="${R}" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="6"/><circle cx="29" cy="29" r="${R}" fill="none" stroke="#7FE3FF" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(C * share).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 29 29)"/><text x="29" y="33" text-anchor="middle" font-size="12" font-weight="800" fill="#F4F7FF">${pct}${NB}%</text></svg>`;
-  let line = t('month.advance.share', { h: w.firstHalf, wd: w.total });
-  if (m > 1) {
-    const prev = shiftMonth(mk, -1);
-    const diff = a - advance(prev, g);
-    if (Math.abs(diff) >= 100) line += ` ${t(diff < 0 ? 'month.advance.less' : 'month.advance.more', { diff: num(Math.abs(diff)), prev_month_prep: mon(`${prev}-01`).prep })}`;
+  for (const n of mv.moreNeeds) { const k = monthKey(n.date); byMonth.set(k, (byMonth.get(k) || 0) + 1); }
+  for (const [k, cnt] of byMonth) {
+    const line = t('month.more_gaps', { n: cnt, month_prep: monOf(k).prep }, isStatements() ? (s) => s.replace(/ Подробности.*$/, '') : undefined);
+    html += `<div class="row-link"><p class="mline" style="margin:0!important">${esc(line)}</p>${isStatements() ? '' : `<button class="lnk" type="button" data-act="goto-offers" data-fk="more|${k}">${te('month.more_gaps.btn')}</button>`}</div>`;
   }
-  if (+pd.slice(8, 10) !== reqDay) line += ` ${t('month.advance.shift', { req: reqDay, pd: +pd.slice(8, 10) })}`;
-  return `<section class="card glass avans">${ring}<div><h3>${te('month.advance.title', { pd: +pd.slice(8, 10), month_gen: mon(pd).gen, advance: num(a) })}</h3><p>${esc(line)}</p></div></section>`;
-}
-
-// --- сетка: характер дня под числом (9.3) ---
-function charLines(key) {
-  const c = CH[key];
-  if (!c) return [];
-  return UI.charForm[key] === 'fallback' ? c.fallback : c.grid;
-}
-/** Легенда подписи (copy.md, раздел 4) — той же формой, что в сетке: при запасной «счёт» легенда пишет «счёт от 5 000 ₽» (C-20). */
-function legendOf(key) {
-  const c = CH[key];
-  if (!c) return '';
-  return UI.charForm[key] === 'fallback' ? c.legend.replace(c.grid.join(' '), c.fallback.join(' ')) : c.legend;
-}
-function charFull(info) {
-  const c = CH[info.char.key];
-  if (info.char.key === 'payout') return fill(c.full[0], { payout: payw(info.payout.src).nom });
-  if (info.char.key === 'off') return info.holiday ? c.full[1] || c.full[0] : c.full[0];
-  return c.full[0];
-}
-/** Оплата крупного платежа из копилки: сам платёж и что вернётся на карту (или сколько доплатить с карты). */
-function savePayAria(e) {
-  const a = alts('aria.day.save_pay');
-  const p = { name_lc: nameOf(e.billId).lc, amount: num(e.info), back: num(e.amount), saved: num(e.saved + e.interest), card: num(e.amount) };
-  if (e.amount < 0) return fill(a[2], p, 'aria.day.save_pay');
-  return fill(e.saved > e.info ? a[1] : a[0], p, 'aria.day.save_pay');
-}
-function dayAria(info) {
-  const d = info.date, w = WD[weekday(d)];
-  const ev = alts('aria.day.events');
-  const parts = info.events.filter((e) => e.amount !== 0 || e.src === 'inst_pay').map((e) => {
-    if (e.src === 'save_pay') return savePayAria(e);
-    if (e.src === 'inst_pay') return t('aria.day.inst_pay', { name_lc: nameOf(e.billId).lc, amount: num(e.info) });
-    if (e.dir === 'in' || (e.dir === 'info' && e.amount > 0)) return fill(ev[0], { payout: PAY[e.src] ? payw(e.src).nom : evName(e).toLowerCase(), amount: num(e.amount) });
-    if (e.src === 'recurring' && e.status === 'found') return fill(ev[2], { name_lc: nameOf(e.recurringId).lc, amount: num(e.amount) });
-    return fill(ev[1], { name_lc: e.src === 'recurring' ? nameOf(e.recurringId).lc : e.src === 'planned' ? nameOf(e.billId).lc : evName(e).toLowerCase(), amount: num(e.amount) });
-  });
-  const fcs = alts('aria.day.forecast');
-  const fcTxt = info.future && info.balance != null ? fill(info.balance < 0 ? fcs[1] : fcs[0], { balance: sgn(info.balance) }) : fcs[2];
-  return t('aria.day', { d: +d.slice(8, 10), month_gen: mon(d).gen, weekday: w.name, char_full: charFull(info), events: parts.length ? parts.join('; ') : ev[3], forecast: fcTxt });
-}
-function calendarHtml(mk, events) {
-  const days = monthDays(mk);
-  const lead = weekday(days[0]);
-  let grid = '<span aria-hidden="true"></span>'.repeat(lead);
-  for (const d of days) {
-    const info = dayInfo(S, d, O.fc, events);
-    const key = info.char.key;
-    const cls = ['day'];
-    if (info.off) cls.push('off');
-    if (d === ctx.asOf) cls.push('today');
-    if (key === 'short') cls.push('red');
-    const dots = info.events.filter((e) => e.amount !== 0).slice(0, 3).map((e) => `<i class="dot ${e.amount > 0 ? 'in' : e.src === 'recurring' && e.status === 'found' ? 'sg' : 'out'}"></i>`).join('');
-    const lines = charLines(key);
-    const lab = lines.length ? `<span class="cl c-${key}" aria-hidden="true">${lines.map((l) => `<span>${esc(l)}</span>`).join('')}</span>` : '';
-    grid += `<button class="${cls.join(' ')}" type="button" data-act="day" data-date="${d}" data-char="${key}" data-fk="day|${d}" aria-label="${esc(dayAria(info))}"${d === ctx.asOf ? ' aria-current="date"' : ''}><span class="dn" aria-hidden="true">${+d.slice(8, 10)}</span><span class="dots" aria-hidden="true">${dots}</span>${lab}</button>`;
-  }
-  const wk = (COPY.t['cal.weekdays'] || '').split(' · ').map((w) => `<span>${esc(w)}</span>`).join('');
-  const dl = (COPY.t['cal.legend.dots'] || '').split(' · ');
-  const order = ['quiet', 'busy', 'payout', 'payment', 'off', 'short'];
-  const legend = `<div class="legend"><span><i class="dot in"></i>${esc(dl[0] || '')}</span><span><i class="dot out"></i>${esc(dl[1] || '')}</span><span><i class="dot sg"></i>${esc(dl[2] || '')}</span></div>
-<div class="legend">${order.map((k) => `<span class="c-${k}"><b>${esc(legendOf(k))}</b></span>`).join('')}</div><p class="legend-t">${te('cal.legend.title')}</p>`;
-  return `<section class="card glass cal" aria-label="${esc(`${MON[+mk.slice(5, 7) - 1].name} ${mk.slice(0, 4)}`)}"><div class="wk" aria-hidden="true">${wk}</div><div class="grid">${grid}</div>${legend}</section>`;
-}
-
-// --- «Банк нашёл регулярные платежи» ---
-function foundHtml(isCurrent) {
-  if (isManual()) return isCurrent ? `<section class="card glass"><p class="sub">${te('manual.found_empty')}</p></section>` : '';
-  const found = ctx.recurring.filter((r) => S.recurringStatus[r.id] === 'found');
-  if (!found.length) return UI.foundDone ? `<section class="card glass alert ok"><p>${te('found.done')}</p></section>` : '';
-  const cards = found.map((r) => {
-    const nm = nameOf(r.id);
-    const last3 = r.dates.slice(-3).map(fdate);
-    return `<section class="card glass sg-card"><div class="sg-ic" aria-hidden="true">${esc(nm.name[0])}</div><div>
-<h3>${te('found.card.title', { name: nm.name, day: r.day, amount: num(r.amount) })}</h3>
-<span class="chip ${r.confidence === 'regular' ? 'ac' : 'wr'}">${te(r.confidence === 'regular' ? 'found.chip.regular' : 'found.chip.likely')}</span>
-<p>${te('found.proof', { count: r.count, d1: last3[0], d2: last3[1], d3: last3[2] })}</p>
-<div class="acts"><button class="btn pri" type="button" data-act="rec-confirm" data-id="${r.id}" data-fk="rec-confirm|${r.id}">${te('found.confirm')}</button><button class="btn sec" type="button" data-act="rec-hide" data-id="${r.id}" data-fk="rec-hide|${r.id}">${te('found.hide')}</button></div></div></section>`;
-  }).join('');
-  return `<h2 class="sect">${te('found.title')}</h2><p class="sect-sub">${te('found.sub')}</p>${cards}`;
-}
-function incomeHtml(mk) {
-  if (isManual()) return '';
-  const g = O.groups.find((x) => x.trigger === 'income' && monthKey(x.date) === mk);
-  if (!g) return '';
-  const n = g.offers.filter((o) => o.status === 'new').length;
-  return `<section class="card glass alert info"><h3>${te('month.income.title', { date: fdate(g.date), payout: payw('vacation_pay').nom, amount: num(g.income.amount) })}</h3>
-<p>${te('month.income.text', { n })}</p><div class="acts"><button class="btn sec" type="button" data-act="goto-offers" data-group="${esc(g.id)}">${te('month.income.btn')}</button></div></section>`;
-}
-function rowHtml(e, withDate = true) {
-  const amountTxt = e.src === 'inst_pay' ? `<div class="a mut">${rub(e.info)}</div>` : `<div class="a ${e.amount > 0 ? 'pos' : ''}">${srub(e.amount)}</div>`;
-  const d = withDate ? `<div class="d"><b>${+e.date.slice(8, 10)}</b><small>${esc(WD[weekday(e.date)].short)}</small></div>` : '';
-  const note = evNote(e);
-  return `<div class="row">${d}<div class="t"><div>${esc(evName(e))}</div>${note ? `<small>${esc(note)}</small>` : ''}</div>${amountTxt}</div>`;
-}
-function listHtml(mk, events) {
-  const rows = events.filter((e) => e.src && evName(e));
-  if (!rows.length) return '';
-  return `<h2 class="sect">${te('month.list.title', { month_gen: mon(`${mk}-01`).gen })}</h2><section class="card glass rows">${rows.map((e) => rowHtml(e)).join('')}</section>`;
-}
-
-// ---------------------------------------------------------------------
-// Вкладка «Год»
-// ---------------------------------------------------------------------
-function yearHtml() {
-  const rows = yearRows(S, O.fc);
-  let html = `<section class="card glass"><div class="lbl">${te('year.intro.title')}</div><p class="sub" style="margin-top:4px">${te('year.intro.text')}</p></section><section class="card glass rows">`;
-  for (const r of rows) {
-    const name = MON[+r.month.slice(5, 7) - 1].name;
-    let small = t('year.row.advance', { advance: num(r.advance), h: r.wd.firstHalf, wd: r.wd.total });
-    for (const b of r.big) {
-      if (b.kind === 'bill') small += ` ${t('year.row.big', { name_lc: nameOf(b.id).lc, amount: num(b.amount) })}`;
-      else if (b.kind === 'vacation_pay') small += ` ${t('year.row.vacation_pay', { income: num(b.amount) })}`;
-      else if (b.kind === 'vacation') small += ` ${t('year.row.vacation', { vac_from: fdate(b.date) })}`;
+  if (!isStatements()) {
+    for (const g of O.groups.filter((x) => x.trigger === 'income' && monthKey(x.date) === mk)) {
+      const n = g.offers.filter((o) => o.status !== 'hidden').length;
+      if (!n) continue;
+      html += `<div class="row-link"><p class="mline" style="margin:0!important">${te('month.need.income_row', { vac_date: fdate(g.date), income: num(g.income.amount), n })}</p><button class="lnk" type="button" data-act="goto-offers" data-group="${esc(g.id)}" data-fk="inc|${esc(g.id)}">${te('month.need.income_btn')}</button></div>`;
     }
-    for (const p of r.products) {
-      if (p.type === 'limit') small += ` ${t('year.row.limit', { payday: fdate(p.payday) })}`;
-      if (p.type === 'installment') small += ` ${t('year.row.inst', { monthly: num(p.monthly), first_month_gen: mon(p.first_date).gen })}`;
-      if (p.type === 'savings') small += ` ${t('year.row.save', { per: num(p.per) })}`;
-    }
-    const chip = r.past ? `<span class="chip na">${te('year.chip.history')}</span>` : `<span class="chip ${r.min.balance < 0 ? 'bad' : 'ok'}">${te('year.chip.min', { min: sgn(r.min.balance) })}</span>`;
-    const aria = t('aria.year_row', { month: name, advance: num(r.advance), min: r.min ? sgn(r.min.balance) : '' }, r.past ? (s) => s.replace(/, минимум прогноза \{min\}[^.]*/, '') : undefined);
-    html += `<button class="yr" type="button" data-act="year-month" data-month="${r.month}" data-fk="yr|${r.month}" aria-label="${esc(aria)}"><span class="n">${esc(name)}</span><span class="b"><span class="bar"><i style="width:${Math.min(100, r.share * 160).toFixed(0)}%"></i></span><small>${esc(small)}</small></span>${chip}</button>`;
   }
-  return `${html}</section><p class="foot-note">${te('year.horizon')}</p>`;
+  return html ? `<section class="card glass" id="b-need">${html}</section>` : '';
+}
+
+/** Главный экран: «На карте сейчас» → календарь → выбранный день → траты → прогноз → «Что можно сделать» (3.4). */
+function monthHtml() {
+  const mk = UI.month;
+  const events = monthEvents(S, mk, O.fc).filter(shownEvent);
+  if (!UI.sel || monthKey(UI.sel) !== mk) UI.sel = mk === curMonth() ? asOf() : `${mk}-01`;
+  const empty = isStatements() && !(S.accounts || []).length;
+  let html = heroHtml();
+  html += calendarHtml(mk, events);
+  html += `<section class="card glass dayb" id="b-day" aria-live="polite">${dayBlockHtml(UI.sel, events)}</section>`;
+  if (!empty) html += catsHtml(mk);
+  if (!O.fc.noBalance) html += forecastHtml(mk);
+  html += needsHtml(mk);
+  return html;
 }
 
 // ---------------------------------------------------------------------
-// Вкладка «Предложения»
+// «Траты» (4.5): итог, категории, регулярные операции
 // ---------------------------------------------------------------------
-const CHIP = { credit: 'offers.chip.credit', savings: 'offers.chip.savings', partner: 'offers.chip.partner', advice: 'offers.chip.advice' };
-function termsOf(o) {
-  if (o.type !== 'installment') return o;
-  if (o.status === 'accepted') return o;
-  const m = UI.terms[o.id] || o.months;
-  return { ...o.terms[m], months: m };
+function regRow(r, hidden) {
+  const nm = r.source === 'bank' ? (r.kind === 'advance' || r.kind === 'salary' ? payw(r.kind).cap : nameOf(r.id).name) : r.title || '';
+  const bits = [];
+  if (r.day) bits.push(t('cat.regular.day', { d: r.day }));
+  if (r.source === 'bank' && r.period === 'semi') bits.push(t('month.list.note.semi_planned').split(' · ')[0]);
+  if (!hidden) bits.push(t(r.status === 'found' ? 'cat.regular.found' : 'cat.regular.confirmed'));
+  const chip = r.source === 'statement' ? ` <span class="chip na">${te('cat.regular.src_statement', { mask: r.mask || '' })}</span>` : '';
+  const canHide = r.kind !== 'advance' && r.kind !== 'salary';
+  const act = hidden
+    ? `<button class="del" type="button" data-act="rec-restore" data-src="${r.source}" data-id="${esc(r.id)}" data-fk="rr|${esc(r.id)}" style="color:var(--accent)">${te('common.restore')}</button>`
+    : canHide ? `<button class="del" type="button" data-act="rec-hide" data-src="${r.source}" data-id="${esc(r.id)}" data-fk="rh|${esc(r.id)}" aria-label="${esc(`${t('found.hide')}: ${nm}`)}">${te('found.hide')}</button>` : '';
+  return `<div class="rrow"><span class="t">${esc(nm)}${chip}<small>${esc(bits.join(' · '))}</small></span><span class="a${r.amount > 0 ? ' pos' : ''}">${srub(r.amount)}</span>${act}</div>`;
 }
+function regularHtml() {
+  const rv = regularView(S);
+  const found = foundList(S);
+  let html = `<section class="card glass reg" id="b-reg"><h3>${te('cat.regular.title')}</h3>`;
+  if (!rv.incomes.length && !rv.payments.length && !rv.hidden.length) return `${html}<p class="sub">${te('cat.regular.empty')}</p></section>`;
+  if (rv.incomes.length) html += `<h4>${te('cat.regular.in')}</h4>${rv.incomes.map((r) => regRow(r, false)).join('')}`;
+  if (rv.payments.length) html += `<h4>${te('cat.regular.out')}</h4>${rv.payments.map((r) => regRow(r, false)).join('')}`;
+  if (found.length) html += `<button class="found-row" type="button" data-act="found" data-from="spend" data-fk="found-spend"><i class="dot sg" aria-hidden="true"></i><span>${te('cal.found_row', { n: found.length })}</span><span class="go" aria-hidden="true">${te('cal.found_btn')}</span></button>`;
+  if (rv.hidden.length) {
+    html += `<button class="hint-row" type="button" data-act="reg-toggle" aria-expanded="${UI.regOpen}" data-fk="reg-toggle"><span>${te('cat.regular.hidden', { n: rv.hidden.length })}</span><span>${te('cat.regular.show')}</span></button>`;
+    if (UI.regOpen) html += rv.hidden.map((r) => regRow(r, true)).join('');
+  }
+  return `${html}</section>`;
+}
+function spendHtml() {
+  const mk = UI.month;
+  if (isStatements() && !(S.accounts || []).length) {
+    return `<section class="card glass empty-hero"><p>${te('cat.empty_statements')}</p><div class="acts"><button class="btn pri full" type="button" data-act="import-open" data-entry="empty" data-fk="spend-add">${te('cat.empty_statements_btn')}</button></div></section>`;
+  }
+  const v = spendView(S, mk);
+  if (v.future) return `<section class="card glass"><p>${te('cat.future', { month: monOf(mk).name })}</p></section>${regularHtml()}`;
+  const label = v.current ? t('cat.total.label_cur', { d: +asOf().slice(8, 10), month_gen: monOf(mk).gen }) : t('cat.total.label', { month_prep: monOf(mk).prep });
+  let html = `<section class="card glass spend-top"><div class="lbl">${esc(label)}</div><div class="big">${rub(v.total)}</div><p class="cmp">${esc(compareText(v, 'spend'))}</p>`;
+  if (v.refunds > 0) html += `<p class="sub" style="margin-top:4px">${te('cat.refunds', { refunds: num(v.refunds) })}</p>`;
+  html += '</section>';
+  if (!v.cats.length) html += `<section class="card glass"><p>${te('cat.empty', { month_prep: monOf(mk).prep })}</p></section>`;
+  else {
+    html += `<section class="card glass" id="b-cats-all"><h3>${te('cat.list.title')}</h3>${barHtml(v.cats)}${v.cats.map((c) => catRowHtml(c, 'spend', true)).join('')}`;
+    if (v.otherDefault > 0) html += `<button class="hint-row" type="button" data-act="cat" data-cat="default" data-from="spend" data-fk="cat-default"><span>${te('cat.other_hint', { n: v.otherDefault })}</span>${ICON.chev}</button>`;
+    html += `<p class="sub" style="margin-top:8px">${te('cat.source')}</p></section>`;
+  }
+  return html + regularHtml();
+}
+
+// ---------------------------------------------------------------------
+// «Предложения» (4.4): группы по событиям, статусы на строке, без фильтров
+// ---------------------------------------------------------------------
 function offerTitle(o) {
   const tm = termsOf(o);
   switch (o.type) {
     case 'limit': return t('offer.limit.feed.title', { limit: num(o.limit), payday: fdate(o.payday) });
-    case 'move': return t('offer.move.feed.title', { name_acc: nameOf(o.recurringId).acc, new_date: fdate(o.to) });
+    case 'move': return t('offer.move.feed.title', { name_acc: recName(o.recurringId).acc, new_date: fdate(o.to) });
     case 'cut': return cutTitle(o, 'offer.cut.feed.title');
     case 'installment': return t('offer.inst.feed.title', { amount: num(o.amount), months: tm.months, monthly: num(tm.monthly) });
     case 'savings': return t('offer.save.feed.title', { name_acc: nameOf(o.billId).acc, per: num(o.per) });
@@ -727,13 +1029,13 @@ function feedText(o) {
     case 'move': return [t('offer.move.feed.text'), t('offer.move.feed.cost')];
     case 'cut': return [t('offer.cut.feed.text', cutP(o)), t('offer.cut.feed.cost')];
     case 'installment': return [t('offer.inst.feed.text', { amount: num(o.amount), date: fdate(o.date), first_date: fdate(tm.first_date) }), t('offer.inst.feed.cost', { overpay: num(tm.overpay), rate: pctOf(o.rate) })];
-    case 'savings': return [`${t('offer.save.feed.text', { n: o.n, date: fdate(o.date), amount: num(o.per * o.n) })} ${o.effect ? saveEffect(o) : ''}`.trim(), t('offer.save.feed.cost', { interest: num(o.interest), save_rate: pctOf(o.rate) })];
+    case 'savings': return [`${t('offer.save.feed.text', { n: o.n, date: fdate(o.date), amount: num(o.per * o.n) })} ${saveEffect(o)}`.trim(), t('offer.save.feed.cost', { interest: num(o.interest), save_rate: pctOf(o.rate) })];
     case 'savings_reduce': return [reduceText(o), t('common.free')];
     case 'savings_cancel': return [t('month.savings_gap.cancel.text'), t('common.free')];
     case 'insurance': return [t('offer.insurance.feed.text', { vac_from: fdate(o.vacFrom), vac_to: fdate(o.vacTo) }), t('offer.insurance.feed.cost', { price: num(o.price) })];
-    case 'travel_cashback': return [t('offer.travel.feed.text', { travel_month_prep: mon(`${o.travelMonth}-01`).prep, cashback: num(o.cashback) }), t('offer.travel.feed.cost', { pct: o.pct })];
+    case 'travel_cashback': return [t('offer.travel.feed.text', { travel_month_prep: monOf(o.travelMonth).prep, cashback: num(o.cashback) }), t('offer.travel.feed.cost', { pct: o.pct })];
     case 'fx': return [t('offer.fx.feed.text'), t('offer.fx.feed.cost')];
-    case 'income_savings': return [t('offer.income_save.feed.text', { next_payday: o.nextPayday ? fdate(o.nextPayday) : '' }), t('offer.income_save.feed.cost', { interest: num(o.interest), save_rate: pctOf(ctx.saveAccount.rate) })];
+    case 'income_savings': return [t('offer.income_save.feed.text', { next_payday: o.nextPayday ? fdate(o.nextPayday) : '' }), t('offer.income_save.feed.cost', { interest: num(o.interest), save_rate: pctOf(S.ctx.saveAccount.rate) })];
     case 'busy_cashback': return [t('offer.busy.feed.text', { median: num(o.median), cashback: num(o.cashback) }), t('offer.busy.feed.cost', { pct: o.pct })];
     default: return ['', ''];
   }
@@ -757,6 +1059,11 @@ function acceptLabel(o) {
   }
 }
 const isAdvice = (o) => o.kind === 'advice';
+/** «До {выплаты} {даты} не хватит {deficit} ₽» у крупного платежа; если выплаты в горизонте нет — без хвоста про выплату. */
+function bigShort(key, n) {
+  const p = { payout_gen: payw(n.payout).gen, next_payday: n.payday ? fdate(n.payday) : '', deficit: num(n.deficit) };
+  return n.payday ? t(key, p) : t(key, p, (s) => s.replace(/ до \{payout_gen\} \{next_payday\}/, ''));
+}
 function groupHead(g) {
   const n = g.need;
   if (g.trigger === 'income') return [t('offers.group.income', { vac_date: fdate(g.date), income: num(g.income.amount) }), t('offers.group.income.ctx', { vac_from: fdate(g.income.from), vac_to: fdate(g.income.to) })];
@@ -764,7 +1071,6 @@ function groupHead(g) {
   const p0 = g.offers[0] || {};
   if (g.trigger === 'big_payment') {
     const b = n ? n.bill : { id: p0.billId, date: g.date, amount: p0.amount };
-    // дефицит — минимум всей серии дней с минусом, поэтому «до {выплаты}», как на карточке «Месяца», а не «в этот день»
     const ctxTxt = !n ? '' : n.deficit > 0 ? bigShort('offers.group.big.ctx_short', n) : t('offers.group.big.ctx_ok');
     return [t('offers.group.big', { date: fdate(b.date), name_lc: nameOf(b.id).lc, amount: num(b.amount) }), ctxTxt];
   }
@@ -773,26 +1079,27 @@ function groupHead(g) {
   if (!n) return [head, ''];
   const ctxTxt = n.payday
     ? t('offers.group.gap.ctx', { min: sgn(n.min.balance), min_date: fdate(n.min.date), payout: payw(n.payout).nom, payday: fdate(n.payday) })
-    : `${t('offers.group.gap.ctx', { min: sgn(n.min.balance), min_date: fdate(n.min.date) }, (s) => s.replace(/, \{payout\} придёт \{payday\}/, ''))} ${t('month.gap.no_payday')}`;
+    : `${t('offers.group.gap.ctx', { min: sgn(n.min.balance), min_date: fdate(n.min.date) }, (s) => s.replace(/, \{payout\} придёт \{payday\}/, ''))} ${noPaydayText()}`;
   return [head, ctxTxt];
 }
-function itemHtml(o, screen = 'offers') {
-  queueShown(o, screen);
-  const [text, cost] = feedText(o);
+function itemHtml(o, cls, screen = 'offers') {
   const st = o.status;
-  let acts = '';
-  if (st === 'new') {
-    acts = isAdvice(o)
-      ? btn('pri', 'offer-apply', o, esc(acceptLabel(o)), ` data-screen="${screen}"`) + btn('sec', 'offer-decline', o, te('common.not_now'), ` data-screen="${screen}"`)
-      : btn('pri', 'offer-open', o, esc(acceptLabel(o)), ` data-screen="${screen}"`) + btn('sec', 'offer-decline', o, te('common.not_now'), ` data-screen="${screen}"`);
-  } else if (st === 'accepted') acts = btn('sec', 'offer-cancel', o, te('offers.item.cancel'));
-  else acts = btn('sec', 'offer-restore', o, te('offers.item.restore'));
+  if (st === 'hidden') {
+    const title = offerTitle(o);
+    return `<div class="hid-row"><p class="sub">${te('offers.hidden_row', { title: title.charAt(0).toLowerCase() + title.slice(1) })}</p>${btn('sec', 'offer-restore', o, te('offers.item.restore'))}</div>`;
+  }
+  const [text, cost] = feedText(o);
   const free = o.kind !== 'credit' && o.kind !== 'partner';
-  return `<article class="item ${st}"><div class="tags"><span class="chip ${o.kind === 'credit' ? 'wr' : o.kind === 'partner' ? 'ac' : 'ok'}">${te(CHIP[o.kind])}</span><span class="chip na">${te(`offers.status.${st}`)}</span></div>
-<h4>${esc(offerTitle(o))}</h4><p>${esc(text)}</p><p class="cost ${free ? 'free' : ''}">${esc(cost)}</p><div class="acts">${acts}</div></article>`;
-}
-function feedItems() {
-  return O.groups.map((g) => ({ g, items: g.offers.filter((o) => UI.filter === 'all' || o.status === UI.filter) }));
+  if (st === 'accepted') {
+    const chip = `<span class="chip ok">${te(isAdvice(o) ? 'offers.status.applied' : 'offers.status.connected')}</span>`;
+    return `<div class="vrow done"><div class="tags">${chipHtml(o)}${chip}</div><h4>${esc(offerTitle(o))}</h4><p class="vd">${esc(text)}</p><div class="acts">${btn('sec', 'offer-cancel', o, te('offers.item.cancel'))}</div></div>`;
+  }
+  queueShown(o, screen);
+  const sc = ` data-screen="${screen}"`;
+  const acts = isAdvice(o)
+    ? btn(cls, 'offer-apply', o, esc(acceptLabel(o)), sc)
+    : btn(o.kind === 'credit' || o.kind === 'partner' ? 'sec' : cls, 'offer-open', o, esc(acceptLabel(o)), sc) + (free ? '' : btn('sec', 'offer-decline', o, te('common.not_now'), sc));
+  return `<div class="vrow"><div class="tags">${chipHtml(o)}</div><h4>${esc(offerTitle(o))}</h4><p class="vd">${esc(text)}</p><p class="vd ${free ? 'free' : 'cost'}">${esc(cost)}</p><div class="acts">${acts}</div></div>`;
 }
 /** Почему «Отложить из отпускных» не предлагается: по прогнозу до следующей выплаты (C-10). */
 function incomeSaveNone(g) {
@@ -800,53 +1107,173 @@ function incomeSaveNone(g) {
   if (!m) return '';
   const p = { min: sgn(m.balance), min_date: fdate(m.date), payout_gen: payw(g.nextPayout).gen, next_payday: g.nextPayday ? fdate(g.nextPayday) : '' };
   const key = m.balance < 0 ? 'offer.income_save.none' : 'offer.income_save.none_low';
-  // выплаты до конца горизонта нет — «до 31 декабря» вместо «до аванса 25 декабря»
-  return g.nextPayday ? t(key, p) : t(key, { ...p, payout_gen: '', next_payday: fdate(ctx.horizonEnd) }, (s) => s.replace('{payout_gen} ', ''));
+  return g.nextPayday ? t(key, p) : t(key, { ...p, payout_gen: '', next_payday: fdate(S.ctx.horizonEnd) }, (s) => s.replace('{payout_gen} ', ''));
 }
 function offersHtml() {
-  if (isManual()) return `<section class="card glass"><p>${te('offers.empty.manual')}</p></section>`;
-  const all = O.groups.flatMap((g) => g.offers);
-  const cnt = { all: all.length, new: all.filter((o) => o.status === 'new').length, accepted: all.filter((o) => o.status === 'accepted').length, hidden: all.filter((o) => o.status === 'hidden').length };
-  const names = { all: 'offers.filter.all', new: 'offers.filter.new', accepted: 'offers.filter.accepted', hidden: 'offers.filter.hidden' };
-  const chips = Object.keys(names).map((f) => {
-    const label = t(names[f], { n: cnt[f] });
-    return `<button class="fchip" type="button" role="tab" id="tab-${f}" aria-selected="${UI.filter === f}" aria-controls="feed" data-act="filter" data-v="${f}" data-fk="filter|${f}" aria-label="${esc(t('aria.filter', { filter_name: label.split(' · ')[0], n: cnt[f] }))}">${esc(label)}</button>`;
-  }).join('');
+  let top = `<div class="offers-top"><p>${te('offers.sub')}</p><button class="lnk" type="button" data-act="rule" data-fk="rule">${te('offers.rule_link')}</button></div>`;
+  if (isStatements()) return `${top}<section class="card glass"><p>${te('offers.empty.statements')}</p></section>`;
+  const allowed = bankOffersAllowed(S);
+  if (S.offersConsent === false) top += `<section class="card glass"><p>${te('consent.offers.off_hint')}</p><button class="lnk" type="button" data-act="mydata" data-fk="off-data">${te('month.need.offers_link')}</button></section>`;
   let feed = '';
-  for (const { g, items } of feedItems()) {
-    // разрыв без вариантов (нет бесплатных — нет и кредита, C-17) остаётся в ленте «Все» с честной строкой: на него ссылается «Месяц»
-    const bare = !items.length && UI.filter === 'all' && g.need && g.need.noFree;
+  for (const g of O.groups) {
+    const items = g.offers.filter((o) => allowed || o.status === 'accepted' || (o.kind !== 'credit' && o.kind !== 'partner'));
+    const bare = !items.length && g.need && g.need.noFree;
     if (!items.length && !bare) continue;
     const [head, ctxTxt] = groupHead(g);
-    feed += `<section class="card glass group" id="${gid(g.id)}" data-group="${esc(g.id)}" tabindex="-1"><h3>${esc(head)}</h3>${ctxTxt ? `<p class="ctx">${esc(ctxTxt)}</p>` : ''}`;
-    feed += items.map((o) => itemHtml(o)).join('');
-    if (bare) feed += `<p class="sub" style="margin-top:10px">${esc(noFreeText(g.need))}</p>`;
-    if (g.trigger === 'income' && g.noIncomeSave && UI.filter === 'all') feed += `<p class="sub" style="margin-top:10px">${esc(incomeSaveNone(g))}</p>`;
+    const pri = items.find((o) => o.status === 'new' && o.kind !== 'credit' && o.kind !== 'partner');
+    feed += `<section class="card glass group" id="${gid(g.id)}" data-group="${esc(g.id)}" data-trigger="${g.trigger}" tabindex="-1"><h3>${esc(head)}</h3>${ctxTxt ? `<p class="ctx">${esc(ctxTxt)}</p>` : ''}`;
+    feed += items.map((o) => itemHtml(o, o === pri ? 'pri' : 'sec')).join('');
+    if (bare) feed += `<p class="mline">${esc(noFreeText(g.need))}</p>`;
+    if (g.trigger === 'income' && g.noIncomeSave) feed += `<p class="mline">${esc(incomeSaveNone(g))}</p>`;
+    const why = items.find((o) => o.status === 'new');
+    if (why) feed += whyLink(g.need && g.need.cause === 'savings' ? { ...why, whyKey: 'savings_gap' } : why, 'offers');
     feed += '</section>';
   }
-  if (!feed) {
-    const key = !all.length ? 'offers.empty.all' : `offers.empty.${UI.filter}`;
-    feed = `<section class="card glass"><p>${te(key)}</p></section>`;
-  }
-  return `<section class="card glass rule"><p>${te('offers.rule')}</p></section><div class="fchips" role="tablist" aria-label="${esc(t('hdr.offers_title'))}">${chips}</div><div id="feed" role="tabpanel" aria-labelledby="tab-${UI.filter}">${feed}</div>`;
+  if (!feed) feed = `<section class="card glass"><p>${te(S.offersConsent === false && O.groups.length ? 'offers.empty.off' : 'offers.empty.all')}</p></section>`;
+  return top + feed;
 }
 
 // ---------------------------------------------------------------------
-// «Почему я это вижу» и тексты листа оффера
+// «Счета» (4.6): чьи данные, наш банк, другие банки, главная кнопка
+// ---------------------------------------------------------------------
+function modeSegHtml(where) {
+  const b = (v, key) => `<button type="button" data-act="mode" data-v="${v}" aria-pressed="${(v === 'statements') === isStatements()}" data-fk="mode|${where}|${v}">${te(key)}</button>`;
+  return `<div class="mode-seg" role="group" aria-label="${esc(t('aria.mode'))}">${b('api', 'mode.demo')}${b('statements', 'mode.statements')}</div>`;
+}
+const modeHint = () => (isStatements() ? t('mode.statements_hint', { today: fullDate(TODAY) }) : t('mode.demo_hint', { as_of_full: fullDate(ctx.asOf) }));
+function accountRows() {
+  const accs = [...(S.accounts || [])].sort((a, b) => (a.periodTo < b.periodTo ? 1 : -1));
+  if (!accs.length) return `<p class="sub">${te('acc.other.empty')}</p>`;
+  const fc = O.fc;
+  return accs.map((a) => {
+    const name = a.mask ? t('acc.other.row', { mask: a.mask }) : t('acc.other.row_nomask');
+    const bal = a.closing != null ? `<small>${te('acc.other.balance', { balance: sgn(a.closing) })}</small>` : '';
+    const now = (fc.accounts || []).find((x) => x.id === a.id);
+    const amt = now && now.balance != null ? `<span class="a">${now.estimated ? `≈${NB}` : ''}${rub(now.balance)}</span>` : '';
+    return `<div class="arow"><span class="t">${esc(name)}<small>${te('acc.other.period', { from: fdate(a.periodFrom), until: fdate(a.periodTo), ops: a.ops })}</small>${bal}</span>${amt}</div>
+<div class="acc-acts"><button class="lnk" type="button" data-act="import-open" data-entry="update" data-fk="upd|${esc(a.id)}">${te('acc.other.update')}</button><button class="lnk" type="button" data-act="delete-one" data-id="${esc(a.id)}" data-fk="del|${esc(a.id)}" style="color:var(--bad)">${te('acc.other.delete')}</button></div>`;
+  }).join('');
+}
+function accountsHtml() {
+  let html = `<section class="card glass"><h3>${te('mode.title')}</h3>${modeSegHtml('acc')}<p class="sub" style="margin-top:8px">${esc(modeHint())}</p></section>`;
+  if (!isStatements()) {
+    const s = settingsOf(S);
+    html += `<section class="card glass"><h3>${te('acc.bank.title')}</h3>
+<div class="arow"><span class="t">${te('acc.bank.card')}</span><span class="a">${te('acc.bank.balance', { balance: sgn(s.balance) })}</span></div>
+<div class="arow"><span class="t">${te('acc.bank.savings')}<small>${te('acc.bank.rate', { save_rate: pctOf(ctx.saveAccount.rate) })}</small></span><span class="a">${te('acc.bank.balance', { balance: sgn(ctx.saveAccount.balance) })}</span></div>
+<p class="src"><i aria-hidden="true"></i>${te('acc.bank.source', { as_of: fdate(ctx.asOf) })}</p></section>`;
+  }
+  html += `<section class="card glass"><h3>${te(isStatements() ? 'acc.other.title_statements' : 'acc.other.title')}</h3>${accountRows()}</section>`;
+  html += `<div class="add-block"><button class="btn pri full" type="button" data-act="import-open" data-entry="accounts" data-fk="acc-add">${te(isStatements() ? 'acc.add_statements' : 'acc.add')}</button><p class="sub">${te('acc.add_hint')}</p></div>`;
+  html += `<section class="card glass" style="margin-top:12px;padding:4px 16px"><button class="line-btn" type="button" data-act="add-open" data-from="accounts" data-fk="acc-manual">${te('acc.manual')}${ICON.chev}</button><button class="line-btn" type="button" data-act="mydata" data-fk="acc-data">${te('acc.data')}${ICON.chev}</button></section>`;
+  return html;
+}
+
+// ---------------------------------------------------------------------
+// Листы снизу: стек (категория → операция, «Мои данные» → подтверждение). Esc, «Назад» на Android и нажатие
+// на фон закрывают верхний лист; фокус возвращается на кнопку, которая его открыла.
+// ---------------------------------------------------------------------
+const SHEETS = [];
+const sheetTop = () => SHEETS[SHEETS.length - 1] || null;
+const sheetOpen = (kind) => SHEETS.some((s) => s.kind === kind);
+function sheetHead(titleHtml, closeLabel) {
+  return `<div class="sh-head"><h2 id="shTitle" tabindex="-1">${titleHtml}</h2><button class="x" type="button" data-act="sheet-close" aria-label="${esc(closeLabel || t('aria.sheet_close'))}">${ICON.x}</button></div>`;
+}
+/** Открыть лист поверх экрана (или поверх другого листа). render() — разметка листа, вызывается при каждой перерисовке. */
+function openSheet(kind, render, opener, opts = {}) {
+  const entry = { kind, render, opener: opener || document.activeElement, full: !!opts.full, onClose: opts.onClose || null, onBack: opts.onBack || null, data: opts.data || null };
+  SHEETS.push(entry);
+  paintSheet({ focus: true });
+  return entry;
+}
+function paintSheet({ focus = false, keepScroll = false } = {}) {
+  const top = sheetTop();
+  if (!top) return;
+  const sheet = $('sheet'), wrap = $('wrap');
+  const sc = keepScroll ? sheet.scrollTop : 0;
+  const act = document.activeElement;
+  const fk = keepScroll && act && sheet.contains(act) && act.dataset ? act.dataset.fk : null;
+  sheet.innerHTML = `<div class="grab" aria-hidden="true"></div>${top.render()}`;
+  sheet.scrollTop = sc;
+  wrap.classList.toggle('full', top.full);
+  wrap.inert = false;
+  wrap.classList.add('open');
+  for (const id of ['hdr', 'scroll', 'tabbar']) $(id).inert = true;
+  if (fk) {
+    const el = sheet.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
+    if (el) { el.focus({ preventScroll: true }); return; }
+  }
+  if (focus || (keepScroll && !sheet.contains(document.activeElement))) {
+    const f = sheet.querySelector('[data-autofocus]') || sheet.querySelector('h2');
+    if (f) f.focus({ preventScroll: true });
+  }
+}
+/** Перерисовать верхний лист на месте (прокрутка и фокус сохраняются). */
+const refreshSheet = () => { if (SHEETS.length) paintSheet({ keepScroll: true }); };
+function hideSheetLayer() {
+  const wrap = $('wrap');
+  wrap.classList.remove('open', 'full');
+  wrap.inert = true;
+  for (const id of ['hdr', 'scroll', 'tabbar']) $(id).inert = false;
+  setTimeout(() => { if (!SHEETS.length) $('sheet').innerHTML = ''; }, 300);
+}
+/** Вернуть фокус: на ту же кнопку, а если её перерисовали — на кнопку с тем же data-fk; иначе — на заголовок листа или экрана. */
+function restoreFocus(target) {
+  let el = target;
+  if (el && !document.contains(el) && el.dataset && el.dataset.fk) el = document.querySelector(`[data-fk="${CSS.escape(el.dataset.fk)}"]`);
+  if (el && document.contains(el) && el.focus && !el.closest('[inert]')) { el.focus({ preventScroll: true }); return; }
+  const f = SHEETS.length ? $('sheet').querySelector('h2') : $('scroll');
+  if (f) f.focus({ preventScroll: true });
+}
+/** Закрыть верхний лист; под ним снова виден предыдущий. */
+function popSheet(reason = 'close') {
+  const top = SHEETS.pop();
+  if (!top) return;
+  if (top.onClose) top.onClose(reason);
+  if (SHEETS.length) paintSheet();
+  else hideSheetLayer();
+  restoreFocus(top.opener);
+}
+/** Закрыть все листы (переход на другой экран). */
+function closeSheets(reason = 'close') {
+  if (!SHEETS.length) return;
+  const first = SHEETS[0];
+  while (SHEETS.length) { const s = SHEETS.pop(); if (s.onClose) s.onClose(reason); }
+  hideSheetLayer();
+  restoreFocus(first.opener);
+}
+/** Esc и «Назад»: лист может сам обработать шаг назад (импорт), иначе закрывается. */
+function sheetBack() {
+  const top = sheetTop();
+  if (!top) return false;
+  if (top.onBack && top.onBack()) return true;
+  popSheet('back');
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// «Почему я это вижу» и лист оффера (4.3)
 // ---------------------------------------------------------------------
 function whyText(o) {
   const pw = payw(o.payout);
   const inc = o.income ? { vac_date: fdate(o.date), income: num(o.income), vac_from: fdate(o.vacFrom), vac_to: fdate(o.vacTo) } : {};
-  if (o.whyKey === 'savings_gap') return t('why.savings_gap', { per: num(o.per), gap_date: fdate(o.date) });
+  if (o.whyKey === 'savings_gap' || o.type === 'savings_reduce' || o.type === 'savings_cancel') {
+    const sav = S.products.find((p) => p.id === o.savingsId);
+    return t('why.savings_gap', { per: num(sav ? sav.per : 0), gap_date: fdate(o.date) });
+  }
   switch (o.type) {
-    case 'limit': return t(o.partialWhy === 'savings' ? 'why.limit_save' : 'why.limit', { gap_date: fdate(o.date), payout: pw.nom, payday: fdate(o.payday) });
-    case 'move': return t('why.move', { name: nameOf(o.recurringId).name });
+    case 'limit': {
+      const base = t(o.partialWhy === 'savings' ? 'why.limit_save' : 'why.limit', { gap_date: fdate(o.date), payout: pw.nom, payday: fdate(o.payday) });
+      // прогноз учитывает выписку другого банка: она может только уменьшить лимит или убрать его (5.2, И-4)
+      const acc = o.importOn ? (S.accounts || []).find((a) => a.mask) || (S.accounts || [])[0] : null;
+      return acc ? `${base} ${t('why.import_on', { mask: acc.mask || '' })}` : base;
+    }
+    case 'move': return t('why.move', { name: recName(o.recurringId).name });
     case 'cut': return t('why.cut', cutP(o));
-    case 'installment': return o.short ? t('why.inst', { amount: num(o.amount), date: fdate(o.date) }) : t('why.inst_ok', { amount: num(o.amount), date: fdate(o.date) });
+    case 'installment': return t(o.short ? 'why.inst' : 'why.inst_ok', { amount: num(o.amount), date: fdate(o.date) });
     case 'savings': return t('why.save', { date: fdate(o.date), n: o.n });
-    case 'savings_reduce': case 'savings_cancel': return t('why.savings_gap', { per: num((S.products.find((p) => p.id === o.savingsId) || {}).per || 0), gap_date: fdate(o.date) });
-    case 'insurance': return t('why.insurance', { ...inc, travel_month_prep: ctx.travel ? mon(`${ctx.travel.month}-01`).prep : '' });
-    case 'travel_cashback': return t('why.travel', { ...inc, travel_month_prep: mon(`${o.travelMonth}-01`).prep, travel_spent: num(o.travelSpent) });
+    case 'insurance': return t('why.insurance', { ...inc, travel_month_prep: S.ctx.travel ? monOf(S.ctx.travel.month).prep : '' });
+    case 'travel_cashback': return t('why.travel', { ...inc, travel_month_prep: monOf(o.travelMonth).prep, travel_spent: num(o.travelSpent) });
     case 'fx': return t('why.fx', inc);
     case 'income_savings': return t('why.income_save', { ...inc, next_payday: o.nextPayday ? fdate(o.nextPayday) : '' });
     case 'busy_cashback': return t('why.busy', { weekday_dat_pl_cap: cap1(wdList(o.weekdays)), median: num(o.median), pct_more: o.pctMore });
@@ -869,6 +1296,7 @@ function miniChart(before, after, from, to) {
 function sheetParts(o) {
   const tm = termsOf(o);
   const pw = payw(o.payout);
+  const c = S.ctx;
   const inc = o.income ? { vac_date: fdate(o.date), income: num(o.income), vac_from: fdate(o.vacFrom), vac_to: fdate(o.vacTo) } : {};
   const after = forecast(acceptOffer(S, o, { months: tm.months }));
   const P = { event: '', title: '', gives: '', effect: '', cost: '', note: '', range: null };
@@ -892,24 +1320,20 @@ function sheetParts(o) {
   } else if (o.type === 'savings') {
     Object.assign(P, {
       event: t('offer.save.sheet.event', { date: fdate(o.date), name_lc: nameOf(o.billId).lc, amount: num(o.amount) }), title: t('offer.save.sheet.title', { per: num(o.per) }),
-      gives: t('offer.save.sheet.gives', { per: num(o.per), date: fdate(o.date) }),
-      effect: saveEffect(o),
+      gives: t('offer.save.sheet.gives', { per: num(o.per), date: fdate(o.date) }), effect: saveEffect(o),
       cost: t('offer.save.sheet.cost'), note: t('offer.save.sheet.cost_note', { interest: num(o.interest), save_rate: pctOf(o.rate), date: fdate(o.date) }),
-      range: [addDays(ctx.asOf, 1), addDays(o.date, 8)],
+      range: [addDays(c.asOf, 1), addDays(o.date, 8)],
     });
   } else if (o.type === 'insurance') {
-    // «было → станет» на день оплаты (9.5, п. 3): остаток после страховки вместо остатка без неё.
-    // Мини-графика нет: 1 500 ₽ на шкале декабря (≈ 100 000 ₽) — две линии сливаются и читаются как «без изменений».
     Object.assign(P, {
       event: t('offer.insurance.sheet.event', inc), title: t('offer.insurance.sheet.title'), gives: t('offer.insurance.sheet.gives', inc),
       effect: t('offer.insurance.sheet.effect', { ...inc, min_after: sgn(balanceOn(after, o.date)), min_before: sgn(balanceOn(O.fc, o.date)) }),
-      cost: t('offer.insurance.sheet.cost', { price: num(o.price) }),
-      note: t('offer.insurance.sheet.cost_note', { trip_days: o.tripDays }),
+      cost: t('offer.insurance.sheet.cost', { price: num(o.price) }), note: t('offer.insurance.sheet.cost_note', { trip_days: o.tripDays }),
     });
   } else if (o.type === 'travel_cashback') {
     Object.assign(P, {
       event: t('offer.travel.sheet.event', inc), title: t('offer.travel.sheet.title', { pct: o.pct }),
-      gives: t('offer.travel.sheet.gives', { travel_month_prep: mon(`${o.travelMonth}-01`).prep, travel_spent: num(o.travelSpent), cashback: num(o.cashback) }),
+      gives: t('offer.travel.sheet.gives', { travel_month_prep: monOf(o.travelMonth).prep, travel_spent: num(o.travelSpent), cashback: num(o.cashback) }),
       effect: t('sheet.effect_same'), cost: t('offer.travel.sheet.cost'), note: t('offer.travel.sheet.cost_note'),
     });
   } else if (o.type === 'fx') {
@@ -921,7 +1345,7 @@ function sheetParts(o) {
     Object.assign(P, {
       event: t('offer.income_save.sheet.event', inc), title: t('offer.income_save.sheet.title', { amount: num(o.amount) }),
       gives: t('offer.income_save.sheet.gives', { ...inc, amount: num(o.amount) }), effect: '',
-      cost: t('offer.income_save.sheet.cost'), note: t('offer.income_save.sheet.cost_note', { interest: num(o.interest), save_rate: pctOf(ctx.saveAccount.rate) }),
+      cost: t('offer.income_save.sheet.cost'), note: t('offer.income_save.sheet.cost_note', { interest: num(o.interest), save_rate: pctOf(c.saveAccount.rate) }),
       range: [addDays(o.date, -5), addDays(o.date, 12)],
     });
   } else if (o.type === 'busy_cashback') {
@@ -938,79 +1362,105 @@ function sheetParts(o) {
 const DECLINE = { limit: 'offer.limit.decline', installment: 'offer.inst.decline', savings: 'offer.save.decline', insurance: 'offer.insurance.decline', travel_cashback: 'offer.travel.decline', fx: 'offer.fx.decline', income_savings: 'offer.income_save.decline', busy_cashback: 'offer.busy.decline' };
 function offerSheetHtml(o, screen) {
   const P = sheetParts(o);
-  let html = `<p class="ev">${esc(P.event)}</p><h2 id="shTitle">${esc(P.title)}</h2>`;
-  html += `<div class="lbl" style="margin-top:12px">${te('sheet.gives.label')}</div><p class="gives">${esc(P.gives)}</p>`;
-  if (P.effect) html += `<p class="eff ${o.type === 'savings' && !o.effect.ok ? 'bad' : ''}">${esc(P.effect)}</p>`;
+  let html = `<p class="ev">${esc(P.event)}</p>${sheetHead(esc(P.title))}`;
+  html += `<div class="lbl" style="margin-top:8px">${te('sheet.gives.label')}</div><p class="gives">${esc(P.gives)}</p>`;
+  if (P.effect) html += `<p class="eff${o.type === 'savings' && o.effect && !o.effect.ok ? ' bad' : ''}">${esc(P.effect)}</p>`;
   html += P.chart;
   if (o.type === 'installment') {
     const cur = termsOf(o).months;
-    html += `<div class="lbl" style="margin-top:12px" id="termLbl">${te('offer.inst.sheet.term_label')}</div><div class="terms" role="radiogroup" aria-labelledby="termLbl">${o.options.map((m) => `<button type="button" role="radio" aria-checked="${m === cur}" tabindex="${m === cur ? 0 : -1}" data-act="term" data-id="${esc(o.id)}" data-months="${m}" aria-label="${esc(t('aria.term', { months: m }))}">${te('offer.inst.sheet.term_option', { months: m })}</button>`).join('')}</div>`;
+    html += `<div class="lbl" style="margin-top:12px" id="termLbl">${te('offer.inst.sheet.term_label')}</div><div class="terms" role="radiogroup" aria-labelledby="termLbl">${o.options.map((m) => `<button type="button" role="radio" aria-checked="${m === cur}" tabindex="${m === cur ? 0 : -1}" data-act="term" data-id="${esc(o.id)}" data-months="${m}" data-fk="term|${m}" aria-label="${esc(t('aria.term', { months: m }))}">${te('offer.inst.sheet.term_option', { months: m })}</button>`).join('')}</div>`;
   }
   const free = o.kind !== 'credit';
-  html += `<div class="plate"><div class="lbl">${te('sheet.cost.label')}</div><div class="val ${free ? 'pos' : ''}">${esc(P.cost)}</div><p>${esc(P.note)}</p></div>`;
+  html += `<div class="plate"><div class="lbl">${te('sheet.cost.label')}</div><div class="val${free ? ' pos' : ''}">${esc(P.cost)}</div><p>${esc(P.note)}</p></div>`;
   if (o.kind === 'credit') {
+    // «Без кредита» — бесплатные варианты той же потребности, посчитанные по тому же прогнозу (4.3)
     const g = O.groups.find((x) => x.id === o.group);
-    const freeAlts = g ? g.offers.filter((x) => x.status === 'new' && (x.kind === 'advice' || x.kind === 'savings')) : [];
+    const alts = g ? g.offers.filter((x) => x.status === 'new' && (x.kind === 'advice' || x.kind === 'savings')) : [];
     html += `<div class="alt"><div class="lbl">${te('sheet.alt.label')}</div>`;
-    if (freeAlts.length) {
-      html += freeAlts.map((a) => {
-        const label = a.type === 'move' ? t('month.gap.move.title', { name_acc: nameOf(a.recurringId).acc, new_date: fdate(a.to) }) : a.type === 'cut' ? t('offer.cut.btn', { cap: num(a.cap) }) : a.type === 'savings' ? t('month.big.save.btn', { per: num(a.per) }) : offerTitle(a);
-        return `<button class="btn sec" type="button" data-act="${a.kind === 'advice' ? 'offer-apply' : 'offer-open'}" data-id="${esc(a.id)}" data-screen="${screen}">${esc(label)}</button>`;
+    if (alts.length) {
+      html += alts.map((a) => {
+        const label = a.type === 'move' ? t('month.gap.move.title', { name_acc: recName(a.recurringId).acc, new_date: fdate(a.to) }) : a.type === 'cut' ? t('offer.cut.btn', { cap: num(a.cap) }) : a.type === 'savings' ? t('month.big.save.btn', { per: num(a.per) }) : offerTitle(a);
+        return `<button class="btn sec" type="button" data-act="${a.kind === 'advice' ? 'offer-apply' : 'offer-open'}" data-id="${esc(a.id)}" data-screen="${screen}" data-fk="alt|${esc(a.id)}">${esc(label)}</button>`;
       }).join('');
-    } else if (g && g.offers.some((x) => x.status !== 'new' && (x.kind === 'advice' || x.kind === 'savings'))) {
-      // бесплатный вариант этой потребности уже подключён или скрыт — он есть, просто не в списке «новых»
-      html += `<p class="sub">${te('sheet.alt.elsewhere')}</p>`;
-    } else html += `<p class="sub">${esc(noFreeText(g && g.need))}</p>`;
+    } else if (g && g.offers.some((x) => x.status !== 'new' && (x.kind === 'advice' || x.kind === 'savings'))) html += `<p class="sub">${te('sheet.alt.elsewhere')}</p>`;
+    else html += `<p class="sub">${esc(noFreeText(g && g.need))}</p>`;
     html += '</div>';
   }
   html += `<div class="sacts"><button class="btn pri" type="button" data-act="sheet-accept" data-id="${esc(o.id)}" data-screen="${screen}">${esc(acceptLabel(o))}</button><button class="btn sec" type="button" data-act="offer-decline" data-id="${esc(o.id)}" data-screen="${screen}">${te(DECLINE[o.type] || 'common.not_now')}</button></div>`;
-  html += `<div style="margin-top:6px">${whyHtml(o, 'sheet')}</div><p class="dnote">${te('sheet.demo_note')}</p>`;
+  html += `<div style="margin-top:6px">${whyLink(o, 'sheet')}</div><p class="dnote">${te('sheet.demo_note')}</p>`;
   return html;
 }
-
-// ---------------------------------------------------------------------
-// Листы (bottom sheets): открыть, закрыть, Esc, фокус
-// ---------------------------------------------------------------------
-let lastFocus = null;
-function openSheet(html, kind, opener) {
-  lastFocus = opener || document.activeElement;
-  UI.sheet = kind;
-  const sheet = $('sheet');
-  sheet.innerHTML = `<div class="grab" aria-hidden="true"></div>${html}`;
-  sheet.scrollTop = 0;
-  const wrap = $('wrap');
-  wrap.inert = false;
-  wrap.classList.add('open');
-  for (const id of ['hdr', 'scroll', 'tabbar']) $(id).inert = true;
-  const f = sheet.querySelector('input,select,button:not([data-act="why"])') || sheet.querySelector('h2');
-  if (f) { if (f.tagName === 'H2') f.setAttribute('tabindex', '-1'); f.focus({ preventScroll: true }); }
-}
-function closeSheet() {
-  if (!UI.sheet) return;
-  UI.sheet = null;
-  UI.sheetOffer = null;
-  const wrap = $('wrap');
-  wrap.classList.remove('open');
-  wrap.inert = true;
-  for (const id of ['hdr', 'scroll', 'tabbar']) $(id).inert = false;
-  setTimeout(() => { if (!UI.sheet) $('sheet').innerHTML = ''; }, 300);
-  let target = lastFocus;
-  if (target && !document.contains(target) && target.dataset && target.dataset.fk) target = $('scroll').querySelector(`[data-fk="${CSS.escape(target.dataset.fk)}"]`);
-  if (target && document.contains(target) && target.focus) target.focus({ preventScroll: true });
+function offerSheet(o, screen, opener) {
+  // кредит и предложения партнёров — только демо-клиенту с согласием (4.3, 5.2)
+  if ((o.kind === 'credit' || o.kind === 'partner') && !bankOffersAllowed(S)) return;
+  track('offer_open', { offer_id: o.id, kind: o.kind, screen });
+  openSheet('offer', () => {
+    const cur = O.byId[o.id];
+    return cur ? offerSheetHtml(cur, screen) : sheetHead('');
+  }, opener, { data: { id: o.id } });
 }
 
-/** Заголовок карточки потребности на «Месяце»: лист дня «не хватит» называет ту карточку, к которой ведёт его кнопка (C-42). */
-function needTitle(n) {
-  if (n.trigger === 'big_payment') return t('month.big.title', { date: fdate(n.bill.date), name_lc: nameOf(n.bill.id).lc, amount: num(n.bill.amount) });
-  if (n.cause === 'savings') return t('month.savings_gap.title', { gap_date: fdate(n.date) });
-  return t('month.gap.title');
+// ---------------------------------------------------------------------
+// Согласие на персональные предложения банка (5.2, И-1): один раз, в момент нехватки или крупного платежа
+// ---------------------------------------------------------------------
+function setOffersConsent(value, where) {
+  const prev = MS.api.offersConsent;
+  MS.api = { ...MS.api, offersConsent: value };
+  if (MODE === 'api') S = MS.api;
+  CONSENT.offers = { value, date: ctx.asOf };
+  if (prev !== value) track('consent_changed', { consent: 'offers', value, where });
+  if (prev === true && value === false) track('offer_optout', { kind: 'all' });
+  recompute();
 }
-/** Потребность, в серию дней с минусом которой входит date, и где её карточка: на открытом месяце, на месяце потребности
- *  или на текущем (там — две ближайшие, C-12). card = null — карточки на «Месяце» нет (строка «Ещё N раз…»), она в «Предложениях». */
+function consentOffersSheet(where, opener) {
+  if (MODE !== 'api' || sheetOpen('consent')) return;
+  UI.consentAsked = true;
+  track('consent_prompt_shown', { consent: 'offers', where });
+  let answered = false;
+  openSheet('consent', () => `${sheetHead(te('consent.offers.title'))}<p>${te('consent.offers.text')}</p>
+<div class="shield"><div class="sh-t">${ICON.shield}<span>${te('consent.offers.data')}</span></div></div>
+<p class="sub">${te('consent.offers.optional')}</p><p class="sub">${te('consent.offers.revoke')}</p>
+<div class="sacts"><button class="btn sec" type="button" data-act="offers-consent" data-v="1" data-where="${where}">${te('consent.offers.accept')}</button><button class="btn sec" type="button" data-act="offers-consent" data-v="0" data-where="${where}">${te('consent.offers.decline')}</button></div>`, opener, {
+    data: { where, answer: (v) => { answered = true; return v; } },
+    // закрыть лист без ответа — то же, что «Не показывать»; сам он больше не появляется (И-1)
+    onClose: () => { if (!answered && MS.api.offersConsent !== true) { const was = MS.api.offersConsent; setOffersConsent(false, where); if (was !== false) toast(t('toast.consent.offers_off')); render({ keepScroll: true }); } },
+  });
+}
+function answerOffersConsent(value, where) {
+  const top = sheetTop();
+  if (top && top.kind === 'consent' && top.data) top.data.answer(value);
+  setOffersConsent(value, where);
+  popSheet('answered');
+  render({ keepScroll: true });
+  if (sheetOpen('mydata')) refreshSheet();
+  toast(t(value ? 'toast.consent.offers_on' : 'toast.consent.offers_off'));
+}
+/** Первый раз, когда клиент видит нехватку или крупный платёж: блок 6 на экране, нажат вывод или группа в «Предложениях». */
+function maybeAskOffers(where = 'need') {
+  if (MODE !== 'api' || UI.loading || UI.consentAsked || S.offersConsent !== null || ONB.active || SHEETS.length) return;
+  if (!O.needs.some((n) => n.trigger === 'big_payment' || n.cause !== 'savings')) return;
+  consentOffersSheet(where, document.activeElement);
+}
+let needObserver = null;
+function observeNeeds() {
+  if (needObserver) { needObserver.disconnect(); needObserver = null; }
+  if (MODE !== 'api' || UI.consentAsked || S.offersConsent !== null || typeof IntersectionObserver !== 'function') return;
+  const els = [...$('scroll').querySelectorAll('.need[data-trigger], .group[data-trigger="gap"], .group[data-trigger="big_payment"]')];
+  if (!els.length) return;
+  needObserver = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting && e.intersectionRatio >= 0.5)) { needObserver.disconnect(); needObserver = null; maybeAskOffers('need'); }
+  }, { root: $('scroll'), threshold: [0.5] });
+  for (const el of els) needObserver.observe(el);
+}
+
+// ---------------------------------------------------------------------
+// Лист дня (4.2)
+// ---------------------------------------------------------------------
+/** Потребность, в серию дней с минусом которой входит date, и где её раздел в блоке 6 (C-42). */
 function shortTarget(date) {
   const n = O.needs.find((x) => x.start <= date && x.end >= date) || null;
   if (!n) return { need: null, month: null, card: null };
-  const cur = monthKey(ctx.asOf), own = monthKey(n.date) < cur ? cur : monthKey(n.date);
+  const cur = curMonth(), own = monthKey(n.date) < cur ? cur : monthKey(n.date);
   for (const mk of [UI.month, own, cur]) {
     if (!mk || mk < cur) continue;
     const card = monthView(S, mk, O).cards.find((c) => c.id === n.id);
@@ -1018,120 +1468,359 @@ function shortTarget(date) {
   }
   return { need: n, month: null, card: null };
 }
-
-function daySheet(date, opener) {
+function advanceBlock(date) {
+  const mk = monthKey(date), c = S.ctx;
+  const s = settingsOf(S);
+  const g = { cal: c.cal, gross: s.gross, ndfl: c.ndfl };
+  const w = workingDays(mk, c.cal);
+  const a = advance(mk, g);
+  const pd = payDate(mk, s.advanceDay, c.cal);
+  const { y, m } = monthParts(mk);
+  const reqDay = Math.min(s.advanceDay, daysInMonth(y, m));
+  let line = t('month.advance.share', { h: w.firstHalf, wd: w.total });
+  if (m > 1) {
+    const prev = shiftMonth(mk, -1);
+    const diff = a - advance(prev, g);
+    if (Math.abs(diff) >= 100) line += ` ${t(diff < 0 ? 'month.advance.less' : 'month.advance.more', { diff: num(Math.abs(diff)), prev_month_prep: monOf(prev).prep })}`;
+  }
+  if (+pd.slice(8, 10) !== reqDay) line += ` ${t('month.advance.shift', { req: reqDay, pd: +pd.slice(8, 10) })}`;
+  return `<section class="card glass"><h3>${te('month.advance.title', { pd: +pd.slice(8, 10), month_gen: mon(pd).gen, advance: num(a) })}</h3><p>${esc(line)}</p></section>`;
+}
+function spendLine(date) {
+  const w = WD[weekday(date)];
+  const hist = isStatements() ? statementHistory(S) : S.ctx.history;
+  if (!hist) return [t('day.char.no_history')];
+  const sp = spendCharacter(hist, date);
+  const p = { weekday_acc: w.acc, half: half(sp.half), median: num(sp.median), pct_more: Math.round((sp.ratio - 1) * 100), pct_less: Math.round((1 - sp.ratio) * 100) };
+  // в выписках дат аванса и зарплаты нет — без половины месяца
+  const edit = hist.statements ? (s) => s.replace(' {half}', '') : undefined;
+  return [t(sp.key === 'busy' ? 'day.char.busy' : sp.key === 'quiet' ? 'day.char.quiet' : 'day.char.normal', p, edit), t('day.char.base', { base: num(hist.base) })];
+}
+function evKind(e) {
+  if (e.src === 'st_rec' && e.status === 'found') return t('day.event.statement_found', { mask: e.mask || '' });
+  if (e.src === 'st_rec' || e.src === 'st_hist') return t('day.event.statement', { mask: e.mask || '' });
+  if (e.src === 'recurring' && e.status === 'found') return t('day.event.found');
+  if (e.src === 'manual') return t('day.event.manual');
+  if (e.productId) return t('day.event.product');
+  return t(e.dir === 'in' || e.amount > 0 ? 'day.event.in' : 'day.event.out');
+}
+function daySheetHtml(date) {
   const mk = monthKey(date);
   const events = monthEvents(S, mk, O.fc).filter(shownEvent);
   const info = dayInfo(S, date, O.fc, events);
   const key = info.char.key;
-  track('day_open', { date, character: key });
   const w = WD[weekday(date)];
   const sub = t(info.holiday ? 'day.sub.holiday' : info.off ? 'day.sub.off' : 'day.sub.work', { weekday: w.name });
-  const sp = isManual() ? null : spendCharacter(ctx.history, date);
-  const spendLine = () => {
-    if (!sp) return t('day.char.manual');
-    const p = { weekday_acc: w.acc, half: half(sp.half), median: num(sp.median), pct_more: Math.round((sp.ratio - 1) * 100), pct_less: Math.round((1 - sp.ratio) * 100) };
-    return t(sp.key === 'busy' ? 'day.char.busy' : sp.key === 'quiet' ? 'day.char.quiet' : 'day.char.normal', p);
-  };
   const lines = [];
-  // «не хватит»: текст называет карточку, к которой ведёт кнопка, — или «Предложения», если карточки на «Месяце» нет (C-42)
   const tg = key === 'short' ? shortTarget(date) : null;
-  const tgVars = !!(tg && tg.card && tg.card.variants.length);
-  if (tg) {
-    const p = { balance: sgn(info.balance), card: tg.need ? needTitle(tg.need) : '' };
-    lines.push(t(tg.card ? (tgVars ? 'day.char.short' : 'day.char.short_info') : isManual() ? 'day.char.short_plain' : 'day.char.short_offers', p));
-  }
-  if (key === 'payout') {
+  if (tg) lines.push(t(tg.card ? 'day.char.short_block' : isStatements() ? 'day.char.short_plain' : 'day.char.short_offers', { balance: sgn(info.balance) }));
+  let adv = '';
+  if (key === 'payout' && info.payout) {
     const e = info.payout;
-    lines.push(t('day.char.payout', { payout_cap: payw(e.src).cap, amount: num(e.amount) }));
-    const req = e.requested || null;
-    if (req && req !== date) lines.push(t('day.char.payout_shift', { req: +req.slice(8, 10), d: +date.slice(8, 10) }));
+    lines.push(t('day.char.payout', { payout_cap: PAY[e.src] ? payw(e.src).cap : evName(e), amount: num(e.amount) }));
+    if (e.src === 'advance' && !isStatements()) adv = advanceBlock(date);
+    else if (e.requested && e.requested !== date) lines.push(t('day.char.payout_shift', { req: +e.requested.slice(8, 10), d: +date.slice(8, 10) }));
   }
-  if (key === 'payment') {
-    const e = info.payment;
-    const nm = e.src === 'recurring' ? nameOf(e.recurringId).name : e.src === 'planned' ? nameOf(e.billId).name : e.name;
-    lines.push(t('day.char.payment', { name: nm, amount: num(-e.amount) }));
-  }
+  if (key === 'payment' && info.payment) lines.push(t('day.char.payment', { name: evName(info.payment), amount: num(-info.payment.amount) }));
   if (key === 'off') lines.push(t(info.holiday ? 'day.char.holiday' : 'day.char.off'));
-  lines.push(spendLine());
-  if (sp) lines.push(t('day.char.base', { base: num(ctx.history.base) }));
-  let html = `<h2 id="shTitle">${te('day.title', { d: +date.slice(8, 10), month_gen: mon(date).gen })}</h2><p class="sub">${esc(sub)}</p>`;
-  html += `<section class="card glass"><div class="lbl ${key !== 'normal' ? `c-${key}` : ''}">${esc(charFull(info))}</div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}</section>`;
-  const bal = info.future ? info.balance : date === ctx.asOf ? O.fc.opening : null;
-  html += `<section class="card glass"><div class="lbl">${te('day.balance.label')}</div><div class="big ${bal != null && bal < 0 ? 'neg' : ''}">${bal == null ? '—' : rub(bal)}</div>${bal == null ? `<p class="sub">${te('day.balance.none', { as_of: fdate(ctx.asOf) })}</p>` : ''}</section>`;
-  if (tg && tg.card) {
-    html += `<div class="acts" style="margin:0 0 12px"><button class="btn pri" type="button" data-act="show-gap" data-date="${date}">${te(tgVars ? 'day.short.btn' : 'day.short.btn_more')}</button></div>`;
-  } else if (tg && !isManual()) {
-    html += `<div class="acts" style="margin:0 0 12px"><button class="btn pri" type="button" data-act="goto-offers"${tg.need ? ` data-group="${esc(tg.need.id)}"` : ''}>${te('day.short.btn_offers')}</button></div>`;
-  }
-  if (info.events.length) {
-    html += `<section class="card glass rows">${info.events.map((e) => {
-      const kindTxt = e.src === 'recurring' && e.status === 'found' ? t('day.event.found') : e.src === 'manual' ? t('day.event.manual') : e.productId ? t('day.event.product') : t(e.dir === 'in' ? 'day.event.in' : 'day.event.out');
+  lines.push(...spendLine(date));
+  let html = `${sheetHead(te('day.title', { d: +date.slice(8, 10), month_gen: mon(date).gen }))}<p class="sub">${esc(sub)}</p>`;
+  html += `<section class="card glass"><div class="lbl${key !== 'normal' ? ` c-${key}` : ''}">${esc(charFull(info))}</div>${lines.map((l) => `<p>${esc(l)}</p>`).join('')}</section>`;
+  const bal = info.future ? info.balance : date === asOf() ? O.fc.opening : null;
+  const known = bal != null && !O.fc.noBalance;
+  html += `<section class="card glass"><div class="lbl">${te('day.balance.label')}</div><div class="big${known && bal < 0 ? ' neg' : ''}">${known ? rub(bal) : '—'}</div>${!known && date < asOf() ? `<p class="sub">${te('day.balance.none', { as_of: fdate(asOf()) })}</p>` : ''}</section>`;
+  if (tg && tg.card) html += `<div class="acts" style="margin:0 0 12px"><button class="btn pri" type="button" data-act="show-gap" data-date="${date}" data-fk="sh-gap">${te(tg.card.variants.length ? 'day.short.btn' : 'day.short.btn_more')}</button></div>`;
+  else if (tg && !isStatements()) html += `<div class="acts" style="margin:0 0 12px"><button class="btn pri" type="button" data-act="goto-offers"${tg.need ? ` data-group="${esc(tg.need.id)}"` : ''}>${te('day.short.btn_offers')}</button></div>`;
+  html += adv;
+  const evs = info.events.filter((e) => (e.amount !== 0 || e.src === 'inst_pay') && evName(e));
+  if (evs.length) {
+    html += `<section class="card glass rows">${evs.map((e) => {
       const del = e.src === 'manual' ? `<button class="del" type="button" data-act="manual-delete" data-id="${esc(e.manualId)}">${te('day.delete')}</button>` : '';
-      const amt = e.src === 'inst_pay' ? `<div class="a mut">${rub(e.info)}</div>` : `<div class="a ${e.amount > 0 ? 'pos' : ''}">${srub(e.amount)}</div>`;
-      return `<div class="row"><div class="t"><div>${esc(evName(e))}</div><small>${esc(kindTxt)}</small>${del}</div>${amt}</div>`;
+      const amt = e.src === 'inst_pay' ? `<div class="a mut">${rub(e.info)}</div>` : `<div class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</div>`;
+      return `<div class="row"><div class="t"><div>${esc(evName(e))}</div><small>${esc(evKind(e))}</small>${del}</div>${amt}</div>`;
     }).join('')}</section>`;
   } else html += `<p class="empty">${te('day.empty')}</p>`;
-  if (key === 'busy' && !isManual()) {
+  // день «много трат»: мягкий кешбэк партнёра, без кредита — только демо-клиенту с согласием (4.2, 5.2)
+  if (key === 'busy' && bankOffersAllowed(S)) {
     const busy = O.groups.find((g) => g.trigger === 'busy_day');
     const o = busy && busy.offers[0];
     if (o && o.status !== 'hidden') {
       queueShown(o, 'day');
-      html += `<section class="card glass alert info"><h3>${te('offer.busy.day.title', { pct: o.pct, weekday_dat_pl: wdList(o.weekdays) })}</h3><p>${te('offer.busy.day.text')}</p>
-<div class="acts">${o.status === 'accepted' ? `<span class="chip ok">${te('offers.status.accepted')}</span>` : `${btn('pri', 'offer-open', o, esc(acceptLabel(o)), ' data-screen="day"')}${btn('sec', 'offer-decline', o, te('common.not_now'), ' data-screen="day"')}`}</div></section>`;
+      html += `<section class="card glass"><h3>${te('offer.busy.day.title', { pct: o.pct, weekday_dat_pl: wdList(o.weekdays) })}</h3><p>${te('offer.busy.day.text')}</p>
+<div class="acts">${o.status === 'accepted' ? `<span class="chip ok">${te('offers.status.accepted')}</span>` : `${btn('sec', 'offer-open', o, esc(acceptLabel(o)), ' data-screen="day"')}${btn('sec', 'offer-decline', o, te('common.not_now'), ' data-screen="day"')}`}</div></section>`;
     }
   }
-  html += `<div class="acts"><button class="btn sec full" type="button" data-act="add-open" data-from="day" data-day="${+date.slice(8, 10)}">${te('day.add', { d: +date.slice(8, 10) })}</button></div>`;
-  openSheet(html, 'day', opener);
-  UI.sheetDay = date;
+  html += `<div class="acts"><button class="btn sec full" type="button" data-act="add-open" data-from="day" data-day="${+date.slice(8, 10)}" data-fk="day-add">${te('day.add', { d: +date.slice(8, 10) })}</button></div>`;
+  return html;
+}
+function daySheet(date, opener) {
+  const events = monthEvents(S, monthKey(date), O.fc).filter(shownEvent);
+  track('day_open', { date, character: dayInfo(S, date, O.fc, events).char.key, surface: 'sheet' });
+  openSheet('day', () => daySheetHtml(date), opener, { data: { date } });
   flushShown();
 }
 
-function offerSheet(o, screen, opener) {
-  track('offer_open', { offer_id: o.id, kind: o.kind, screen });
-  UI.sheetOffer = { id: o.id, screen };
-  openSheet(offerSheetHtml(o, screen), 'offer', opener);
+// ---------------------------------------------------------------------
+// «Прогноз по месяцам», «Как читать календарь», «Все события месяца»
+// ---------------------------------------------------------------------
+function yearSheetHtml() {
+  const rows = yearRows(S, O.fc);
+  let html = sheetHead(te('year.sheet.title'));
+  if (!isStatements()) html += `<p class="sub">${te('year.intro.text')}</p>`;
+  html += '<section class="card glass rows">';
+  for (const r of rows) {
+    const name = `${monOf(r.month).name}${+r.month.slice(0, 4) !== YEAR ? ` ${r.month.slice(0, 4)}` : ''}`;
+    let small = '';
+    if (r.advance != null) {
+      small = t('year.row.advance', { advance: num(r.advance), h: r.wd.firstHalf, wd: r.wd.total });
+      for (const b of r.big) {
+        if (b.kind === 'bill') small += ` ${t('year.row.big', { name_lc: nameOf(b.id).lc, amount: num(b.amount) })}`;
+        else if (b.kind === 'vacation_pay') small += ` ${t('year.row.vacation_pay', { income: num(b.amount) })}`;
+        else if (b.kind === 'vacation') small += ` ${t('year.row.vacation', { vac_from: fdate(b.date) })}`;
+      }
+      for (const p of r.products) {
+        if (p.type === 'limit') small += ` ${t('year.row.limit', { payday: fdate(p.payday) })}`;
+        if (p.type === 'installment') small += ` ${t('year.row.inst', { monthly: num(p.monthly), first_month_gen: mon(p.first_date).gen })}`;
+        if (p.type === 'savings') small += ` ${t('year.row.save', { per: num(p.per) })}`;
+      }
+    }
+    const known = r.min && !O.fc.noBalance;
+    const chip = r.past ? `<span class="chip na">${te('year.chip.history')}</span>` : known ? `<span class="chip ${r.min.balance < 0 ? 'bad' : 'ok'}">${te('year.chip.min', { min: sgn(r.min.balance) })}</span>` : '';
+    const aria = r.advance != null
+      ? t('aria.year_row', { month: name, advance: num(r.advance), min: known ? sgn(r.min.balance) : '' }, !known ? (s) => s.replace(/, минимум прогноза \{min\}[^.]*/, '') : undefined)
+      : `${name}${known ? `: ${t('year.chip.min', { min: sgn(r.min.balance) })}` : ''}`;
+    html += `<button class="row" type="button" data-act="year-month" data-month="${r.month}" data-fk="yr|${r.month}" aria-label="${esc(aria)}"><span class="t"><div>${esc(name)}</div>${small ? `<small>${esc(small)}</small>` : ''}</span>${chip}</button>`;
+  }
+  html += '</section>';
+  if (!isStatements()) html += `<p class="dnote">${te('year.horizon')}</p>`;
+  return html;
 }
-function refreshOfferSheet() {
-  if (UI.sheet !== 'offer' || !UI.sheetOffer) return;
-  const o = O.byId[UI.sheetOffer.id];
-  if (!o) { closeSheet(); return; }
-  const sheet = $('sheet');
-  const keep = sheet.scrollTop;
-  const focusMonths = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.months : null;
-  sheet.innerHTML = `<div class="grab" aria-hidden="true"></div>${offerSheetHtml(o, UI.sheetOffer.screen)}`;
-  sheet.scrollTop = keep;
-  if (focusMonths) { const b = sheet.querySelector(`[data-months="${focusMonths}"]`); if (b) b.focus(); }
+function yearSheet(opener) {
+  if (UI.loading) return;
+  newScreen();
+  track('view_open', { view: 'year' });
+  openSheet('year', yearSheetHtml, opener);
+}
+function legendSheet(opener) {
+  track('legend_open');
+  openSheet('legend', () => {
+    const li = (box, text) => `<li>${box}<span>${text}</span></li>`;
+    const chars = ['short', 'payout', 'payment', 'busy', 'quiet', 'off'].map((k) => li(`<span class="sw-box"><i class="dot ${k === 'payout' ? 'in' : 'out'}" style="opacity:0"></i></span>`, `<b class="c-${k}">${esc(legendOf(k))}</b>`)).join('');
+    return `${sheetHead(te('cal.legend.open'))}<ul class="legend-l">
+${li('<span class="sw-box"><i class="dot in"></i></span>', te('cal.legend.in'))}${li('<span class="sw-box"><i class="dot out"></i></span>', te('cal.legend.out'))}${li('<span class="sw-box"><i class="dot sg"></i></span>', te('cal.legend.found'))}
+${li('<span class="sw-box minus">17</span>', te('cal.legend.minus'))}${li('<span class="sw-box today">11</span>', te('cal.legend.today'))}${li('<span class="sw-box past">3</span>', te('cal.legend.past'))}</ul>
+<h3>${te('cal.legend.chars')}</h3><p class="sub">${te('cal.legend.title')}</p><ul class="legend-l">${chars}</ul><p class="sub" style="margin-top:10px">${te('cal.legend.source')}</p>
+<div class="acts"><button class="btn pri full" type="button" data-act="sheet-close">${te('common.ok')}</button></div>`;
+  }, opener);
+}
+function eventsSheet(opener) {
+  const mk = UI.month;
+  openSheet('events', () => {
+    const rows = monthEvents(S, mk, O.fc).filter(shownEvent).filter((e) => (e.amount !== 0 || e.src === 'inst_pay') && evName(e));
+    let html = sheetHead(te('month.list.title', { month_gen: monOf(mk).gen }));
+    if (!rows.length) return `${html}<p class="empty">${te('day.inline.empty')}</p>`;
+    return `${html}<section class="card glass rows">${rows.map((e) => {
+      const amt = e.src === 'inst_pay' ? `<div class="a mut">${rub(e.info)}</div>` : `<div class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</div>`;
+      const note = evNote(e);
+      return `<div class="row"><div class="d"><b>${+e.date.slice(8, 10)}</b><small>${esc(WD[weekday(e.date)].short)}</small></div><div class="t"><div>${esc(evName(e))}</div>${note ? `<small>${esc(note)}</small>` : ''}</div>${amt}</div>`;
+    }).join('')}</section>`;
+  }, opener);
 }
 
-// --- добавление платежа ---
+// ---------------------------------------------------------------------
+// «Проверьте платежи» — по одному (4.5.5)
+// ---------------------------------------------------------------------
+function foundItem(it) {
+  if (it.source === 'bank') {
+    const r = S.ctx.recurring.find((x) => x.id === it.id);
+    if (!r) return null;
+    const last3 = r.dates.slice(-3).map(fdate);
+    return {
+      title: t('found.card.title', { name: nameOf(r.id).name, day: r.day, amount: num(r.amount) }), regular: r.confidence === 'regular',
+      proof: t('found.proof', { count: r.count, d1: last3[0] || '', d2: last3[1] || '', d3: last3[2] || '' }), src: t('found.src.bank'),
+      confidence: r.confidence, name: nameOf(r.id), day: r.day,
+    };
+  }
+  const r = recOf(it.id);
+  if (!r) return null;
+  const acc = (S.accounts || []).find((a) => a.id === r.accountId);
+  const dates = (r.dates || []).slice(-3).map(fdate).join(', ');
+  return {
+    title: t('found.card.title', { name: recTitle(r.id), day: r.dayOfMonth || +r.lastDate.slice(8, 10), amount: num(Math.abs(r.amount)) }), regular: r.confidence >= RULES.recurringOn,
+    proof: t('import.report.new.proof', { count: r.occurrences || (r.dates || []).length, dates }), src: t('found.src.statement', { mask: acc && acc.mask ? acc.mask : '' }),
+    confidence: Math.round(r.confidence * 100) / 100, name: recName(r.id), day: r.dayOfMonth,
+  };
+}
+function foundSheetHtml(F) {
+  let html = sheetHead(te('found.sheet.title'));
+  if (F.done) return `${html}<p>${te('found.done')}</p><div class="acts"><button class="btn pri full" type="button" data-act="sheet-close" data-autofocus>${te('found.sheet.done_btn')}</button></div>`;
+  const it = F.items[F.i];
+  const x = foundItem(it);
+  if (!x) return html;
+  html += `<p class="sub">${te('found.sheet.sub')}</p><p class="step" aria-label="${esc(t('aria.found_step', { step: F.i + 1, steps: F.items.length }))}">${te('found.sheet.step', { step: F.i + 1, steps: F.items.length })}</p>`;
+  html += `<section class="card glass found-card"><span class="chip ${x.regular ? 'ac' : 'wr'}">${te(x.regular ? 'found.chip.regular' : 'found.chip.likely')}</span><h3>${esc(x.title)}</h3><p>${esc(x.proof)}</p><p>${esc(x.src)}</p></section>`;
+  html += `<div class="sacts"><button class="btn pri" type="button" data-act="found-confirm" data-autofocus>${te('found.confirm')}</button><button class="btn sec" type="button" data-act="found-hide">${te('found.hide')}</button></div>`;
+  return html;
+}
+function foundSheet(from, opener) {
+  const list = foundList(S);
+  if (!list.length) return;
+  track('found_open', { count: list.length, from });
+  const F = { items: list.map((x) => ({ source: x.source, id: x.id })), i: 0, done: false, timer: 0 };
+  openSheet('found', () => foundSheetHtml(F), opener, { data: F, onClose: () => clearTimeout(F.timer) });
+}
+function foundAnswer(confirm) {
+  const top = sheetTop();
+  if (!top || top.kind !== 'found') return;
+  const F = top.data;
+  const it = F.items[F.i];
+  const x = foundItem(it);
+  if (!x) return;
+  setS(setRecurringStatus(S, it.source, it.id, confirm ? 'confirmed' : 'hidden'));
+  if (confirm) track('recurring_confirm', { id: it.id, confidence: x.confidence, source: it.source });
+  else track('recurring_hide', { id: it.id, source: it.source });
+  changed(confirm ? 'recurring_confirm' : 'recurring_hide');
+  persist();
+  render({ keepScroll: true });
+  toast(confirm ? t('toast.recurring.confirm', { name_lc: x.name.lc, day: x.day || '' }) : t('toast.recurring.hide', { name: x.name.name }));
+  if (F.i + 1 < F.items.length) F.i += 1;
+  else {
+    F.done = true;
+    F.timer = setTimeout(() => { if (sheetTop() === top) popSheet('done'); }, 1000);
+  }
+  paintSheet({ focus: true });
+}
+
+// ---------------------------------------------------------------------
+// «Как считается прогноз», «Доход и привычки», «Остаток на счёте»
+// ---------------------------------------------------------------------
+function howSheet(opener) {
+  openSheet('how', () => {
+    let html = sheetHead(te('month.forecast.how'));
+    html += `<p>${esc(isStatements() ? t('month.forecast.how_statements') : t('month.forecast.how_text', { as_of: fdate(asOf()) }))}</p>`;
+    for (const a of S.accounts || []) {
+      html += `<p>${esc(a.closing == null && !isStatements() ? t('month.forecast.how_no_balance', { mask: a.mask || '', as_of: fdate(asOf()) }) : t('month.forecast.how_import', { mask: a.mask || '' }))}</p>`;
+    }
+    return `${html}<div class="acts"><button class="btn sec full" type="button" data-act="settings" data-fk="how-edit">${te('month.forecast.edit')}</button></div>`;
+  }, opener);
+}
+const parseNum = (v) => { const s = String(v).replace(/[\s  ₽]/g, '').replace(',', '.').replace('−', '-'); if (!s) return NaN; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
+function setErr(input, errEl, msg) {
+  errEl.textContent = msg;
+  if (msg) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+}
+/** «Средний день» без правки клиента: то же число, что в листе дня и в лимите трат (C-30). */
+const defaultDaily = () => Math.round(isStatements() ? avgDaily({ ...S, settings: { ...S.settings, daily: null } }) : S.ctx.history.base);
+function settingsSheet(opener) {
+  openSheet('settings', () => {
+    const s = settingsOf(S);
+    const avg = defaultDaily();
+    const daily = s.daily != null ? Math.round(s.daily) : avg;
+    if (isStatements()) {
+      const bal = S.settings && S.settings.balance != null ? S.settings.balance : O.fc.noBalance ? '' : Math.round(O.fc.opening);
+      return `${sheetHead(te('settings.title'))}<p class="sub">${te('settings.sub_statements')}</p><form id="setForm" novalidate>
+<div class="two"><div class="fld"><label for="sBal">${te('settings.balance_sheet.label')}</label><input id="sBal" inputmode="numeric" value="${esc(bal)}" aria-describedby="esBal" data-autofocus><div class="ferr" id="esBal"></div></div>
+<div class="fld"><label for="sDaily">${te('settings.daily.label')}</label><input id="sDaily" inputmode="numeric" value="${daily}" aria-describedby="esDaily hsDaily"><div class="ferr" id="esDaily"></div></div></div>
+<p class="sub" id="hsDaily" style="margin:-4px 0 12px">${te('settings.daily.hint', { avg: num(avg) }, (x) => x.replace(/, по выходным больше\. .*$/, '.'))}</p>
+<button class="btn pri full" type="submit">${te('settings.btn')}</button></form>`;
+    }
+    return `${sheetHead(te('settings.title'))}<p class="sub">${te('settings.sub')}</p><form id="setForm" novalidate>
+<div class="fld"><label for="sGross">${te('settings.gross.label')}</label><input id="sGross" inputmode="numeric" value="${s.gross}" aria-describedby="esGross" data-autofocus><div class="ferr" id="esGross"></div></div>
+<div class="two"><div class="fld"><label for="sBal">${te('settings.balance.label')}</label><input id="sBal" inputmode="numeric" value="${s.balance}" aria-describedby="esBal"><div class="ferr" id="esBal"></div></div>
+<div class="fld"><label for="sDaily">${te('settings.daily.label')}</label><input id="sDaily" inputmode="numeric" value="${daily}" aria-describedby="esDaily hsDaily"><div class="ferr" id="esDaily"></div></div></div>
+<p class="sub" id="hsDaily" style="margin:-4px 0 12px">${te('settings.daily.hint', { avg: num(avg) })}</p>
+<div class="two"><div class="fld"><label for="sAv">${te('settings.advance_day.label')}</label><input id="sAv" inputmode="numeric" value="${s.advanceDay}" aria-describedby="esDays"></div>
+<div class="fld"><label for="sSal">${te('settings.salary_day.label')}</label><input id="sSal" inputmode="numeric" value="${s.salaryDay}" aria-describedby="esDays"></div></div>
+<div class="ferr" id="esDays" style="margin:-4px 0 10px"></div>
+<button class="btn pri full" type="submit">${te('settings.btn')}</button></form>`;
+  }, opener);
+}
+function saveSettingsForm() {
+  const s = settingsOf(S);
+  const avg = defaultDaily();
+  const prevDaily = s.daily != null ? Math.round(s.daily) : avg;
+  const b = parseNum($('sBal').value), d = parseNum($('sDaily').value);
+  const changedFields = [];
+  if (isStatements()) {
+    const errs = { balance: Number.isNaN(b) ? t('err.settings.balance') : '', daily: !(d >= 0) ? t('err.settings.daily') : '' };
+    setErr($('sBal'), $('esBal'), errs.balance); setErr($('sDaily'), $('esDaily'), errs.daily);
+    const bad = ['balance', 'daily'].find((k) => errs[k]);
+    if (bad) { track('form_error', { form: 'settings', field: bad }); $(bad === 'balance' ? 'sBal' : 'sDaily').focus(); return; }
+    const shown = S.settings && S.settings.balance != null ? S.settings.balance : O.fc.noBalance ? null : Math.round(O.fc.opening);
+    const next = { ...S.settings, daily: d === avg ? null : d };
+    if (b !== shown) { next.balance = b; changedFields.push('balance'); }
+    if (d !== prevDaily) changedFields.push('daily');
+    setS({ ...S, settings: next });
+  } else {
+    const g = parseNum($('sGross').value), av = parseNum($('sAv').value), sl = parseNum($('sSal').value);
+    const okDay = (x) => Number.isInteger(x) && x >= 1 && x <= 31;
+    const errs = {
+      gross: !(g > 0) ? t('err.settings.gross') : '', balance: Number.isNaN(b) ? t('err.settings.balance') : '',
+      daily: !(d >= 0) ? t('err.settings.daily') : '',
+      days: !okDay(av) || !okDay(sl) ? t('err.settings.days') : av === sl ? t('err.settings.same_day') : '',
+    };
+    setErr($('sGross'), $('esGross'), errs.gross); setErr($('sBal'), $('esBal'), errs.balance); setErr($('sDaily'), $('esDaily'), errs.daily);
+    $('esDays').textContent = errs.days;
+    for (const id of ['sAv', 'sSal']) if (errs.days) $(id).setAttribute('aria-invalid', 'true'); else $(id).removeAttribute('aria-invalid');
+    const bad = ['gross', 'balance', 'daily', 'days'].find((k) => errs[k]);
+    if (bad) { track('form_error', { form: 'settings', field: bad }); $({ gross: 'sGross', balance: 'sBal', daily: 'sDaily', days: 'sAv' }[bad]).focus(); return; }
+    if (g !== s.gross) changedFields.push('gross');
+    if (b !== s.balance) changedFields.push('balance');
+    if (d !== prevDaily) changedFields.push('daily');
+    if (av !== s.advanceDay) changedFields.push('advance_day');
+    if (sl !== s.salaryDay) changedFields.push('salary_day');
+    setS({ ...S, settings: { ...S.settings, gross: g, balance: b, advanceDay: av, salaryDay: sl, daily: d === avg ? null : d } });
+  }
+  track('settings_save', { changed: changedFields });
+  changed('settings');
+  persist();
+  closeSheets();
+  render({ keepScroll: true });
+  toast(t('toast.settings'));
+}
+function balanceSheet(opener) {
+  openSheet('balance', () => `${sheetHead(te('settings.balance_sheet.title'))}<p>${te('settings.balance_sheet.text')}</p><form id="balForm" novalidate>
+<div class="fld"><label for="bVal">${te('settings.balance_sheet.label')}</label><input id="bVal" inputmode="numeric" autocomplete="off" aria-describedby="ebVal" data-autofocus><div class="ferr" id="ebVal"></div></div>
+<button class="btn pri full" type="submit">${te('settings.balance_sheet.btn')}</button></form>`, opener);
+}
+function saveBalance() {
+  const input = $('bVal');
+  const b = parseNum(input.value);
+  if (Number.isNaN(b)) { setErr(input, $('ebVal'), t('err.balance')); track('form_error', { form: 'balance', field: 'balance' }); input.focus(); return; }
+  setS({ ...S, settings: { ...S.settings, balance: b } });
+  track('settings_save', { changed: ['balance'] });
+  changed('balance_set');
+  persist();
+  closeSheets();
+  render();
+  toast(t('toast.balance', { balance: sgn(b) }));
+}
+
+// ---------------------------------------------------------------------
+// «Новый платёж» (4.11): входы — лист дня, «Счета», пустое состояние «Мои выписки»
+// ---------------------------------------------------------------------
 function addSheet(day, from, opener) {
   track('manual_add_open', { from });
-  const mk = UI.view === 'month' && UI.month ? UI.month : monthKey(ctx.asOf);
-  const prep = mon(`${mk}-01`).prep;
-  const html = `<h2 id="shTitle">${te('add.title')}</h2><p class="sub">${te('add.sub')}</p>
+  const mk = (UI.view === 'month' || UI.view === 'spend') && UI.month && UI.month >= curMonth() ? UI.month : curMonth();
+  const prep = monOf(mk).prep;
+  openSheet('add', () => `${sheetHead(te('add.title'))}<p class="sub">${te('add.sub')}</p>
 <form id="addForm" novalidate>
-<div class="fld"><label for="fName">${te('add.name.label')}</label><input id="fName" name="name" autocomplete="off" placeholder="${esc(t('add.name.placeholder'))}" aria-describedby="eName"><div class="ferr" id="eName"></div></div>
-<div class="two"><div class="fld"><label for="fAmt">${te('add.amount.label')}</label><input id="fAmt" name="amount" inputmode="numeric" placeholder="${esc(t('add.amount.placeholder'))}" aria-describedby="eAmt"><div class="ferr" id="eAmt"></div></div>
-<div class="fld"><label for="fDay">${te('add.day.label')}</label><input id="fDay" name="day" inputmode="numeric" value="${day || ''}" placeholder="${esc(t('add.day.placeholder'))}" aria-describedby="eDay hDay"><div class="ferr" id="eDay"></div></div></div>
-<div class="fld"><span class="hint" id="hDay"></span></div>
+<div class="fld"><label for="fName">${te('add.name.label')}</label><input id="fName" name="name" autocomplete="off" maxlength="60" placeholder="${esc(t('add.name.placeholder'))}" aria-describedby="eName" data-autofocus><div class="ferr" id="eName"></div></div>
+<div class="two"><div class="fld"><label for="fAmt">${te('add.amount.label')}</label><input id="fAmt" name="amount" inputmode="numeric" autocomplete="off" placeholder="${esc(t('add.amount.placeholder'))}" aria-describedby="eAmt"><div class="ferr" id="eAmt"></div></div>
+<div class="fld"><label for="fDay">${te('add.day.label')}</label><input id="fDay" name="day" inputmode="numeric" autocomplete="off" value="${esc(day || '')}" placeholder="${esc(t('add.day.placeholder'))}" aria-describedby="eDay hDay"><div class="ferr" id="eDay"></div></div></div>
+<div class="fld"><span class="hint" id="hDay" aria-live="polite"></span></div>
 <div class="fld"><label for="fFreq">${te('add.freq.label')}</label><select id="fFreq" name="freq"><option value="monthly">${te('add.freq.monthly')}</option><option value="semi">${te('add.freq.semi')}</option><option value="once">${te('add.freq.once', { month_prep: prep })}</option></select></div>
-<button class="btn pri full" type="submit" id="addBtn" data-month="${mk}">${te('add.btn')}</button></form>`;
-  openSheet(html, 'add', opener);
+<button class="btn pri full" type="submit" id="addBtn" data-month="${mk}">${te('add.btn')}</button></form>`, opener);
   updateAddForm();
 }
-const parseNum = (v) => { const s = String(v).replace(/[\s\u00A0₽]/g, '').replace(',', '.').replace('−', '-'); if (!s) return NaN; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
 function updateAddForm() {
+  if (!$('addBtn')) return;
   const amt = parseNum($('fAmt').value), day = Math.round(parseNum($('fDay').value));
   $('addBtn').textContent = amt > 0 ? t('add.btn_amount', { amount: num(amt) }) : t('add.btn');
   const mk = $('addBtn').dataset.month;
   const { y, m } = monthParts(mk);
   const dim = daysInMonth(y, m);
-  $('hDay').textContent = day > dim && day <= 31 ? t('add.hint.short_month', { month_prep: mon(`${mk}-01`).prep, dim }) : '';
-}
-function setErr(input, errEl, msg) {
-  errEl.textContent = msg;
-  if (msg) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+  $('hDay').textContent = day > dim && day <= 31 ? t('add.hint.short_month', { month_prep: monOf(mk).prep, dim }) : '';
 }
 function saveAdd() {
   const f = { name: $('fName'), amount: $('fAmt'), day: $('fDay') };
@@ -1147,173 +1836,1055 @@ function saveAdd() {
   const freq = $('fFreq').value;
   const mk = $('addBtn').dataset.month;
   const id = `m${Date.now().toString(36)}${S.manual.length}`;
-  S = { ...S, manual: [...S.manual, { id, name, amount: Math.round(amt), day, freq, month: mk }] };
-  track('manual_add_save', { freq, mode: isManual() ? 'manual' : 'api' });
+  setS({ ...S, manual: [...S.manual, { id, name, amount: Math.round(amt), day, freq, month: mk }] });
+  track('manual_add_save', { freq, mode: modeCode() });
   changed('manual_add');
-  closeSheet();
+  persist();
+  closeSheets();
   render({ keepScroll: true });
   toast(t('toast.manual.save', { name }));
 }
 
-// --- «Доход и привычки» ---
+// ---------------------------------------------------------------------
+// Лист категории, лист операции и правка категории (4.5.3)
+// ---------------------------------------------------------------------
+/** Название операции: у регулярных платежей демо-клиента — общее название (17.1), у остальных — из данных (через esc). */
+function opTitle(op) {
+  if (op.source === 'bank' && BANK_NAME_ID[op.category]) return nameOf(BANK_NAME_ID[op.category]).name;
+  return op.counterparty || '';
+}
+const opSrcText = (op) => (op.source === 'statement' ? t('cat.op.src_statement', { mask: op.mask || '' }) : t('cat.op.src_bank'));
+/** Операции календаря: правила клиента — в состоянии режима, «Мои выписки» сохраняются на устройстве. */
+const CAL_OPS = {
+  rules: () => S.rules || [],
+  find: (id) => spendOps(S).find((o) => o.id === id) || null,
+  scope: (op) => ruleScope(S, op),
+  save: (op, cat, scope) => { setS(withCategoryRule(S, op, cat, scope)); persist(); },
+  after: () => render({ keepScroll: true }),
+};
+function opRowHtml(op, kind) {
+  const chip = op.source === 'statement' ? ` <span class="chip na">${te('day.event.statement', { mask: op.mask || '' })}</span>` : '';
+  return `<button class="row" type="button" data-act="op" data-id="${esc(op.id)}" data-kind="${kind}" data-fk="op|${esc(op.id)}"><div class="d"><b>${+op.date.slice(8, 10)}</b><small>${esc(monOf(monthKey(op.date)).gen.slice(0, 3))}</small></div><div class="t"><div>${esc(opTitle(op))}${chip}</div></div><div class="a${op.amount > 0 ? ' pos' : ''}">${srub(op.amount)}</div></button>`;
+}
+function categorySheet(catId, from, opener) {
+  const mk = UI.month;
+  track('category_open', { category: catId === 'default' ? 'other' : catId, from });
+  openSheet('category', () => {
+    const ops = categoryOps(S, mk, catId);
+    const name = catName(catId === 'default' ? 'other' : catId);
+    let html = sheetHead(te('cat.sheet.title', { category: name, month_prep: monOf(mk).prep }));
+    if (!ops.length) return `${html}<p class="empty">${te('cat.sheet.empty', { month_prep: monOf(mk).prep })}</p>`;
+    const total = ops.reduce((s, o) => s - o.amount, 0);
+    html += `<p class="sub">${te('cat.sheet.total', { amount: num(total), n: ops.filter((o) => o.amount < 0).length })}</p>`;
+    return `${html}<section class="card glass rows">${ops.map((o) => opRowHtml(o, 'cal')).join('')}</section>`;
+  }, opener, { data: { catId } });
+}
+function opSheetHtml(E) {
+  const op = E.src.find(E.id);
+  if (!op) return sheetHead('');
+  const info = categoryInfo(op, E.src.rules());
+  const w = WD[weekday(op.date)];
+  const canEdit = op.amount < 0 || op.type === 'refund';
+  if (!E.editing) {
+    const how = { mcc: t('cat.op.by_mcc', { mcc: op.mcc != null ? op.mcc : '' }), type: t('cat.op.by_type'), bank: t('cat.op.by_bank'), text: t('cat.op.by_text'), rule: t('cat.op.by_rule'), user: t('cat.op.by_user'), default: t('cat.op.by_default') }[info.source] || '';
+    const catTxt = op.amount > 0 && op.type !== 'refund' ? catName('income') : catName(info.id);
+    return `${sheetHead(esc(opTitle(op)))}<div class="op-big${op.amount > 0 ? ' pos' : ''}">${srub(op.amount)}</div>
+<dl class="op-kv"><div><dt>${te('cat.op.date', { d: +op.date.slice(8, 10), month_gen: mon(op.date).gen, weekday: w.name })}</dt><dd>${esc(opSrcText(op))}</dd></div>
+<div><dt>${te('cat.op.category')}</dt><dd><i class="cd" style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:${esc(catColor(info.id))}" aria-hidden="true"></i>${esc(catTxt)}</dd></div></dl>
+<p class="sub">${esc(how)}</p>${canEdit ? `<div class="acts"><button class="btn sec full" type="button" data-act="op-edit" data-fk="op-edit">${te('cat.op.change')}</button></div>` : ''}`;
+  }
+  const cur = E.cat || info.id;
+  const allowed = ruleAllowed(op);
+  const n = allowed ? E.src.scope(op) : 1;
+  const radios = CATEGORIES.map((c) => `<button type="button" role="radio" aria-checked="${c.id === cur}" tabindex="${c.id === cur ? 0 : -1}" data-act="op-cat" data-cat="${c.id}" data-fk="opc|${c.id}"><i class="cd" style="background:${esc(c.color)}" aria-hidden="true"></i><span>${esc(catName(c.id))}</span><span class="rb" aria-hidden="true"></span></button>`).join('');
+  const remember = allowed
+    ? `<button class="check" type="button" role="checkbox" aria-checked="${E.remember}" data-act="op-remember" data-fk="op-remember"><span class="bx" aria-hidden="true"></span><span>${te('cat.edit.remember', { shop: opTitle(op) })}<small style="display:block;font-size:12px;color:var(--muted);font-weight:600;margin-top:2px">${te('cat.edit.remember_hint', { n })}</small></span></button>`
+    : `<p class="sub">${te('cat.edit.no_rule')}</p>`;
+  const changedCat = cur !== info.id;
+  const label = allowed && E.remember && n > 1 ? t('cat.edit.save_all', { n, category: catName(cur) }) : t('cat.edit.save', { category: catName(cur) });
+  return `${sheetHead(te('cat.edit.title'))}<p class="sub">${esc(opTitle(op))} · ${srub(op.amount)}</p>
+<div class="cats-r" role="radiogroup" aria-labelledby="shTitle">${radios}</div>${remember}
+<div class="sacts col"><button class="btn pri" type="button" data-act="op-save"${changedCat ? '' : ' disabled'}>${esc(label)}</button><button class="btn sec" type="button" data-act="op-cancel">${te('cat.edit.cancel')}</button></div>`;
+}
+function opSheet(id, src, opener) {
+  const op = src.find(id);
+  if (!op) return;
+  track('operation_open', { source: op.source });
+  const E = { id, src, editing: false, cat: null, remember: true };
+  openSheet('op', () => opSheetHtml(E), opener, { data: E, onBack: () => { if (E.editing) { E.editing = false; E.cat = null; paintSheet({ focus: true }); return true; } return false; } });
+}
+function saveCategory() {
+  const top = sheetTop();
+  if (!top || top.kind !== 'op') return;
+  const E = top.data;
+  const op = E.src.find(E.id);
+  if (!op || !E.cat) return;
+  const info = categoryInfo(op, E.src.rules());
+  if (E.cat === info.id) return;
+  const scope = ruleAllowed(op) && E.remember ? 'all' : 'one';
+  const n = scope === 'all' ? E.src.scope(op) : 1;
+  E.src.save(op, E.cat, scope);
+  track('category_changed', { from_cat: info.id, to_cat: E.cat, source: op.source, auto: info.source || 'default', scope });
+  const to = E.cat;
+  popSheet('saved');
+  if (E.src.after) E.src.after();
+  toast(scope === 'all' && n > 1 ? t('toast.cat.all', { n, category: catName(to) }) : t('toast.cat.one', { category: catName(to) }));
+}
+
+// ---------------------------------------------------------------------
+// «Что банк узнаёт», тема, «О приложении», «Ответ API», «Как банк выбирает предложения»
+// ---------------------------------------------------------------------
 function scoreHtml(screen) {
+  const title = `<h2 class="score-t">${te('score.title')}</h2>`;
+  if (isStatements()) return `${title}<p class="sub">${te('score.mode_off')}</p>`;
   const sc = scoringSignals(S);
-  const cap = screen === 'settings' ? 'score.caption_client' : 'score.caption_panel';
-  if (sc.manual) return `<h2 class="score-t">${te('score.title')}</h2><p class="sub">${te('score.manual')}</p><p class="cap">${te(cap)}</p>`;
+  const cap = screen === 'panel' ? 'score.caption_panel' : 'score.caption_client';
   const inc = `${t('score.income.value', { p_on_time: sc.pOnTime, p_expected: sc.pExpected })}, ${sc.sumOk ? t('score.income.sum_ok') : t('score.income.sum_dev', { dev_pct: sc.devPct })}`;
-  const hasFound = ctx.recurring.some((r) => S.recurringStatus[r.id] === 'found');
-  return `<h2 class="score-t">${te('score.title')}</h2><dl>
+  const hasFound = S.ctx.recurring.some((r) => S.recurringStatus[r.id] === 'found');
+  return `${title}<dl>
 <div><dt>${te('score.obligations.label')}</dt><dd>${te('score.obligations.value', { confirmed: sc.confirmed, recognized: sc.recognized })}</dd></div>
 <div><dt>${te('score.on_time.label')}</dt><dd>${sc.expected ? te('score.on_time.value', { on_time: sc.onTime, expected: sc.expected, pct: sc.pct }) : te('score.on_time.none')}</dd></div>
 <div><dt>${te('score.income.label')}</dt><dd>${esc(inc)}</dd></div></dl>
-<p class="cap">${te(cap)}</p>${hasFound ? `<p class="hint">${te('score.hint')}</p>` : ''}`;
+<p class="cap">${te(cap)}</p><p class="cap">${te('score.statements_note')}</p>${hasFound ? `<p class="hint">${te('score.hint')}</p>` : ''}`;
 }
-function themeSeg(id) {
+function themeSeg(where) {
   const cur = UI.theme || 'system';
-  return `<div class="seg2" role="group" aria-label="${esc(t('aria.theme'))}" id="${id}">${['system', 'light', 'dark'].map((v) => `<button type="button" data-act="theme" data-v="${v}" aria-pressed="${cur === v}">${te(`settings.theme.${v}`)}</button>`).join('')}</div>`;
+  return `<div class="seg2" role="group" aria-label="${esc(t('aria.theme'))}">${['system', 'light', 'dark'].map((v) => `<button type="button" data-act="theme" data-v="${v}" aria-pressed="${cur === v}" data-fk="theme|${where}|${v}">${te(`settings.theme.${v}`)}</button>`).join('')}</div>`;
 }
-function sourceSeg(id) {
-  const manual = isManual();
-  return `<div class="seg2" role="group" aria-label="${esc(t('aria.source'))}" id="${id}"><button type="button" data-act="source" data-v="api" aria-pressed="${!manual}">${te('panel.source.api')}</button><button type="button" data-act="source" data-v="manual" aria-pressed="${manual}">${te('panel.source.manual')}</button></div>`;
-}
-function settingsSheet(opener) {
-  const s = settingsOf(S);
-  const manual = isManual();
-  const avg = Math.round(ctx.history.base); // средний день за 90 дней — то же число, что в листе дня (C-30)
-  const daily = manual ? s.manualDaily : s.daily != null ? Math.round(s.daily) : avg;
-  const html = `<h2 id="shTitle">${te('settings.title')}</h2><p class="sub">${te(manual ? 'settings.sub_manual' : 'settings.sub')}</p>
-<form id="setForm" novalidate>
-<div class="fld"><label for="sGross">${te('settings.gross.label')}</label><input id="sGross" inputmode="numeric" value="${s.gross}" aria-describedby="esGross"><div class="ferr" id="esGross"></div></div>
-<div class="two"><div class="fld"><label for="sBal">${te('settings.balance.label')}</label><input id="sBal" inputmode="numeric" value="${s.balance}" aria-describedby="esBal"><div class="ferr" id="esBal"></div></div>
-<div class="fld"><label for="sDaily">${te('settings.daily.label')}</label><input id="sDaily" inputmode="numeric" value="${daily}" aria-describedby="esDaily hsDaily"><div class="ferr" id="esDaily"></div></div></div>
-<p class="sub" id="hsDaily" style="margin:-4px 0 12px">${manual ? te('settings.daily.hint_manual') : te('settings.daily.hint', { avg: num(avg) })}</p>
-<div class="two"><div class="fld"><label for="sAv">${te('settings.advance_day.label')}</label><input id="sAv" inputmode="numeric" value="${s.advanceDay}" aria-describedby="esDays"></div>
-<div class="fld"><label for="sSal">${te('settings.salary_day.label')}</label><input id="sSal" inputmode="numeric" value="${s.salaryDay}" aria-describedby="esDays"></div></div>
-<div class="ferr" id="esDays" style="margin:-4px 0 10px"></div>
-<button class="btn pri full" type="submit">${te('settings.btn')}</button></form>
-<section class="card glass score" style="margin-top:14px">${scoreHtml('settings')}</section>
-<div class="lbl" style="margin:4px 0 6px">${te('settings.theme.label')}</div>${themeSeg('thSet')}`;
-  openSheet(html, 'settings', opener);
-  track('scoring_block_view', { screen: 'settings' });
-}
-function saveSettings() {
-  const s = settingsOf(S);
-  const manual = isManual();
-  const g = parseNum($('sGross').value), b = parseNum($('sBal').value), d = parseNum($('sDaily').value), av = parseNum($('sAv').value), sl = parseNum($('sSal').value);
-  const okDay = (x) => Number.isInteger(x) && x >= 1 && x <= 31;
-  const errs = {
-    gross: !(g > 0) ? t('err.settings.gross') : '', balance: Number.isNaN(b) ? t('err.settings.balance') : '',
-    daily: !(d >= 0) ? t('err.settings.daily') : '',
-    days: !okDay(av) || !okDay(sl) ? t('err.settings.days') : av === sl ? t('err.settings.same_day') : '',
-  };
-  setErr($('sGross'), $('esGross'), errs.gross); setErr($('sBal'), $('esBal'), errs.balance); setErr($('sDaily'), $('esDaily'), errs.daily);
-  $('esDays').textContent = errs.days;
-  for (const id of ['sAv', 'sSal']) if (errs.days) $(id).setAttribute('aria-invalid', 'true'); else $(id).removeAttribute('aria-invalid');
-  const bad = ['gross', 'balance', 'daily', 'days'].find((k) => errs[k]);
-  if (bad) { track('form_error', { form: 'settings', field: bad }); $({ gross: 'sGross', balance: 'sBal', daily: 'sDaily', days: 'sAv' }[bad]).focus(); return; }
-  const avg = Math.round(ctx.history.base);
-  const prevDaily = manual ? s.manualDaily : s.daily != null ? Math.round(s.daily) : avg;
-  const next = { ...S.settings, gross: g, balance: b, advanceDay: av, salaryDay: sl };
-  // значение «среднего дня» — это прогноз по умолчанию (медианы дней недели, A-7): и нетронутое поле, и возврат к нему (C-30)
-  if (manual) next.manualDaily = d; else next.daily = d === avg ? null : d;
-  const changedFields = [];
-  if (g !== s.gross) changedFields.push('gross');
-  if (b !== s.balance) changedFields.push('balance');
-  if (d !== prevDaily) changedFields.push('daily');
-  if (av !== s.advanceDay) changedFields.push('advance_day');
-  if (sl !== s.salaryDay) changedFields.push('salary_day');
-  S = { ...S, settings: next };
-  track('settings_save', { changed: changedFields });
-  changed('settings');
-  closeSheet();
-  render({ keepScroll: true });
-  toast(t('toast.settings'));
-}
-
-// --- «О демо» и ответ API на телефоне ---
 function tryItems() {
-  const items = [];
-  items.push(O && O.fc.firstNegative && !isManual() ? t('try.1', { gap_date: fdate(O.fc.firstNegative) }) : t('try.1_nogap'));
-  items.push(t('try.2'), t('try.3'));
-  const vac = ctx.planned.incomes[0];
-  // «и накопления» — только если в группе отпускных сейчас есть «Отложить из отпускных»
-  const g = O && vac ? O.groups.find((x) => x.id === `income:${vac.date}`) : null;
-  const withSave = !!(g && g.offers.some((x) => x.type === 'income_savings' && x.status !== 'hidden'));
-  items.push(t(withSave ? 'try.4' : 'try.4_partners', { vac_date: vac ? fdate(vac.date) : '' }));
+  const items = [O && O.fc.firstNegative && !isStatements() ? t('try.1', { gap_date: fdate(O.fc.firstNegative) }) : t('try.1_nogap')];
+  items.push(t('try.2'), t('try.3'), t('try.4'), t('try.5'));
   return items;
 }
-function counterLines() {
-  const ev = EV;
-  const uniq = (name, key = 'offer_id') => new Set(ev.filter((e) => e.name === name).map((e) => e[key])).size;
-  const careful = auditCareful(ev).length;
-  return {
-    total: ev.length, shown: uniq('offer_shown'), opened: uniq('offer_open'), accepted: uniq('offer_accept'),
-    confirmed: uniq('recurring_confirm', 'id'), hidden: uniq('recurring_hide', 'id'), manual: ev.filter((e) => e.name === 'manual_add_save').length, careful,
-  };
-}
-function counterHtml() {
-  const c = counterLines();
-  return `<p>${te('panel.counter.total', { n: c.total })}</p><p>${te('panel.counter.offers', { shown: c.shown, opened: c.opened, accepted: c.accepted })}</p>
-<p>${te('panel.counter.recurring', { confirmed_n: c.confirmed, hidden_n: c.hidden })}</p><p>${te('panel.counter.manual', { n: c.manual })}</p>
-<p class="careful ${c.careful ? 'bad' : ''}">${te('panel.counter.careful', { n: c.careful })}</p>`;
-}
-function journalHtml() {
-  const last = EV.slice(-10).reverse();
-  if (!last.length) return `<li>${te('panel.counter.empty')}</li>`;
-  return last.map((e) => {
-    const extra = e.offer_id || e.view || e.month || e.date || e.id || e.source || e.reason || '';
-    return `<li>${esc(e.ts.slice(11, 19))} ${esc(e.name)}${extra ? ` · ${esc(String(extra))}` : ''}</li>`;
-  }).join('');
-}
 function aboutSheet(opener) {
-  const html = `<h2 id="shTitle">${te('about.title')}</h2><p class="sub">${te('about.text1')}</p><p class="sub" style="margin-top:8px">${te('about.text2', { gross: num(ctx.gross), as_of_full: `${fdate(ctx.asOf)} ${YEAR}` })}</p>
-<div class="lbl" style="margin:14px 0 6px">${te('about.source.label')}</div>${sourceSeg('srcAbout')}
-<div class="acts"><button class="btn sec" type="button" data-act="api-sheet">${te('about.api_btn')}</button></div>
-<section class="card glass score" style="margin-top:14px">${scoreHtml('about')}</section>
-<div class="lbl" style="margin:4px 0 6px">${te('about.try.title')}</div><ul class="try">${tryItems().map((x) => `<li class="card glass" style="margin:0">${esc(x)}</li>`).join('')}</ul>
-<section class="card glass counter" style="margin-top:12px" id="aboutCounter" aria-label="${esc(t('aria.counter', { n: EV.length }))}"><h2 class="score-t">${te('panel.counter.title')}</h2><div id="aboutCounterIn">${counterHtml()}</div><p class="note">${te('panel.counter.note')}</p></section>
-<p class="dnote">${te('about.note')}</p><button class="btn pri full" type="button" data-act="close" style="margin-top:12px">${te('about.ok')}</button>`;
-  openSheet(html, 'about', opener);
-  track('scoring_block_view', { screen: 'about' });
+  if (!isStatements()) track('scoring_block_view', { screen: 'about' });
+  openSheet('about', () => {
+    const demo = !isStatements();
+    let html = `${sheetHead(te('about.title'))}<p class="sub">${te('about.text1')}</p>`;
+    html += `<p class="sub" style="margin-top:8px">${demo ? te('about.text2', { gross: num(ctx.gross), as_of_full: fullDate(ctx.asOf) }) : te('about.text_statements', { today: fullDate(TODAY) })}</p>`;
+    html += `<div class="lbl" style="margin:14px 0 2px">${te('about.mode.label')}</div>${modeSegHtml('about')}`;
+    html += `<div class="acts">${demo ? `<button class="btn sec" type="button" data-act="api-sheet" data-fk="about-api">${te('about.api_btn')}</button>` : ''}<button class="btn sec" type="button" data-act="mydata" data-fk="about-data">${te('about.data')}</button></div>`;
+    if (demo) html += `<section class="card glass score" style="margin-top:14px">${scoreHtml('about')}</section>`;
+    html += `<div class="lbl" style="margin:12px 0 6px">${te('about.try.title')}</div><ul class="try">${tryItems().map((x) => `<li class="card glass" style="margin:0">${esc(x)}</li>`).join('')}</ul>`;
+    html += `<section class="card glass counter" style="margin-top:12px" aria-label="${esc(t('aria.counter', { n: EV.length }))}"><h2 class="score-t">${te('panel.counter.title')}</h2><div id="aboutCounterIn">${counterHtml()}</div><p class="note">${te('panel.counter.note')}</p></section>`;
+    html += `<div class="lbl" style="margin:6px 0 6px">${te('settings.theme.label')}</div>${themeSeg('about')}`;
+    html += `<h3>${te('about.install')}</h3><p class="sub">${te('about.install.android')}</p><p class="sub" style="margin-top:6px">${te('about.install.pc')}</p>`;
+    if (UI.installEvt) html += `<div class="acts"><button class="btn sec" type="button" data-act="pwa-install">${te('about.install_pwa')}</button></div>`;
+    html += `<div class="acts"><button class="lnk" type="button" data-act="onb-again">${te('onb.again')}</button></div>`;
+    html += `<p class="dnote">${te('about.note')}</p><button class="btn pri full" type="button" data-act="sheet-close" style="margin-top:12px">${te('about.ok')}</button>`;
+    return html;
+  }, opener);
 }
-function apiText() { return JSON.stringify(API_JSON, null, 2); }
-function apiSub() { return t('api.sub', { tx_count: API_JSON.transactions.length, as_of: fdate(API_JSON.meta.as_of) }); }
+const apiText = () => JSON.stringify(API_JSON, null, 2);
+const apiSub = () => t('api.sub', { tx_count: API_JSON.transactions.length, as_of: fdate(API_JSON.meta.as_of) });
 function apiSheet(opener) {
   track('api_json_open');
-  openSheet(`<h2 id="shTitle">${te('api.title')}</h2><p class="sub">${esc(apiSub())}</p><pre class="json" tabindex="0">${esc(apiText())}</pre><button class="btn pri full" type="button" data-act="close" style="margin-top:12px">${te('api.close')}</button>`, 'api', opener);
+  openSheet('api', () => `${sheetHead(te('api.title'))}<p class="sub">${esc(apiSub())}</p><pre class="json" tabindex="0">${esc(apiText())}</pre><button class="btn pri full" type="button" data-act="sheet-close" style="margin-top:12px">${te('api.close')}</button>`, opener);
+}
+function ruleSheet(opener) {
+  openSheet('rule', () => `${sheetHead(te('offers.rule_link'))}<p>${te('offers.rule')}</p><p>${te('offers.rule_more')}</p>
+<div class="acts"><button class="btn sec" type="button" data-act="mydata" data-fk="rule-data">${te('about.data')}</button><button class="btn pri" type="button" data-act="sheet-close">${te('common.ok')}</button></div>`, opener);
 }
 
 // ---------------------------------------------------------------------
-// Левая панель (десктоп): для жюри — источник данных, ответ API, «Что банк узнаёт», счётчик
+// Импорт выписки другого банка (4.7): один лист с шагами
+// А — согласие, Б — получить файл, В — пароль, Г — разбор, Д — отчёт, Е — «Операции из выписки» (лист поверх).
+// Пока клиент не нажал «Добавить в календарь», ничего не сохраняется: байты файла и результат — только в IMP.
+// Имя файла не показывается и не хранится (П-2): от него берётся только тип.
+// ---------------------------------------------------------------------
+let IMP = null;
+const STAGES = ['read', 'table', 'rows', 'redact', 'check'];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function fileKind(mime, name) {
+  const m = String(mime || '').toLowerCase().split(';')[0].trim();
+  const ext = String(name || '').toLowerCase().split('.').pop();
+  if (m === 'application/pdf' || ext === 'pdf') return 'pdf';
+  if (['text/csv', 'text/plain', 'application/csv', 'text/comma-separated-values', 'application/vnd.ms-excel'].includes(m) || ext === 'csv') return 'csv';
+  return 'other';
+}
+const viaPlatform = () => (PLATFORM === 'android' ? 'android' : PLATFORM === 'pwa' ? 'pwa' : 'web');
+/** Операции, с которыми модуль разбора сверяет повторы: банк демо-клиента и уже добавленные выписки (4.7.9). */
+function knownOpsFor() {
+  const out = [];
+  if (!isStatements()) for (const t0 of S.ctx.transactions) out.push({ id: t0.id, date: t0.date, amount: t0.amount, counterparty: t0.counterparty, mcc: t0.mcc ?? null, type: t0.type });
+  for (const o of S.stOps || []) out.push({ id: o.id, date: o.date, amount: o.amount, counterparty: o.counterparty, mcc: o.mcc ?? null, type: o.type, ownTransfer: o.ownTransfer });
+  return out;
+}
+
+function openImport(entry, opener) {
+  if (UI.loading) return;
+  if (sheetOpen('import')) return;
+  closeSheets();
+  IMP = { entry, step: hasStatementConsent() ? 'get' : 'consent', file: null, how: false, waiting: false, noShell: !NATIVE, reminder: hasStatementConsent(), run: 0, rules: [], on: {}, more: false, filter: 'all' };
+  track('statement_import_open', { entry, mode: modeCode(), platform: PLATFORM });
+  openSheet('import', importHtml, opener, { onClose: importClosed, onBack: importBack });
+}
+function paintImport(focus = true) { if (sheetTop() && sheetTop().kind === 'import') paintSheet({ focus }); }
+function setStep(step, focus = true) { if (!IMP) return; IMP.step = step; paintImport(focus); }
+/** Закрытие листа импорта: что не добавлено — не сохраняется; событие отмены — по шагу (4.7.1–4.7.8). */
+function importClosed(reason) {
+  const I = IMP;
+  IMP = null;
+  if (!I || reason === 'added') { onbAfterImport(); return; }
+  const via = I.file ? I.file.via : null;
+  if (I.step === 'consent' || I.step === 'get') {
+    track('statement_import_cancel', { stage: 'request' });
+    if (I.file) toast(t('toast.import.discarded'));
+  } else if (I.step === 'password') {
+    track('statement_import_password', { result: 'cancel' });
+    track('statement_import_error', { code: 'encrypted', via });
+    track('statement_import_cancel', { stage: 'password' });
+    toast(t('toast.import.discarded'));
+  } else if (I.step === 'progress') {
+    I.cancelled = true;
+    track('statement_import_cancel', { stage: 'file' });
+    toast(t('toast.import.discarded'));
+  } else if (I.step === 'report') {
+    track('statement_import_cancel', { stage: 'report' });
+    toast(t('toast.import.discarded'));
+  } else if (I.step === 'error') track('statement_import_cancel', { stage: 'error' });
+  if (I.file) I.file.bytes = null;
+  onbAfterImport();
+}
+/** «Назад» (Esc, кнопка Android): шаг назад; true — обработано, false — закрыть лист. */
+function importBack() {
+  if (!IMP) return false;
+  if (IMP.step === 'password') {
+    track('statement_import_password', { result: 'cancel' });
+    track('statement_import_error', { code: 'encrypted', via: IMP.file ? IMP.file.via : null });
+    IMP.file = null;
+    setStep('get');
+    return true;
+  }
+  if (IMP.step === 'progress') {
+    IMP.cancelled = true;
+    IMP.run += 1;
+    track('statement_import_cancel', { stage: 'file' });
+    IMP.file = null;
+    setStep('get');
+    return true;
+  }
+  if (IMP.step === 'error') { IMP.file = null; setStep(hasStatementConsent() ? 'get' : 'consent'); return true; }
+  return false;
+}
+
+// --- шаги А и Б ---
+function fileBox(f) {
+  return `<div class="filebox">${ICON.file}<span>${te('import.file.received', { kind: kindName(f.kind) || f.kind.toUpperCase(), size: fsize(f.size) })}</span></div>`;
+}
+function stepsList() {
+  return `<ol class="steps-l"><li>${te('import.pc.step1')}</li><li>${te('import.pc.step2')}</li><li>${te('import.pc.step3')}</li></ol>`;
+}
+const sampleLink = () => (isStatements() ? '' : `<div><button class="lnk" type="button" data-act="imp-sample" data-fk="imp-sample">${te('import.btn.sample')}</button></div><p class="legal" style="margin:0">${te('import.sample_note')}</p>`);
+function consentHtml() {
+  const f = IMP.file;
+  const accept = f ? 'import.consent.accept_shared' : NATIVE ? 'import.consent.accept_bank' : 'import.consent.accept_pick';
+  let html = `${sheetHead(te('import.consent.title'), t('aria.import_close'))}<p>${te('import.consent.lead')}</p>
+<div class="shield"><div class="sh-t">${ICON.shield}<span>${te('mydata.where.title')}</span></div><ul>
+<li>${te('import.consent.local')}</li><li>${te('import.consent.remove')}</li><li>${te('import.consent.keep')}</li><li>${te('import.consent.bank')}</li><li>${te('import.consent.delete')}</li></ul></div>
+<p class="own">${te('import.consent.own')}</p>`;
+  if (f) html += fileBox(f);
+  html += `<p class="legal">${te('import.consent.legal')}</p>
+<div class="sacts"><button class="btn pri" type="button" data-act="imp-consent" data-fk="imp-consent">${te(accept)}</button><button class="btn sec" type="button" data-act="imp-decline">${te('import.consent.decline')}</button></div>
+<div class="links" style="padding:0"><button class="lnk" type="button" data-act="mydata" data-fk="imp-more">${te('import.consent.more')}</button>${!NATIVE && !f ? `<button class="lnk" type="button" data-act="imp-how" aria-expanded="${IMP.how}" data-fk="imp-how">${te('import.btn.how')}</button>` : ''}</div>`;
+  if (IMP.how && !f) html += stepsList();
+  if (!f) html += sampleLink();
+  return html;
+}
+function getHtml() {
+  const reminder = IMP.reminder ? `<p class="sub">${te('import.reminder')}</p>` : '';
+  if (NATIVE && !IMP.noShell) {
+    // Android: системный выбор приложения банка открыт или будет открыт кнопкой (4.7.2)
+    let html = `${sheetHead(te(IMP.waiting ? 'import.wait.title' : 'import.title'), t('aria.import_close'))}`;
+    if (IMP.waiting) html += `<p>${te('import.wait.text')}</p>${reminder}<div class="sacts col"><button class="btn sec" type="button" data-act="imp-pick" data-fk="imp-pick">${te('import.btn.pick')}</button></div><div><button class="lnk" type="button" data-act="imp-bank" data-fk="imp-bank">${te('import.btn.open_again')}</button></div>`;
+    else html += `${reminder}<div class="sacts col"><button class="btn pri" type="button" data-act="imp-bank" data-fk="imp-bank">${te('import.btn.open_bank')}</button><button class="btn sec" type="button" data-act="imp-pick" data-fk="imp-pick">${te('import.btn.pick')}</button></div>`;
+    return html + `<p class="legal">${te('import.formats')}</p>${sampleLink()}`;
+  }
+  let html = `${sheetHead(te('import.title'), t('aria.import_close'))}${reminder}`;
+  html += `<button class="drop" type="button" data-act="imp-pick" id="impDrop" aria-label="${esc(t('aria.drop'))}">${te('import.drop')}</button>`;
+  html += `<div class="sacts col"><button class="btn pri" type="button" data-act="imp-pick" data-fk="imp-pick">${te('import.btn.pick')}</button></div><p class="legal" style="text-align:center;margin-top:6px">${te('import.formats')}</p>`;
+  html += `<div><button class="lnk" type="button" data-act="imp-how" aria-expanded="${IMP.how || NATIVE}" data-fk="imp-how">${te('import.btn.how')}</button></div>`;
+  if (IMP.how || NATIVE) html += stepsList();
+  return html + sampleLink();
+}
+function acceptImportConsent() {
+  CONSENT.statement_processing = { value: true, version: CONSENT_VERSION, date: TODAY, stored: false };
+  track('consent_changed', { consent: 'statement_processing', value: true, where: 'import' });
+  persist();
+  IMP.reminder = false;
+  if (IMP.file) { startParse(); return; }
+  if (NATIVE && !IMP.noShell) { requestBank(); return; }
+  setStep('get');
+  openPicker();
+}
+function requestBank() {
+  const ok = openBankApps();
+  if (ok) track('statement_import_request', { platform: 'android' });
+  IMP.waiting = ok;
+  IMP.noShell = !ok;
+  setStep('get');
+}
+function openPicker() {
+  const inp = $('fileIn');
+  inp.accept = FILE_ACCEPT;
+  inp.value = '';
+  try { inp.click(); } catch (e) { /* окно выбора файла недоступно — кнопка остаётся на экране */ }
+}
+function toggleHow() {
+  IMP.how = !IMP.how;
+  if (IMP.how) track('statement_import_request', { platform: viaPlatform() });
+  refreshSheet();
+}
+
+// --- файл пришёл: выбор, перетаскивание, «Поделиться», пример ---
+function gotFile(f, via) {
+  if (!IMP) return;
+  const kind = fileKind(f.mime, f.name);
+  const size = f.size || (f.bytes ? f.bytes.length : 0);
+  track('statement_import_file', { via, kind, size_kb: Math.max(1, Math.round(size / 1024)) });
+  if (kind === 'other') { importError('type', null, via); return; }
+  IMP.file = { bytes: f.bytes, mime: f.mime, size, kind, via };
+  if (via !== 'sample' && !hasStatementConsent()) { setStep('consent'); return; }
+  startParse();
+}
+function bridgeError(err, via) {
+  const code = err && err.code === 'too_large' ? 'too_large' : 'read';
+  if (!IMP) return;
+  track('statement_import_file', { via, kind: 'other', size_kb: 0 });
+  importError(code, null, via);
+}
+function pickedFile(file, via) {
+  if (!file) return;
+  if (!IMP) openImport(via === 'drop' ? 'drop' : 'accounts', null);
+  if (!IMP || ['progress', 'report'].includes(IMP.step)) return;
+  readPickedFile(file).then((f) => gotFile(f, via), (err) => bridgeError(err, via));
+}
+/** Встроенный пример сюжета (только демо-клиент): тот же путь, что у настоящего файла. */
+function sampleFile() {
+  const el = $('statement-samples');
+  if (!el) return null;
+  let list = [];
+  try { list = JSON.parse(el.textContent); } catch (e) { return null; }
+  const s = list.find((x) => x.mime === 'application/pdf') || list[0];
+  if (!s || !s.b64) return null;
+  const bin = atob(s.b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { bytes, mime: s.mime, size: bytes.length, name: s.file };
+}
+function useSample() {
+  if (!IMP || isStatements()) return;
+  const f = sampleFile();
+  if (!f) { importError('read', null, 'sample'); return; }
+  gotFile(f, 'sample');
+}
+
+// --- шаг Г: разбор с этапами ---
+function stagesHtml() {
+  const S0 = IMP.stages || {};
+  if (!Object.keys(S0).length) return `<div class="pbar" aria-hidden="true"><i></i></div><ul class="stages">${STAGES.map((s) => `<li><span class="si" aria-hidden="true"></span>${esc(stageText(s))}</li>`).join('')}</ul>`;
+  return `<ul class="stages">${STAGES.map((s) => {
+    const st = S0[s] || 'wait';
+    return `<li class="${st === 'wait' ? '' : st}" aria-label="${esc(t('aria.import_step', { stage: stageText(s), state: t(`aria.state_${st}`) }))}"><span class="si" aria-hidden="true"></span>${esc(stageText(s))}</li>`;
+  }).join('')}</ul>`;
+}
+const stageText = (s) => (s === 'rows' ? t('import.progress.rows', { n: IMP.rowsN || 0 }) : t(`import.progress.${s}`));
+function progressHtml() {
+  const f = IMP.file;
+  return `${sheetHead(te('import.progress.title'), t('aria.import_close'))}<div class="filebox">${ICON.file}<span>${te('import.progress.file', { kind: kindName(f.kind), size: fsize(f.size) })}</span></div>
+<div id="impStages" aria-live="polite">${stagesHtml()}</div><p class="sub">${te('import.progress.note')}</p>
+<div class="sacts col"><button class="btn sec" type="button" data-act="imp-cancel">${te('import.progress.cancel')}</button></div>`;
+}
+function onStage(run, stage, info) {
+  if (!IMP || IMP.run !== run) return;
+  const i = STAGES.indexOf(stage);
+  if (i < 0) return;
+  IMP.stages = IMP.stages || {};
+  STAGES.forEach((s, k) => { IMP.stages[s] = k < i ? 'done' : k === i ? 'run' : IMP.stages[s] === 'done' ? 'done' : 'wait'; });
+  if (stage === 'rows' && info && Number.isFinite(info.n)) IMP.rowsN = info.n;
+  const box = $('impStages');
+  if (box) box.innerHTML = stagesHtml();
+}
+async function startParse(password) {
+  if (!IMP || !IMP.file || !IMP.file.bytes) return;
+  const run = ++IMP.run;
+  IMP.cancelled = false;
+  IMP.stages = {};
+  IMP.rowsN = 0;
+  setStep('progress');
+  const t0 = performance.now();
+  const f = IMP.file;
+  const res = await importStatement({ bytes: f.bytes, mime: f.mime, name: `statement.${f.kind}` }, { today: asOf(), knownOps: knownOpsFor(), password: password || undefined, onProgress: (s, i) => onStage(run, s, i) });
+  const ms = Math.round(performance.now() - t0);
+  // минимальное время показа этапов — 500 мс, чтобы экран не мигал (4.7.4)
+  if (ms < 500) await sleep(500 - ms);
+  if (!IMP || IMP.run !== run || IMP.cancelled) return;
+  if (!res || !res.ok) { parseFailed((res && res.error) || { code: 'not_supported', reason: 'internal' }, password); return; }
+  if (password) track('statement_import_password', { result: 'ok' });
+  for (const s of STAGES) IMP.stages[s] = 'done';
+  IMP.result = res;
+  IMP.ms = ms;
+  // байты больше не нужны: результат разбора — без файла и без шапки выписки
+  f.bytes = null;
+  showReport();
+}
+function parseFailed(err, password) {
+  const code = err.code;
+  if (code === 'encrypted') {
+    IMP.pwWrong = err.reason === 'encrypted_wrong' || !!password;
+    if (IMP.pwWrong) track('statement_import_password', { result: 'wrong' });
+    setStep('password');
+    return;
+  }
+  importError(code, err.reason || null, IMP.file ? IMP.file.via : null);
+}
+/** Ошибка импорта (4.7.8): байты сразу удаляются из памяти; коды интерфейса и моста — тем же событием. */
+function importError(code, reason, via) {
+  if (!IMP) return;
+  const p = { code, via: via || null };
+  if (reason) p.reason = reason;
+  track('statement_import_error', p);
+  if (IMP.file) IMP.file.bytes = null;
+  IMP.file = null;
+  IMP.err = { code, reason };
+  setStep('error');
+}
+const ERR_KEYS = { not_supported: 1, no_text_layer: 1, no_table: 1, too_large: 1, empty: 1, type: 1, read: 1, already: 1 };
+function errorHtml() {
+  const { code, reason } = IMP.err;
+  const key = code === 'not_supported' && ['damaged', 'currency', 'engine', 'internal'].includes(reason) ? reason : ERR_KEYS[code] ? code : 'internal';
+  let html = `<div class="ico-big" aria-hidden="true">${ICON.warn}</div>${sheetHead(te(`import.err.${key}.title`), t('aria.import_close'))}<p>${te(`import.err.${key}.text`)}</p>`;
+  const b = [];
+  if (code === 'already') b.push(`<button class="btn pri" type="button" data-act="sheet-close" data-autofocus>${te('common.close')}</button>`);
+  else if (code === 'read') b.push(`<button class="btn pri" type="button" data-act="imp-pick" data-autofocus>${te('import.btn.pick')}</button>`, `<button class="btn sec" type="button" data-act="sheet-close">${te('common.close')}</button>`);
+  else {
+    b.push(`<button class="btn pri" type="button" data-act="imp-other" data-autofocus>${te('import.btn.other')}</button>`);
+    if (code === 'no_text_layer' || code === 'no_table') b.push(`<button class="btn sec" type="button" data-act="imp-how-err">${te('import.btn.how')}</button>`);
+    if (code === 'not_supported' && !reason && !isStatements()) b.push(`<button class="btn sec" type="button" data-act="imp-sample">${te('import.btn.sample')}</button>`);
+  }
+  return `${html}<div class="sacts col">${b.join('')}</div>`;
+}
+
+// --- шаг В: пароль ---
+function passwordHtml() {
+  return `${sheetHead(te('import.password.title'), t('aria.import_close'))}<p>${te('import.password.text')}</p><form id="pwForm" novalidate autocomplete="off">
+<div class="fld"><label for="pwIn">${te('import.password.label')}</label><div class="pw"><input id="pwIn" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pwErr"${IMP.pwWrong ? ' aria-invalid="true"' : ''} data-autofocus><button class="show" type="button" data-act="pw-show" aria-pressed="false" aria-label="${esc(t('aria.password_show'))}">${te('import.password.show')}</button></div>
+<div class="ferr" id="pwErr" role="alert">${IMP.pwWrong ? te('err.import.password') : ''}</div></div>
+<button class="btn pri full" type="submit">${te('import.password.btn')}</button></form><div><button class="lnk" type="button" data-act="imp-other">${te('import.btn.other')}</button></div>`;
+}
+function submitPassword() {
+  const inp = $('pwIn');
+  const v = inp.value;
+  // пароль не сохраняется: поле очищается сразу, значение живёт только до вызова разбора (П-7)
+  inp.value = '';
+  if (!v) { $('pwErr').textContent = t('err.import.password_empty'); inp.setAttribute('aria-invalid', 'true'); track('form_error', { form: 'password', field: 'password' }); inp.focus(); return; }
+  startParse(v);
+}
+
+// --- шаг Д: отчёт «Выписка разобрана» ---
+function showReport() {
+  const r = IMP.result;
+  const plan = planImport(S, r);
+  if (plan.already) { importError('already', null, IMP.file ? IMP.file.via : null); return; }
+  IMP.plan = plan;
+  const mask = r.statement.accountMask || null;
+  IMP.ops = r.operations.map((o) => ({ ...o, source: 'statement', mask }));
+  IMP.on = {};
+  for (const c of r.recurring || []) IMP.on[recurringIdFor(plan.accountId, c)] = c.confidence >= RULES.recurringOn;
+  IMP.more = false;
+  const ch = r.checks;
+  track('statement_import_parsed', {
+    layout: r.statement.layout || null, pages: r.statement.pages ?? null, rows_parsed: ch.rowsParsed, rows_skipped: ch.rowsSkipped,
+    totals_match: ch.totalsMatch ?? null, balance_chain: ch.balanceChain ?? null, duplicates: ch.duplicates || 0,
+    redacted: (r.redaction && r.redaction.total) || 0, recurring: (r.recurring || []).length, ms: IMP.ms || 0,
+  });
+  setStep('report');
+}
+function recCandidates() {
+  const r = IMP.result;
+  const list = [...(r.recurring || [])];
+  list.sort((a, b) => (a.amount > 0) !== (b.amount > 0) ? (a.amount > 0 ? -1 : 1) : Math.abs(b.amount) - Math.abs(a.amount));
+  return list;
+}
+function recSwitch(c) {
+  const rid = recurringIdFor(IMP.plan.accountId, c);
+  const on = !!IMP.on[rid];
+  const name = c.title || c.counterparty || '';
+  const d = c.dayOfMonth || +String(c.lastDate || '').slice(8, 10) || '';
+  const line = c.amount > 0 ? t('import.report.new.income', { name, d, amount: num(Math.abs(c.amount)) }) : t('import.report.new.payment', { name, d, amount: num(Math.abs(c.amount)) });
+  const dates = (c.dates || []).slice(-3).map(fdate).join(', ');
+  const proof = t('import.report.new.proof', { count: c.occurrences || (c.dates || []).length, dates });
+  const likely = c.confidence < RULES.recurringOn ? ` <span class="chip wr">${te('import.report.new.likely')}</span>` : '';
+  return `<button class="switch" type="button" role="switch" aria-checked="${on}" data-act="imp-rec" data-id="${esc(rid)}" data-fk="rec|${esc(rid)}" aria-label="${esc(t('aria.recurring_toggle', { name }))}"><span class="st">${esc(line)}<small><span class="chip na">${te(`import.kind.${c.kind}`)}</span>${likely} ${esc(proof)}</small></span><span class="knob" aria-hidden="true"></span></button>`;
+}
+function reportHtml() {
+  const r = IMP.result, st = r.statement, ch = r.checks, plan = IMP.plan;
+  const mask = st.accountMask;
+  const incomeN = r.operations.filter((o) => o.amount > 0).length, expenseN = r.operations.filter((o) => o.amount < 0).length;
+  let html = `${sheetHead(te('import.report.title'), t('aria.import_close'))}<p class="sub">${esc(mask ? t('import.report.account', { mask }) : t('import.report.account_nomask'))}</p>`;
+  html += `<p>${te('import.report.summary', { ops: r.operations.length, from: fdate(st.periodFrom), until: fdate(st.periodTo), income_n: incomeN, expense_n: expenseN })}</p>`;
+  html += `<div class="tiles"><div class="tile"><div class="lbl">${te('import.report.income_label')}</div><b class="pos">${te('import.report.income_sum', { amount: num(ch.incomeTotal) })}</b></div><div class="tile"><div class="lbl">${te('import.report.expense_label')}</div><b>${te('import.report.expense_sum', { amount: num(ch.expenseTotal) })}</b></div></div>`;
+  // сверка с итогами выписки
+  if (ch.totalsMatch === true) html += `<div class="chk"><span class="ci" aria-hidden="true">✓</span><p>${te('import.report.check.ok')}</p></div>`;
+  else if (ch.totalsMatch === false) {
+    const diff = Math.abs((ch.declaredIncomeTotal ?? ch.incomeTotal) - ch.incomeTotal) + Math.abs((ch.declaredExpenseTotal ?? ch.expenseTotal) - ch.expenseTotal);
+    html += `<div class="chk warn" role="alert"><span class="ci" aria-hidden="true">!</span><p>${te('import.report.check.diff', { amount: num(diff) })}</p></div>`;
+  } else if (ch.balanceChain === true) html += `<div class="chk"><span class="ci" aria-hidden="true">✓</span><p>${te('import.report.check.chain')}</p></div>`;
+  else html += `<div class="chk none"><span class="ci" aria-hidden="true">–</span><p>${te('import.report.check.none')}</p></div>`;
+  if (ch.rowsSkipped > 0) html += `<p class="sub">${te('import.report.skipped', { n: ch.rowsSkipped })}</p>`;
+  // «Что мы удалили»: виды и количество, без значений (П-6)
+  const removed = ((r.redaction && r.redaction.removed) || []).filter((x) => x.count > 0);
+  html += `<div class="shield"><div class="sh-t">${ICON.shield}<span>${te('import.report.removed.title')}</span></div>`;
+  if (removed.length) {
+    html += `<p class="sub" style="margin:0">${te('import.report.removed.lead')}</p><ul class="removed">${removed.map((x) => `<li>${te('import.report.removed.row', { label: t(`import.removed.${x.type}`), n: x.count })}</li>`).join('')}</ul><p class="sub" style="margin:0">${te('import.report.removed.rest')}</p>`;
+  } else html += `<p class="sub" style="margin:0">${te('import.report.removed.none')}</p>`;
+  html += `<p class="sub" style="margin:0">${te('import.report.kept', { mask: mask || '' }, mask ? undefined : (s) => s.replace(/ и последние 4 цифры счёта \{mask\}/, ''))}</p></div>`;
+  // «Новое в календаре»: регулярные поступления и платежи с переключателями
+  html += `<h3>${te('import.report.new.title')}</h3>`;
+  const cands = recCandidates();
+  if (!cands.length) html += `<p class="sub">${te('import.report.new.none')}</p>`;
+  else {
+    const shown = IMP.more ? cands : cands.slice(0, 3);
+    html += `<div class="newl">${shown.map(recSwitch).join('')}</div>`;
+    if (!IMP.more && cands.length > 3) html += `<button class="lnk" type="button" data-act="imp-more" data-fk="imp-more-rec">${te('import.report.new.more', { n: cands.length - 3 })}</button>`;
+  }
+  const low = r.operations.filter((o) => o.confidence < LOW_CONFIDENCE).length;
+  if (plan.dup > 0) html += `<p class="sub">${te('import.report.dup', { n: plan.dup })}</p>`;
+  if (low > 0) html += `<p class="sub">${te('import.report.low', { n: low })}</p>`;
+  if (plan.newOnly) html += `<p class="sub">${te('import.report.new_only', { n: plan.added, all_n: plan.total })}</p>`;
+  if (!isStatements()) {
+    html += `<p class="legal">${te('import.report.demo_note')}</p>`;
+    if (IMP.file && IMP.file.via !== 'sample') html += `<button class="lnk" type="button" data-act="imp-to-statements">${te('import.report.to_statements')}</button>`;
+  }
+  const diffWarn = ch.totalsMatch === false;
+  html += diffWarn
+    ? `<div class="sacts col"><button class="btn pri" type="button" data-act="imp-review">${te('import.report.review')}</button><button class="btn sec" type="button" data-act="imp-add">${te('import.report.add_anyway')}</button></div>`
+    : `<div class="sacts col"><button class="btn pri" type="button" data-act="imp-add" data-fk="imp-add">${te('import.report.add')}</button><button class="btn sec" type="button" data-act="imp-review" data-fk="imp-review">${te('import.report.review')}</button></div>`;
+  html += `<div style="text-align:center"><button class="lnk" type="button" data-act="imp-discard">${te('import.report.discard')}</button></div>`;
+  return html;
+}
+function importHtml() {
+  if (!IMP) return sheetHead('');
+  switch (IMP.step) {
+    case 'consent': return consentHtml();
+    case 'get': return getHtml();
+    case 'password': return passwordHtml();
+    case 'progress': return progressHtml();
+    case 'report': return reportHtml();
+    case 'error': return errorHtml();
+    default: return sheetHead('');
+  }
+}
+/** Правила из «Операции из выписки» поверх правил календаря: прежнее правило с тем же условием заменяется. */
+function mergeRules(base, extra) {
+  const key = (r) => (r.match && r.match.id != null ? `id:${r.match.id}` : `cp:${foldForMatch(r.match && r.match.counterparty)}`);
+  const keys = new Set(extra.map(key));
+  return [...(base || []).filter((r) => !keys.has(key(r))), ...extra];
+}
+function addImport() {
+  if (!IMP || !IMP.result) return;
+  const r = IMP.result, plan = IMP.plan;
+  let st = addStatement(S, r, { plan, on: IMP.on, imported: asOf() });
+  if (IMP.rules.length) st = { ...st, rules: mergeRules(st.rules, IMP.rules) };
+  setS(st);
+  const recAdded = (r.recurring || []).filter((c) => IMP.on[recurringIdFor(plan.accountId, c)]).length;
+  const spend = plan.fresh.filter((o) => !o.duplicateOf && !isOwnTransfer(o) && o.amount < 0);
+  // доля операций с категорией не «Прочее» (7.2): без правил клиента — то, что календарь определил сам
+  const auto = spend.filter((o) => categoryInfo({ ...o, source: 'statement' }, []).id !== 'other').length;
+  track('statement_import_added', { ops_added: plan.added, recurring_added: recAdded, auto_cat_share: spend.length ? Math.round((auto / spend.length) * 100) / 100 : 0 });
+  changed('statement_added');
+  persist();
+  IMP.step = 'added';
+  closeSheets('added');
+  UI.view = 'month';
+  UI.month = curMonth();
+  UI.sel = asOf();
+  newScreen();
+  track('view_open', { view: 'month' });
+  render();
+  $('scroll').scrollTop = 0;
+  toast(t('toast.import.added'));
+}
+function discardImport() {
+  popSheet('discard');
+}
+/** «Перейти в „Мои выписки“» из отчёта демо-клиента: тот же разбор, план — по записям «Мои выписки». */
+function importToStatements() {
+  if (!IMP || !IMP.result || isStatements()) return;
+  const I = IMP;
+  setMode('statements', { quiet: true, keepSheets: true });
+  // отметки «уже есть в данных банка» относятся к демо-клиенту — в «Мои выписки» их нет
+  const known = new Set((S.stOps || []).map((o) => o.id));
+  I.result = { ...I.result, operations: I.result.operations.map((o) => { if (o.duplicateOf && !known.has(o.duplicateOf)) { const { duplicateOf, ...rest } = o; return rest; } return o; }) };
+  IMP = I;
+  const plan = planImport(S, I.result);
+  if (plan.already) { importError('already', null, I.file ? I.file.via : null); return; }
+  I.plan = plan;
+  I.ops = I.result.operations.map((o) => ({ ...o, source: 'statement', mask: I.result.statement.accountMask || null }));
+  paintImport();
+}
+
+// --- шаг Е: «Операции из выписки» ---
+const REVIEW_OPS = {
+  rules: () => [...(S.rules || []), ...(IMP ? IMP.rules : [])],
+  find: (id) => (IMP && IMP.ops ? IMP.ops.find((o) => o.id === id) || null : null),
+  scope: (op) => {
+    const f = foldForMatch(op.counterparty);
+    const own = IMP && IMP.ops ? IMP.ops.filter((o) => foldForMatch(o.counterparty) === f && !o.duplicateOf && !isOwnTransfer(o) && (o.amount < 0 || o.type === 'refund')).length : 0;
+    return own + ruleScope(S, op);
+  },
+  save: (op, cat, scope) => { if (IMP) IMP.rules = withCategoryRule({ rules: IMP.rules }, op, cat, scope).rules; },
+  after: () => {},
+};
+function reviewHtml() {
+  if (!IMP || !IMP.ops) return sheetHead('');
+  const ops = IMP.ops;
+  const rules = REVIEW_OPS.rules();
+  const cnt = { all: ops.length, in: ops.filter((o) => o.amount > 0).length, out: ops.filter((o) => o.amount < 0).length, low: ops.filter((o) => o.confidence < LOW_CONFIDENCE).length };
+  const f = IMP.filter || 'all';
+  const list = ops.filter((o) => f === 'all' || (f === 'in' ? o.amount > 0 : f === 'out' ? o.amount < 0 : o.confidence < LOW_CONFIDENCE));
+  const seg = ['all', 'in', 'out', 'low'].filter((k) => k !== 'low' || cnt.low).map((k) => `<button type="button" data-act="rv-filter" data-v="${k}" aria-pressed="${f === k}" data-fk="rv|${k}">${te(`import.review.${k}`, { n: cnt[k] })}</button>`).join('');
+  const rows = list.map((o) => {
+    const chips = [];
+    if (o.confidence < LOW_CONFIDENCE) chips.push(`<span class="chip wr">${te('import.review.chip_low')}</span>`);
+    if (isOwnTransfer(o)) chips.push(`<span class="chip na">${te('import.review.chip_own')}</span>`);
+    else if (o.duplicateOf) chips.push(`<span class="chip na">${te('import.review.chip_dup')}</span>`);
+    else chips.push(`<span class="chip ac">${esc(o.amount > 0 && o.type !== 'refund' ? catName('income') : catName(categoryInfo(o, rules).id))}</span>`);
+    const editable = (o.amount < 0 || o.type === 'refund') && !isOwnTransfer(o) && !o.duplicateOf;
+    const inner = `<div class="d"><b>${+o.date.slice(8, 10)}</b><small>${esc(monOf(monthKey(o.date)).gen.slice(0, 3))}</small></div><div class="t"><div>${esc(o.counterparty || '')}</div><small class="tags">${chips.join('')}</small></div><div class="a${o.amount > 0 ? ' pos' : ''}">${srub(o.amount)}</div>`;
+    return editable ? `<button class="row" type="button" data-act="op" data-kind="review" data-id="${esc(o.id)}" data-fk="rop|${esc(o.id)}">${inner}</button>` : `<div class="row">${inner}</div>`;
+  }).join('');
+  return `${sheetHead(te('import.review.title'))}<div class="rv-seg" role="group" aria-label="${esc(t('import.review.title'))}">${seg}</div>
+<section class="card glass rows">${rows || `<p class="empty">${te('day.inline.empty')}</p>`}</section><p class="sub" style="margin-top:8px">${te('import.review.note')}</p>
+<div class="acts"><button class="btn pri full" type="button" data-act="sheet-close">${te('import.review.done')}</button></div>`;
+}
+function reviewSheet(opener) {
+  if (!IMP || !IMP.ops) return;
+  IMP.filter = 'all';
+  track('statement_import_review');
+  openSheet('review', reviewHtml, opener, { full: true });
+}
+
+// ---------------------------------------------------------------------
+// Перетаскивание файла на рамку телефона (ПК) и связь с Android-оболочкой
+// ---------------------------------------------------------------------
+const hasFiles = (e) => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));
+let dragDepth = 0;
+function showDrop(on) {
+  const z = $('dropzone');
+  z.hidden = !on;
+  const d = $('impDrop');
+  if (d) d.classList.toggle('over', on);
+}
+function dropAllowed() { return !UI.loading && !ONB.active && (!IMP || !['progress', 'report'].includes(IMP.step)) && !sheetOpen('review'); }
+function installDrop() {
+  const dev = $('device');
+  dev.addEventListener('dragenter', (e) => { if (!hasFiles(e) || !dropAllowed()) return; e.preventDefault(); dragDepth += 1; showDrop(true); });
+  dev.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = dropAllowed() ? 'copy' : 'none'; });
+  dev.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) showDrop(false); });
+  dev.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    showDrop(false);
+    if (!dropAllowed()) return;
+    const files = e.dataTransfer.files;
+    if (!files || !files.length) return;
+    if (files.length > 1) toast(t('err.import.many'));
+    if (!IMP) openImport('drop', document.activeElement);
+    pickedFile(files[0], 'drop');
+  });
+  // вне рамки браузер не должен открывать файл вместо приложения
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  $('fileIn').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) pickedFile(f, 'picker');
+  });
+}
+/** Файл, которым поделились на Android: лист открыт — сразу разбор; закрыт — лист открывается (4.7.2). */
+function onSharedFile(f) {
+  if (UI.loading || ONB.active) { UI.pendingShared = f; return; }
+  if (!IMP) openImport('share', document.activeElement);
+  if (!IMP) { UI.pendingShared = f; return; }
+  if (IMP.step === 'progress') return;
+  if (IMP.step === 'report') { track('statement_import_cancel', { stage: 'report' }); IMP.result = null; }
+  gotFile(f, 'share');
+}
+function onSharedError(code) {
+  if (UI.loading) return;
+  if (!IMP) openImport('share', document.activeElement);
+  if (!IMP) return;
+  track('statement_import_file', { via: 'share', kind: 'other', size_kb: 0 });
+  importError(code, null, 'share');
+}
+function installNative() {
+  const br = installBridge();
+  br.onError((err) => onSharedError(err && err.code === 'too_large' ? 'too_large' : 'read'));
+  br.onFile((f) => onSharedFile(f));
+  const app = window.FinApp || {};
+  app.onSharedFileError = (info) => {
+    const code = info && info.code;
+    onSharedError(code === 'too_large' ? 'too_large' : code === 'not_supported' ? 'type' : 'read');
+  };
+  app.onBack = () => handleBack();
+  window.FinApp = app;
+  // файлы, которые оболочка получила до запуска интерфейса
+  const q = window.__finSharedQueue;
+  if (Array.isArray(q)) while (q.length) app.onSharedFile(q.shift());
+}
+
+// ---------------------------------------------------------------------
+// «Мои данные» (4.8): что использует календарь, где хранится, согласия и удаление в один шаг
+// ---------------------------------------------------------------------
+const allStatements = () => {
+  const accs = [...(MS.api.accounts || []), ...(MS.statements.accounts || [])];
+  return { n: accs.length, ops: (MS.api.stOps || []).length + (MS.statements.stOps || []).length };
+};
+const editsCount = () => (S.rules || []).length + (S.stRec || []).filter((r) => r.name).length;
+const maskOr = (mask, key, p, cut) => (mask ? t(key, { ...p, mask }) : t(key, { ...p, mask: '' }, cut));
+function mydataHtml() {
+  const demo = !isStatements();
+  const accs = S.accounts || [];
+  const ops = (S.stOps || []).length;
+  let html = `${sheetHead(te('mydata.title'))}<p class="sub">${te('mydata.lead')}</p>`;
+  html += `<section class="md-sec"><h3>${te('mydata.bank.title')}</h3><p>${te('mydata.bank.text')}</p><p class="mut">${te(demo ? 'mydata.bank.demo' : 'mydata.bank.off')}</p></section>`;
+  html += `<section class="md-sec"><h3>${te('mydata.statements.title')}</h3>`;
+  if (accs.length) {
+    html += `<p>${te('mydata.statements.text', { n: accs.length, ops })}</p>`;
+    html += accs.map((a) => {
+      const row = maskOr(a.mask, 'mydata.statements.row', { from: fdate(a.periodFrom), until: fdate(a.periodTo), ops: a.ops || 0 }, (s) => s.replace('Счёт {mask}', t('acc.other.row_nomask')));
+      const label = `${t('mydata.statements.delete_one')}: ${a.mask ? t('acc.other.row', { mask: a.mask }) : t('acc.other.row_nomask')}`;
+      return `<div class="md-row"><p>${esc(row)}</p><button class="btn sec" type="button" data-act="delete-one" data-id="${esc(a.id)}" data-fk="mdel|${esc(a.id)}" aria-label="${esc(label)}">${te('mydata.statements.delete_one')}</button></div>`;
+    }).join('');
+  } else html += `<p>${te('mydata.statements.none')}</p>`;
+  html += `<p class="mut">${te('mydata.statements.expire')}</p></section>`;
+  html += `<section class="md-sec"><h3>${te('mydata.edits.title')}</h3><p>${te('mydata.edits.text', { n: editsCount() })}</p></section>`;
+  html += `<section class="md-sec"><h3>${te('mydata.where.title')}</h3><p>${te(demo ? 'mydata.where.text_bank' : 'mydata.where.text')}</p></section>`;
+  // согласия: на разбор выписок — дата; на предложения банка — переключатель (только демо-клиент, И-6)
+  const c = CONSENT.statement_processing;
+  html += `<section class="md-sec"><h3>${te('mydata.consents.title')}</h3><div class="md-row"><p><b>${te('mydata.consent.import.label')}</b><br><span class="mut">${c && c.value ? te('mydata.consent.import.on', { date: fullDate(c.date) }) : te('mydata.consent.import.off')}</span></p></div>`;
+  if (demo) {
+    const on = MS.api.offersConsent === true;
+    html += `<button class="switch" type="button" role="switch" aria-checked="${on}" data-act="offers-toggle" data-fk="offers-toggle" aria-label="${esc(t('aria.offers_toggle'))}"><span class="st">${te('mydata.consent.offers.label')}<small>${te(on ? 'mydata.consent.offers.on' : 'mydata.consent.offers.off')}</small></span><span class="knob" aria-hidden="true"></span></button>`;
+  }
+  html += `<p class="mut">${te('mydata.consent.credit')}</p></section>`;
+  if (demo) html += `<section class="md-sec score">${scoreHtml('data')}</section>`;
+  // удаление: одна кнопка и лист подтверждения
+  const all = allStatements();
+  const rules = (S.rules || []).length;
+  html += `<section class="md-sec"><h3>${te('mydata.delete.title')}</h3><div class="md-del">
+<button class="btn sec" type="button" data-act="md-del" data-what="statements" data-fk="md-st"${all.n || hasStatementConsent() ? '' : ' disabled'}>${te('mydata.delete.statements')}</button>
+<button class="btn sec" type="button" data-act="md-del" data-what="rules" data-fk="md-rules"${rules ? '' : ' disabled'}>${te('mydata.rules.reset')} · ${te('mydata.rules.count', { n: rules })}</button>
+<button class="btn danger" type="button" data-act="md-del" data-what="all" data-fk="md-all">${te('mydata.delete.all')}</button></div></section>`;
+  html += `<button class="btn pri full" type="button" data-act="sheet-close" style="margin-top:12px">${te('common.close')}</button>`;
+  return html;
+}
+function mydataSheet(opener) {
+  if (sheetOpen('mydata')) return;
+  track('view_open', { view: 'data' });
+  if (!isStatements()) track('scoring_block_view', { screen: 'data' });
+  openSheet('mydata', mydataHtml, opener, { full: true });
+}
+/** Лист подтверждения: что удалится, что пересчитается, что вернуть нельзя; по умолчанию фокус на «Отменить». */
+function confirmSheet(what, id, opener) {
+  openSheet('confirm', () => {
+    let title, text, ok;
+    if (what === 'one') {
+      const a = (S.accounts || []).find((x) => x.id === id);
+      if (!a) return sheetHead('');
+      title = maskOr(a.mask, 'mydata.delete.one.confirm_title', {}, (s) => s.replace(' {mask}', ''));
+      text = t('mydata.delete.one.confirm_text', { ops: a.ops || 0 });
+      ok = t('mydata.delete.one.confirm');
+    } else if (what === 'statements') {
+      const all = allStatements();
+      title = t('mydata.delete.statements.confirm_title');
+      text = t('mydata.delete.statements.confirm_text', all);
+      ok = t('mydata.delete.statements.confirm');
+    } else if (what === 'rules') {
+      title = t('mydata.rules.confirm_title');
+      text = t('mydata.rules.confirm_text', { n: (S.rules || []).length });
+      ok = t('mydata.rules.confirm');
+    } else {
+      title = t('mydata.delete.all.confirm_title');
+      text = t('mydata.delete.all.confirm_text');
+      ok = t('mydata.delete.all.confirm');
+    }
+    return `${sheetHead(esc(title))}<p>${esc(text)}</p><div class="sacts col"><button class="btn danger" type="button" data-act="md-confirm" data-what="${what}" data-id="${esc(id || '')}">${esc(ok)}</button><button class="btn sec" type="button" data-act="sheet-close" data-autofocus>${te('mydata.delete.cancel')}</button></div>`;
+  }, opener, { data: { what, id } });
+}
+function clampMonth() {
+  const [lo, hi] = monthRange();
+  if (UI.month < lo) UI.month = lo;
+  if (UI.month > hi) UI.month = hi;
+  UI.sel = null;
+}
+function afterDelete(msg) {
+  clampMonth();
+  if (sheetTop() && sheetTop().kind === 'confirm') popSheet('deleted');
+  render({ keepScroll: true });
+  if (sheetOpen('mydata')) refreshSheet();
+  toast(msg);
+}
+function deleteOne(id) {
+  const a = (S.accounts || []).find((x) => x.id === id);
+  if (!a) { popSheet('close'); return; }
+  setS(removeStatement(S, id));
+  track('data_deleted', { what: 'statement' });
+  changed('statement_deleted');
+  persist();
+  afterDelete(maskOr(a.mask, 'toast.deleted.one', {}, (s) => s.replace(' {mask}', '')));
+}
+/** «Удалить выписки»: все выписки обоих режимов и согласие на их обработку — без согласия выписки не храним. */
+function deleteStatements() {
+  const had = hasStatementConsent();
+  for (const m of ['api', 'statements']) MS[m] = removeAllStatements(MS[m]);
+  S = MS[MODE];
+  CONSENT.statement_processing = null;
+  if (had) track('consent_changed', { consent: 'statement_processing', value: false, where: 'data' });
+  track('data_deleted', { what: 'statements' });
+  changed('statement_deleted');
+  persist();
+  afterDelete(t('toast.deleted.statements'));
+}
+function resetRules() {
+  setS({ ...S, rules: [] });
+  track('data_deleted', { what: 'rules' });
+  recompute();
+  persist();
+  afterDelete(t('toast.deleted.rules'));
+}
+/** «Удалить всё»: все записи «fc*» на устройстве; приложение открывается как при первом запуске (в обоих режимах). */
+function deleteAll() {
+  closeSheets('deleted');
+  store.wipe();
+  track('data_deleted', { what: 'all' });
+  CONSENT.statement_processing = null;
+  CONSENT.offers = null;
+  SETTINGS.mode = 'demo';
+  SETTINGS.onboarded = false;
+  MS.api = initialState(ctx, { offersConsent: null });
+  MS.statements = statementsState();
+  MODE = 'api';
+  S = MS.api;
+  recompute();
+  Object.assign(UI, { view: 'month', month: curMonth(), sel: null, terms: {}, consentAsked: false, regOpen: false });
+  gapWarned.clear();
+  applyTheme('system', false);
+  toast(t('toast.deleted.all'));
+  onbStart();
+  startLoad('reset');
+}
+function doDelete(what, id) {
+  if (what === 'one') deleteOne(id);
+  else if (what === 'statements') deleteStatements();
+  else if (what === 'rules') resetRules();
+  else deleteAll();
+}
+function toggleOffers(btn) {
+  if (isStatements()) return;
+  if (MS.api.offersConsent === true) {
+    setOffersConsent(false, 'data');
+    render({ keepScroll: true });
+    refreshSheet();
+    toast(t('toast.consent.offers_off'));
+  } else consentOffersSheet('data', btn);
+}
+
+// ---------------------------------------------------------------------
+// Первый запуск (4.9): приветствие и две подсказки; отметка «подсказки показаны» — в fc.settings
+// ---------------------------------------------------------------------
+const ONB = { active: false, step: 0, afterImport: false, pendingTip: 0, done: null };
+function onbInert(on) { for (const id of ['hdr', 'scroll', 'tabbar']) $(id).inert = on || SHEETS.length > 0; }
+function onbStart() {
+  closeSheets();
+  ONB.active = true;
+  ONB.step = 1;
+  ONB.done = null;
+  const el = $('onb');
+  el.hidden = false;
+  el.innerHTML = `<div class="shade"></div><div class="welcome glass" role="dialog" aria-modal="true" aria-labelledby="onbT" aria-describedby="onbD">
+<h2 id="onbT" tabindex="-1">${te('onb.1.title')}</h2><p id="onbD">${te('onb.1.text')}</p><p class="data">${ICON.shield}<span>${te('onb.1.data')}</span></p>
+<div class="acts"><button class="btn pri" type="button" data-act="onb-demo" data-autofocus>${te('onb.1.demo')}</button><button class="btn sec" type="button" data-act="onb-statements">${te('onb.1.statements')}</button></div>
+<div style="text-align:center;margin-top:4px"><button class="lnk" type="button" data-act="onb-skip">${te('onb.skip')}</button></div></div>`;
+  onbInert(true);
+  el.querySelector('[data-autofocus]').focus({ preventScroll: true });
+  track('onboarding_shown', { step: 1 });
+}
+function onbHide() {
+  const el = $('onb');
+  el.hidden = true;
+  el.innerHTML = '';
+  ONB.active = false;
+  onbInert(false);
+}
+const dataVisible = () => !UI.loading && (MODE === 'api' || (S.accounts || []).length > 0);
+/** onboarding_done — когда клиент видит календарь с данными (банка, своей выписки или примера). */
+function flushOnbDone() {
+  if (ONB.done && dataVisible()) { track('onboarding_done', ONB.done); ONB.done = null; }
+}
+function onbFinish(result, step) {
+  onbHide();
+  ONB.step = 0;
+  ONB.pendingTip = 0;
+  SETTINGS.onboarded = true;
+  saveSettings();
+  ONB.done = { result, step };
+  flushOnbDone();
+  restoreFocus($('scroll'));
+  if (UI.pendingShared) { const f = UI.pendingShared; UI.pendingShared = null; onSharedFile(f); }
+}
+function onbSkip() { onbFinish('skipped', ONB.step || 1); }
+/** Подсказка со стрелкой и затемнением вокруг цели; кнопка подсказки получает фокус. */
+function showTip(step) {
+  if (SHEETS.length || UI.loading) { ONB.pendingTip = step; return; }
+  if (step === 2 && UI.view !== 'month') { UI.view = 'month'; newScreen(); track('view_open', { view: 'month' }); render(); }
+  if (step === 2) $('scroll').scrollTop = 0;
+  const targets = step === 2 ? [$('b-hero'), $('b-cal')] : [$('seg').querySelector('[data-v="accounts"]')];
+  const rects = targets.filter(Boolean).map((el) => el.getBoundingClientRect());
+  if (!rects.length) { onbFinish('done', step); return; }
+  ONB.active = true;
+  ONB.step = step;
+  const box = $('app').getBoundingClientRect();
+  const pad = 6;
+  const top = Math.max(4, Math.min(...rects.map((r) => r.top)) - box.top - pad);
+  const bottom = Math.min(box.height - 4, Math.max(...rects.map((r) => r.bottom)) - box.top + pad);
+  const left = Math.max(4, Math.min(...rects.map((r) => r.left)) - box.left - pad);
+  const right = Math.min(box.width - 4, Math.max(...rects.map((r) => r.right)) - box.left + pad);
+  const el = $('onb');
+  el.hidden = false;
+  const title = step === 2 ? te('onb.2.title') : te('onb.3.title');
+  const text = step === 2 ? te('onb.2.text') : te('onb.3.text');
+  const foot = step === 2
+    ? `<button class="lnk" type="button" data-act="onb-skip">${te('onb.skip')}</button><button class="btn pri" type="button" data-act="onb-next" data-autofocus>${te('onb.next')}</button>`
+    : `<span></span><button class="btn pri" type="button" data-act="onb-done" data-autofocus>${te('onb.done')}</button>`;
+  el.innerHTML = `<div class="hole" style="top:${top}px;left:${left}px;width:${right - left}px;height:${bottom - top}px"></div>
+<div class="tip glass" role="dialog" aria-modal="true" aria-label="${esc(t('aria.onb', { step }))}" aria-describedby="onbD"><span class="arrow" aria-hidden="true"></span>
+<p class="step">${te('onb.step', { step })}</p><h2 id="onbT">${title}</h2><p id="onbD">${text}</p><div class="foot">${foot}</div></div>`;
+  const tip = el.querySelector('.tip');
+  const h = tip.offsetHeight;
+  const below = box.height - bottom - 14 >= h;
+  const above = top - 14 >= h;
+  let y;
+  if (step === 3 || (!below && above)) { tip.classList.add('above'); y = Math.max(8, top - h - 14); }
+  else if (below) { tip.classList.add('below'); y = bottom + 14; }
+  else { tip.classList.add('above'); y = Math.max(8, box.height - h - 12); }
+  tip.style.top = `${y}px`;
+  const arrowX = Math.min(Math.max((left + right) / 2 - 14, 24), box.width - 14 - 28 - 24);
+  tip.querySelector('.arrow').style.left = `${arrowX}px`;
+  onbInert(true);
+  tip.querySelector('[data-autofocus]').focus({ preventScroll: true });
+  track('onboarding_shown', { step });
+}
+function onbChoose(mode) {
+  track('onboarding_choice', { mode });
+  onbHide();
+  if (mode === 'demo') {
+    if (MODE !== 'api') setMode('api');
+    if (UI.loading) ONB.pendingTip = 2; else showTip(2);
+    return;
+  }
+  // «Начать со своей выписки»: «Мои выписки» и шаг А импорта; подсказки 2–3 — после импорта или его закрытия
+  if (MODE !== 'statements') setMode('statements', { quiet: true });
+  ONB.afterImport = true;
+  openImport('onboarding', null);
+  if (UI.pendingShared && IMP) { const f = UI.pendingShared; UI.pendingShared = null; gotFile(f, 'share'); }
+}
+function onbAfterImport() {
+  if (!ONB.afterImport) { flushOnbDone(); return; }
+  ONB.afterImport = false;
+  setTimeout(() => showTip(2), reduceMotion() ? 0 : 320);
+}
+
+// ---------------------------------------------------------------------
+// Левая панель на ПК (4.11): режим, ответ API, «Что банк узнаёт», «Что попробовать», счётчик сеанса
 // ---------------------------------------------------------------------
 function buildPanel() {
   $('panelIn').innerHTML = `<h1>${te('panel.title')}</h1><p>${te('panel.p1')}</p><p id="pP2"></p>
-<section class="pblock glass"><h2 id="pSrcT">${te('panel.source.label')}</h2><div id="pSource"></div>
-<div class="prow"><button class="btn pri" type="button" id="apiBtn" data-act="api-toggle" aria-expanded="false" aria-controls="apiPanel">${te('panel.api_btn')}</button></div></section>
+<section class="pblock glass"><h2>${te('panel.mode.label')}</h2><div id="pMode"></div>
+<div class="prow" id="pApiRow"><button class="btn sec" type="button" id="apiBtn" data-act="api-toggle" aria-expanded="false" aria-controls="apiPanel">${te('panel.api_btn')}</button></div></section>
 <section class="pblock glass score" id="pScore"></section>
 <h2>${te('panel.try.title')}</h2><ul class="try" id="pTry"></ul>
 <section class="pblock glass counter" id="pCounter"><h2>${te('panel.counter.title')}</h2><div id="pCounterIn"></div>
 <details id="pJournal"><summary>${te('panel.counter.journal')}</summary><ol id="pJournalList"></ol></details><p class="note">${te('panel.counter.note')}</p></section>
 <section class="pblock glass"><h2>${te('panel.theme.label')}</h2><div id="pTheme"></div></section>
 <p class="note">${te('panel.note')}</p>`;
-  $('apiPanel').innerHTML = `<h2 id="apiPanelT">${te('api.title')}</h2><p>${esc(apiSub())}</p><pre class="json" tabindex="0">${esc(apiText())}</pre><div class="prow"><button class="btn pri" type="button" data-act="api-toggle">${te('api.hide')}</button></div>`;
+  $('apiPanel').innerHTML = `<h2 id="apiPanelT">${te('api.title')}</h2><p>${esc(apiSub())}</p><pre class="json" tabindex="0">${esc(apiText())}</pre><div class="prow"><button class="btn sec" type="button" data-act="api-toggle">${te('api.hide')}</button></div>`;
 }
 function renderPanel() {
-  if (!ctx || !$('pSource')) return;
-  $('pP2').textContent = t('panel.p2', { gross: num(ctx.gross), as_of_full: `${fdate(ctx.asOf)} ${YEAR}` });
-  $('pSource').innerHTML = sourceSeg('srcPanel');
+  if (!$('pMode')) return;
+  const act = document.activeElement;
+  const fk = act && $('panel').contains(act) && act.dataset ? act.dataset.fk : null;
+  const demo = !isStatements();
+  $('pP2').textContent = demo ? t('panel.p2', { gross: num(ctx.gross), as_of_full: fullDate(ctx.asOf) }) : t('about.text_statements', { today: fullDate(TODAY) });
+  $('pMode').innerHTML = modeSegHtml('panel');
+  $('pApiRow').hidden = !demo;
+  if (!demo && UI.apiOpen) toggleApi(false);
   $('pScore').innerHTML = scoreHtml('panel');
   $('pTry').innerHTML = tryItems().map((x) => `<li class="glass">${esc(x)}</li>`).join('');
-  $('pTheme').innerHTML = themeSeg('thPanel');
+  $('pTheme').innerHTML = themeSeg('panel');
   updateCounters();
+  if (fk) { const el = $('panel').querySelector(`[data-fk="${CSS.escape(fk)}"]`); if (el) el.focus({ preventScroll: true }); }
+}
+const autoMemo = new WeakMap();
+/** Доля трат с категорией не «Прочее» без правок клиента — то, что календарь определил сам. */
+function autoPct(st) {
+  if (autoMemo.has(st)) return autoMemo.get(st);
+  const ops = spendOps(st).filter((o) => o.amount < 0);
+  const auto = ops.filter((o) => categoryInfo(o, []).id !== 'other').length;
+  const v = ops.length ? Math.round((auto / ops.length) * 100) : 0;
+  autoMemo.set(st, v);
+  return v;
+}
+function counterLines() {
+  const ev = EV;
+  const cnt = (name) => ev.filter((e) => e.name === name).length;
+  const uniq = (name, key = 'offer_id') => new Set(ev.filter((e) => e.name === name).map((e) => e[key])).size;
+  const parsed = ev.filter((e) => e.name === 'statement_import_parsed');
+  const ok = parsed.reduce((s, e) => s + (e.rows_parsed || 0), 0);
+  const all = ok + parsed.reduce((s, e) => s + (e.rows_skipped || 0), 0);
+  return {
+    total: ev.length, shown: uniq('offer_shown'), opened: uniq('offer_open'), accepted: uniq('offer_accept'),
+    confirmed: uniq('recurring_confirm', 'id'), hidden: uniq('recurring_hide', 'id'), manual: cnt('manual_add_save'),
+    requested: cnt('statement_import_open'), received: cnt('statement_import_file'), parsed: parsed.length, added: cnt('statement_import_added'),
+    rowsPct: all ? Math.round((ok / all) * 100) : 0, matchN: parsed.filter((e) => e.totals_match === true).length, checkedN: parsed.filter((e) => e.totals_match != null).length,
+    redacted: parsed.reduce((s, e) => s + (e.redacted || 0), 0), edits: cnt('category_changed'),
+    audit: auditEvents(ev).length, careful: auditCareful(ev, { requireConsent: true }).length,
+  };
+}
+function counterHtml() {
+  const c = counterLines();
+  const st = (v) => t(v ? 'panel.counter.state_on' : 'panel.counter.state_off');
+  let html = `<p>${te('panel.counter.total', { n: c.total })}</p><p>${te('panel.counter.offers', { shown: c.shown, opened: c.opened, accepted: c.accepted })}</p>
+<p>${te('panel.counter.recurring', { confirmed_n: c.confirmed, hidden_n: c.hidden })}</p><p>${te('panel.counter.manual', { n: c.manual })}</p>
+<p>${te('panel.counter.import', { requested: c.requested, received: c.received, parsed: c.parsed, added: c.added })}</p>`;
+  if (c.parsed) html += `<p>${te('panel.counter.rows', { rows_pct: c.rowsPct, match_n: c.matchN, checked_n: c.checkedN })}</p><p>${te('panel.counter.redacted', { n: c.redacted })}</p>`;
+  html += `<p>${te('panel.counter.cats', { auto_pct: autoPct(S), edits: c.edits })}</p>
+<p>${te('panel.counter.consents', { statements_state: st(hasStatementConsent()), offers_state: st(MS.api.offersConsent === true) })}</p>
+<p class="careful${c.audit ? ' bad' : ''}">${te('panel.counter.audit', { n: c.audit })}</p><p class="careful${c.careful ? ' bad' : ''}">${te('panel.counter.careful', { n: c.careful })}</p>`;
+  return html;
+}
+function journalHtml() {
+  const last = EV.slice(-10).reverse();
+  if (!last.length) return `<li>${te('panel.counter.empty')}</li>`;
+  return last.map((e) => {
+    const extra = ['offer_id', 'view', 'month', 'date', 'id', 'source', 'reason', 'code', 'entry', 'what', 'consent', 'step', 'via', 'stage'].map((k) => e[k]).find((v) => v != null && v !== '');
+    return `<li>${esc(e.ts.slice(11, 19))} ${esc(e.name)}${extra != null ? ` · ${esc(String(extra))}` : ''}</li>`;
+  }).join('');
 }
 function updateCounters() {
   const cnt = $('pCounterIn');
-  if (cnt) { cnt.innerHTML = counterHtml(); $('pCounter').setAttribute('aria-label', t('aria.counter', { n: EV.length })); $('pJournalList').innerHTML = journalHtml(); }
+  if (cnt) {
+    cnt.innerHTML = counterHtml();
+    $('pCounter').setAttribute('aria-label', t('aria.counter', { n: EV.length }));
+    $('pJournalList').innerHTML = journalHtml();
+  }
   const ab = $('aboutCounterIn');
   if (ab) ab.innerHTML = counterHtml();
-  const bad = auditCareful(EV);
-  if (bad.length && !updateCounters.warned) { updateCounters.warned = true; if (DEBUG) console.log('[fc] auditCareful', bad); }
+  if (DEBUG) {
+    const bad = auditCareful(EV, { requireConsent: true });
+    if (bad.length && !updateCounters.warned) { updateCounters.warned = true; console.log('[fc] auditCareful', bad); }
+  }
 }
 function toggleApi(force) {
   const open = force != null ? force : !UI.apiOpen;
@@ -1322,27 +2893,28 @@ function toggleApi(force) {
   const b = $('apiBtn');
   if (b) { b.setAttribute('aria-expanded', String(open)); b.textContent = t(open ? 'api.hide' : 'panel.api_btn'); }
   if (open) { track('api_json_open'); $('apiPanel').querySelector('pre').focus({ preventScroll: true }); }
-  else if (b) b.focus({ preventScroll: true });
+  else if (b && force == null) b.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------------
-// Тосты, тема, замер подписей
+// Тосты, тема, замер подписей характера дня
 // ---------------------------------------------------------------------
 let toastTimer = 0;
 function toast(text) {
+  if (!text) return;
   const el = $('toast');
   el.textContent = text;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  toastTimer = setTimeout(() => el.classList.remove('show'), Math.min(6000, 2600 + text.length * 25));
 }
-function applyTheme(theme, persist) {
+function applyTheme(theme, save) {
   UI.theme = theme;
   if (theme === 'system') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', theme);
-  if (persist) { try { localStorage.setItem('fc-theme', theme); } catch (e) { /* хранилище недоступно — тема только на сеанс */ } }
+  if (save) { try { if (theme === 'system') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, theme); } catch (e) { /* хранилище недоступно — тема только на сеанс */ } }
 }
-/** Замер коротких подписей при 12 px: если форма шире ячейки — запасная (copy.md, раздел 4; C-15). */
+/** Замер коротких подписей при 12 px: если форма шире ячейки — запасная (copy.md, раздел 4). */
 function measureCharForms() {
   const cell = $('scroll').querySelector('.day');
   if (!cell) return;
@@ -1363,31 +2935,34 @@ function measureCharForms() {
 }
 
 // ---------------------------------------------------------------------
-// Действия
+// Действия: месяцы, вкладки, предложения, режим
 // ---------------------------------------------------------------------
 function goMonth(mk, from) {
-  UI.month = mk;
+  const [lo, hi] = monthRange();
+  UI.month = mk < lo ? lo : mk > hi ? hi : mk;
   UI.view = 'month';
+  UI.sel = null;
   newScreen();
-  track('month_open', { month: mk, from });
+  track('month_open', { month: UI.month, from });
   render();
   $('scroll').scrollTop = 0;
 }
 function setView(v) {
   if (UI.loading || v === UI.view) return;
   UI.view = v;
+  if (v === 'month' || v === 'spend') UI.sel = null;
   newScreen();
   track('view_open', { view: v });
   render();
   $('scroll').scrollTop = 0;
   renderTabs(true);
 }
-function findOffer(id) { return O.byId[id] || S.products.find((p) => p.id === id) || null; }
+const findOffer = (id) => O.byId[id] || S.products.find((p) => p.id === id) || null;
 function acceptToast(o, months) {
   const tm = o.type === 'installment' ? (o.terms && o.terms[months]) || o : o;
   switch (o.type) {
     case 'limit': return t('toast.limit.accept', { limit: num(o.limit), payday: fdate(o.payday) });
-    case 'move': return t('toast.move.accept', { name: nameOf(o.recurringId).name, new_date: fdate(o.to) });
+    case 'move': return t('toast.move.accept', { name: recName(o.recurringId).name, new_date: fdate(o.to) });
     case 'cut': return cutTitle(o, 'toast.cut.accept');
     case 'installment': return t('toast.inst.accept', { months, monthly: num(tm.monthly) });
     case 'savings': return t('toast.save.accept', { per: num(o.per), date: fdate(o.date) });
@@ -1412,109 +2987,225 @@ function cancelToast(p) {
   }
 }
 function doAccept(o, screen) {
+  // кредит и предложения партнёров — только при согласии и только демо-клиенту (5.1, правило 8; 5.2, И-6)
+  if ((o.kind === 'credit' || o.kind === 'partner') && !bankOffersAllowed(S)) return;
   const months = o.type === 'installment' ? UI.terms[o.id] || o.months : undefined;
   const tm = months ? o.terms[months] : null;
   const before = S.products;
-  S = acceptOffer(S, o, { months });
+  const basis = o.basis || basisOf(S);
+  setS(acceptOffer(S, o, { months }));
   forgetShown(o.id);
-  const payload = { offer_id: o.id, kind: o.kind, trigger: o.trigger, screen, amount: o.amount || 0, cost_rub: o.kind === 'credit' ? (tm ? tm.overpay : o.cost_rub) : 0 };
+  const payload = { offer_id: o.id, kind: o.kind, trigger: o.trigger, screen, amount: o.amount || 0, cost_rub: o.kind === 'credit' ? (tm ? tm.overpay : o.cost_rub) : 0, basis };
   if (months) payload.months = months;
   track('offer_accept', payload);
   // продукты, которые принятие заменило (рассрочка ↔ копилка на один платёж) или отменило («Отменить копилку»)
   for (const p of before) if (!S.products.some((x) => x.id === p.id)) track('offer_cancel', { offer_id: p.id, kind: p.kind });
   changed(o.id);
+  persist();
   const msg = acceptToast(o, months);
-  closeSheet();
+  closeSheets('accepted');
   render({ keepScroll: true, focus: `offer-cancel|${o.id}` });
   toast(msg);
 }
 function doDecline(o, screen) {
-  S = hideOffer(S, o);
+  setS(hideOffer(S, o));
   forgetShown(o.id);
   track('offer_decline', { offer_id: o.id, kind: o.kind, screen });
   recompute();
-  closeSheet();
+  persist();
+  closeSheets('declined');
   render({ keepScroll: true, focus: `offer-restore|${o.id}` });
   toast(t('toast.decline'));
 }
 function doCancel(id) {
   const p = S.products.find((x) => x.id === id);
   if (!p) return;
-  S = cancelOffer(S, id);
+  setS(cancelOffer(S, id));
   forgetShown(id);
   track('offer_cancel', { offer_id: id, kind: p.kind });
   changed(id);
+  persist();
   render({ keepScroll: true, focus: `offer-open|${id}` });
   toast(cancelToast(p));
 }
 function doRestore(id) {
   const o = findOffer(id);
-  S = restoreOffer(S, id);
+  setS(restoreOffer(S, id));
   forgetShown(id);
   track('offer_restore', { offer_id: id, kind: o ? o.kind : '' });
   recompute();
+  persist();
   render({ keepScroll: true, focus: `offer-open|${id}` });
   toast(t('toast.restore'));
 }
-function setSource(src) {
-  const cur = isManual() ? 'manual' : 'api';
-  if (src === cur || UI.loading) return;
-  track('data_source_switch', { source: src });
-  closeSheet();
-  if (src === 'manual') {
-    S = { ...S, mode: 'manual' };
-    changed('source');
-    render();
-    toast(t('toast.source_manual'));
-  } else startLoad('source');
+/**
+ * Режим «Демо-клиент банка» / «Мои выписки» (4.10): данные режимов не смешиваются.
+ * «Мои выписки» открываются сразу (данные на устройстве), демо — через загрузку из API.
+ */
+function setMode(mode, opts = {}) {
+  const want = mode === 'statements' ? 'statements' : 'api';
+  if (want === MODE) return;
+  track('data_source_switch', { source: want });
+  if (!opts.keepSheets) closeSheets('mode');
+  MODE = want;
+  S = MS[MODE];
+  SETTINGS.mode = want === 'statements' ? 'statements' : 'demo';
+  saveSettings();
+  UI.month = curMonth();
+  UI.sel = null;
+  UI.terms = {};
+  persist();
+  if (want === 'statements') {
+    showStatements('switch');
+    if (!opts.quiet) toast(t('toast.mode.statements'));
+  } else startLoad('switch');
 }
-function scrollToGroup(id) {
+function focusHeading(el) {
+  if (!el) return;
+  const h = el.querySelector('h3') || el;
+  if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
+  h.focus({ preventScroll: true });
+}
+function scrollToNeed(id) {
   const el = id ? $(gid(id)) : null;
-  if (el) { el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el.focus({ preventScroll: true }); }
+  if (!el) return;
+  el.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+  focusHeading(el);
+}
+/** Андроид «Назад» и Esc без открытых листов: подсказки → лист → панель API → вкладка «Календарь». */
+function handleBack() {
+  if (ONB.active) { onbSkip(); return true; }
+  if (SHEETS.length) { sheetBack(); return true; }
+  if (UI.apiOpen) { toggleApi(false); return true; }
+  if (UI.view !== 'month' && !UI.loading) { setView('month'); return true; }
+  return false;
+}
+function regRowOf(id, source) { const rv = regularView(S); return [...rv.incomes, ...rv.payments, ...rv.hidden].find((r) => r.id === id && r.source === source) || null; }
+function regName(r) {
+  const n = r.source === 'bank' ? (r.kind === 'advance' || r.kind === 'salary' ? payw(r.kind).cap : nameOf(r.id).name) : r.title || '';
+  return { name: n, lc: n.charAt(0).toLowerCase() + n.slice(1) };
+}
+function recurringToggle(id, source, hide) {
+  const r = regRowOf(id, source);
+  setS(setRecurringStatus(S, source, id, hide ? 'hidden' : 'confirmed'));
+  if (hide) track('recurring_hide', { id, source });
+  else track('recurring_confirm', { id, confidence: r ? r.confidence : null, source });
+  changed(hide ? 'recurring_hide' : 'recurring_confirm');
+  persist();
+  render({ keepScroll: true, focus: `${hide ? 'rr' : 'rh'}|${id}` });
+  const nm = r ? regName(r) : { name: '', lc: '' };
+  toast(hide ? t('toast.recurring.hide', { name: nm.name }) : t('toast.recurring.confirm', { name_lc: nm.lc, day: r && r.day ? r.day : '' }));
 }
 
+// ---------------------------------------------------------------------
+// Обработчики: нажатия, формы, клавиатура
+// ---------------------------------------------------------------------
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
-  if (!b) { if (e.target === $('wrap')) closeSheet(); return; }
+  if (!b) { if (e.target === $('wrap') && SHEETS.length) popSheet('close'); return; }
   if (b.getAttribute('aria-disabled') === 'true' || b.disabled) return;
   const a = b.dataset.act;
   const id = b.dataset.id;
   const screen = b.dataset.screen || (UI.view === 'offers' ? 'offers' : 'month');
   switch (a) {
-    case 'prev': if (UI.view === 'month' && UI.month > `${YEAR}-01`) goMonth(shiftMonth(UI.month, -1), 'arrows'); break;
-    case 'next': if (UI.view === 'month' && UI.month < `${YEAR}-12`) goMonth(shiftMonth(UI.month, 1), 'arrows'); break;
-    case 'view': setView(b.dataset.v); break;
-    case 'year-month': goMonth(b.dataset.month, 'year'); renderTabs(true); break;
-    case 'day': daySheet(b.dataset.date, b); break;
-    case 'add-open': if (!UI.loading && ctx) { closeSheet(); addSheet(b.dataset.day, b.dataset.from || 'fab', b); } break;
-    case 'settings': if (!UI.loading && ctx) settingsSheet(b); break;
-    case 'about': if (ctx) aboutSheet(b); break;
-    case 'api-sheet': closeSheet(); apiSheet(b); break;
-    case 'api-toggle': toggleApi(); break;
-    case 'close': closeSheet(); break;
-    case 'retry': startLoad('retry'); break;
-    case 'fail-manual':
-      ctx = ctx || buildContext(API_JSON, CAL_JSON); S = S || initialState(ctx); UI.month = UI.month || monthKey(ctx.asOf);
-      if (!$('pSource')) buildPanel();
-      S = { ...S, mode: 'manual' }; UI.loading = false; recompute(); render(); track('data_source_switch', { source: 'manual' }); toast(t('toast.source_manual'));
-      break;
-    case 'source': setSource(b.dataset.v); break;
-    case 'theme': applyTheme(b.dataset.v, true); track('theme_change', { theme: b.dataset.v }); toast(t('toast.theme', { theme_name: t(`settings.theme.${b.dataset.v}`).toLowerCase() }));
-      for (const g of document.querySelectorAll('[data-act="theme"]')) g.setAttribute('aria-pressed', String(g.dataset.v === b.dataset.v)); break;
-    case 'rec-confirm': case 'rec-hide': {
-      const r = ctx.recurring.find((x) => x.id === id);
-      const confirm = a === 'rec-confirm';
-      S = { ...S, recurringStatus: { ...S.recurringStatus, [id]: confirm ? 'confirmed' : 'hidden' } };
-      if (confirm) track('recurring_confirm', { id, confidence: r.confidence }); else track('recurring_hide', { id });
-      changed(confirm ? 'recurring_confirm' : 'recurring_hide');
-      if (!ctx.recurring.some((x) => S.recurringStatus[x.id] === 'found')) UI.foundDone = true;
-      render({ keepScroll: true });
-      toast(confirm ? t('toast.recurring.confirm', { name_lc: nameOf(id).lc, day: r.day }) : t('toast.recurring.hide', { name: nameOf(id).name }));
+    case 'prev': case 'next': {
+      if (UI.loading) break;
+      const [lo, hi] = monthRange();
+      const mk = shiftMonth(UI.month, a === 'prev' ? -1 : 1);
+      if (mk < lo || mk > hi) break;
+      if (UI.view === 'month') goMonth(mk, 'arrows');
+      else if (UI.view === 'spend') { UI.month = mk; newScreen(); track('month_open', { month: mk, from: 'spend' }); render(); $('scroll').scrollTop = 0; }
+      if (b.disabled) { const other = $(a === 'prev' ? 'hdrNext' : 'hdrPrev'); if (other && !other.disabled) other.focus({ preventScroll: true }); }
       break;
     }
-    case 'offer-open': { const o = findOffer(id); if (o) { closeSheet(); offerSheet(o, screen, b); } break; }
-    case 'offer-apply': { const o = findOffer(id); if (o) doAccept(o, screen); break; }
-    case 'sheet-accept': { const o = findOffer(id); if (o) doAccept(o, screen); break; }
+    case 'view': if (b.closest('#scroll') || b.closest('#tabbar')) setView(b.dataset.v); break;
+    case 'year': yearSheet(b); break;
+    case 'year-month': closeSheets(); goMonth(b.dataset.month, 'year'); renderTabs(true); break;
+    case 'day': selectDay(b.dataset.date, b); break;
+    case 'day-sheet': daySheet(b.dataset.date, b); break;
+    case 'show-gap': {
+      const tg = shortTarget(b.dataset.date);
+      closeSheets();
+      if (tg.need && tg.month) {
+        if (tg.month !== UI.month || UI.view !== 'month') goMonth(tg.month, 'arrows');
+        requestAnimationFrame(() => scrollToNeed(tg.need.id));
+      }
+      break;
+    }
+    case 'verdict': {
+      const v = UI.verdict;
+      if (!v) break;
+      const st = v.state === 'short' ? 'short' : 'ok';
+      track('verdict_tap', { state: st });
+      if (st === 'short') {
+        const tg = shortTarget(v.date);
+        if (tg.need && tg.month) {
+          if (tg.month !== UI.month) goMonth(tg.month, 'arrows');
+          requestAnimationFrame(() => scrollToNeed(tg.need.id));
+          setTimeout(() => maybeAskOffers('need'), reduceMotion() ? 50 : 450);
+        }
+      } else {
+        if (UI.month !== curMonth()) goMonth(curMonth(), 'arrows');
+        requestAnimationFrame(() => {
+          const el = $('b-fc');
+          if (!el) return;
+          el.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+          focusHeading(el);
+        });
+      }
+      break;
+    }
+    case 'balance': balanceSheet(b); break;
+    case 'found': foundSheet(b.dataset.from || 'calendar', b); break;
+    case 'found-confirm': foundAnswer(true); break;
+    case 'found-hide': foundAnswer(false); break;
+    case 'events': eventsSheet(b); break;
+    case 'legend': legendSheet(b); break;
+    case 'how': howSheet(b); break;
+    case 'settings': settingsSheet(b); break;
+    case 'add-open': if (!UI.loading) addSheet(b.dataset.day, b.dataset.from || 'day', b); break;
+    case 'manual-delete': {
+      setS({ ...S, manual: S.manual.filter((x) => x.id !== id) });
+      changed('manual_add');
+      persist();
+      closeSheets();
+      render({ keepScroll: true });
+      toast(t('toast.manual.delete'));
+      break;
+    }
+    case 'about': if (!sheetOpen('about')) { track('view_open', { view: 'about' }); aboutSheet(b); } break;
+    case 'api-sheet': apiSheet(b); break;
+    case 'api-toggle': toggleApi(); break;
+    case 'sheet-close': popSheet('close'); break;
+    case 'retry': startLoad('retry'); break;
+    case 'fail-statements': setMode('statements'); break;
+    case 'mode': setMode(b.dataset.v === 'statements' ? 'statements' : 'api'); break;
+    case 'theme': {
+      const v = ['system', 'light', 'dark'].includes(b.dataset.v) ? b.dataset.v : 'system';
+      applyTheme(v, true);
+      track('theme_change', { theme: v });
+      for (const g of document.querySelectorAll('[data-act="theme"]')) g.setAttribute('aria-pressed', String(g.dataset.v === v));
+      toast(t('toast.theme', { theme_name: t(`settings.theme.${v}`).toLowerCase() }));
+      break;
+    }
+    case 'cat': categorySheet(b.dataset.cat, b.dataset.from || 'month', b); break;
+    case 'op': opSheet(id, b.dataset.kind === 'review' ? REVIEW_OPS : CAL_OPS, b); break;
+    case 'op-edit': case 'op-cancel': {
+      const top = sheetTop();
+      if (!top || top.kind !== 'op') break;
+      top.data.editing = a === 'op-edit';
+      top.data.cat = null;
+      top.data.remember = true;
+      paintSheet({ focus: true });
+      break;
+    }
+    case 'op-cat': { const top = sheetTop(); if (top && top.kind === 'op') { top.data.cat = b.dataset.cat; refreshSheet(); } break; }
+    case 'op-remember': { const top = sheetTop(); if (top && top.kind === 'op') { top.data.remember = !top.data.remember; refreshSheet(); } break; }
+    case 'op-save': saveCategory(); break;
+    case 'rec-hide': case 'rec-restore': recurringToggle(id, b.dataset.src === 'statement' ? 'statement' : 'bank', a === 'rec-hide'); break;
+    case 'reg-toggle': UI.regOpen = !UI.regOpen; render({ keepScroll: true }); break;
+    case 'offer-open': { const o = findOffer(id); if (o) offerSheet(o, screen, b); break; }
+    case 'offer-apply': case 'sheet-accept': { const o = findOffer(id); if (o) doAccept(o, screen); break; }
     case 'offer-decline': { const o = findOffer(id); if (o) doDecline(o, screen); break; }
     case 'offer-cancel': doCancel(id); break;
     case 'offer-restore': doRestore(id); break;
@@ -1522,7 +3213,7 @@ document.addEventListener('click', (e) => {
       const months = +b.dataset.months;
       UI.terms[id] = months;
       track('offer_term_select', { offer_id: id, months });
-      refreshOfferSheet();
+      refreshSheet();
       break;
     }
     case 'why': {
@@ -1534,85 +3225,186 @@ document.addEventListener('click', (e) => {
       if (open) track('why_open', { offer_id: id, screen: b.dataset.screen });
       break;
     }
-    case 'filter': UI.filter = b.dataset.v; track('offers_filter', { status: UI.filter }); render({ keepScroll: true, focus: `filter|${UI.filter}` }); break;
     case 'goto-offers': {
       const grp = b.dataset.group;
-      closeSheet();
-      UI.filter = 'all';
+      closeSheets();
       setView('offers');
-      if (grp) requestAnimationFrame(() => scrollToGroup(grp));
+      if (grp) requestAnimationFrame(() => { const el = $(gid(grp)); if (el) { el.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' }); focusHeading(el); } });
       break;
     }
-    case 'show-gap': {
-      // тот же расчёт, что в листе дня: карточка на открытом месяце, на месяце потребности или на текущем (C-42)
-      const tg = shortTarget(b.dataset.date);
-      closeSheet();
-      if (tg.need && tg.month) {
-        if (tg.month !== UI.month) goMonth(tg.month, 'arrows');
-        requestAnimationFrame(() => scrollToGroup(tg.need.id));
+    case 'rule': ruleSheet(b); break;
+    case 'mydata': mydataSheet(b); break;
+    case 'offers-consent': answerOffersConsent(b.dataset.v === '1', b.dataset.where || 'need'); break;
+    case 'offers-toggle': toggleOffers(b); break;
+    case 'delete-one': confirmSheet('one', id, b); break;
+    case 'md-del': confirmSheet(b.dataset.what, null, b); break;
+    case 'md-confirm': doDelete(b.dataset.what, b.dataset.id); break;
+    case 'import-open': openImport(b.dataset.entry || 'accounts', b); break;
+    case 'imp-consent': acceptImportConsent(); break;
+    case 'imp-decline': popSheet('decline'); break;
+    case 'imp-how': toggleHow(); break;
+    case 'imp-how-err':
+      if (!IMP) break;
+      IMP.how = true;
+      IMP.err = null;
+      track('statement_import_request', { platform: viaPlatform() });
+      setStep(hasStatementConsent() ? 'get' : 'consent');
+      break;
+    case 'imp-sample': useSample(); break;
+    case 'imp-bank': requestBank(); break;
+    case 'imp-pick': openPicker(); break;
+    case 'imp-cancel': importBack(); break;
+    case 'imp-other': {
+      if (!IMP) break;
+      if (IMP.step === 'password') {
+        track('statement_import_password', { result: 'cancel' });
+        track('statement_import_error', { code: 'encrypted', via: IMP.file ? IMP.file.via : null });
       }
+      if (IMP.file) IMP.file.bytes = null;
+      IMP.file = null;
+      IMP.err = null;
+      setStep(hasStatementConsent() ? 'get' : 'consent');
+      if (hasStatementConsent()) openPicker();
       break;
     }
-    case 'manual-delete': {
-      S = { ...S, manual: S.manual.filter((x) => x.id !== id) };
-      changed('manual_add');
-      closeSheet();
-      render({ keepScroll: true });
-      toast(t('toast.manual.delete'));
+    case 'imp-rec': if (IMP) { IMP.on[id] = !IMP.on[id]; refreshSheet(); } break;
+    case 'imp-more': if (IMP) { IMP.more = true; refreshSheet(); } break;
+    case 'imp-review': reviewSheet(b); break;
+    case 'imp-add': addImport(); break;
+    case 'imp-discard': discardImport(); break;
+    case 'imp-to-statements': importToStatements(); break;
+    case 'rv-filter': if (IMP) { IMP.filter = b.dataset.v; refreshSheet(); } break;
+    case 'pw-show': {
+      const inp = $('pwIn');
+      if (!inp) break;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      b.setAttribute('aria-pressed', String(show));
+      b.textContent = t(show ? 'import.password.hide' : 'import.password.show');
       break;
     }
+    case 'pwa-install': {
+      const ev = UI.installEvt;
+      if (!ev) break;
+      UI.installEvt = null;
+      ev.prompt();
+      ev.userChoice.then((c) => { track('pwa_install', { result: c && c.outcome === 'accepted' ? 'accepted' : 'dismissed' }); if (sheetOpen('about')) refreshSheet(); }, () => {});
+      break;
+    }
+    case 'onb-again':
+      SETTINGS.onboarded = false;
+      saveSettings();
+      toast(t('toast.onb.again'));
+      onbStart();
+      break;
+    case 'onb-demo': onbChoose('demo'); break;
+    case 'onb-statements': onbChoose('statements'); break;
+    case 'onb-skip': onbSkip(); break;
+    case 'onb-next': showTip(3); break;
+    case 'onb-done': onbFinish('done', 3); break;
     default: break;
   }
 });
 document.addEventListener('submit', (e) => {
-  if (e.target.id === 'addForm') { e.preventDefault(); saveAdd(); }
-  if (e.target.id === 'setForm') { e.preventDefault(); saveSettings(); }
+  const id = e.target.id;
+  if (id === 'addForm') { e.preventDefault(); saveAdd(); }
+  else if (id === 'setForm') { e.preventDefault(); saveSettingsForm(); }
+  else if (id === 'balForm') { e.preventDefault(); saveBalance(); }
+  else if (id === 'pwForm') { e.preventDefault(); submitPassword(); }
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'fAmt' || e.target.id === 'fDay') updateAddForm(); });
+const focusables = (root) => [...root.querySelectorAll('button,input,select,textarea,a[href],pre[tabindex],[tabindex="0"]')].filter((x) => !x.disabled && x.offsetParent !== null);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (UI.sheet) { e.preventDefault(); closeSheet(); }
-    else if (UI.apiOpen) { e.preventDefault(); toggleApi(false); }
+    if (ONB.active) { e.preventDefault(); onbSkip(); return; }
+    if (SHEETS.length) { e.preventDefault(); sheetBack(); return; }
+    if (UI.apiOpen) { e.preventDefault(); toggleApi(false); }
     return;
   }
-  // стрелки в радиогруппе срока рассрочки
+  // стрелки в радиогруппах: срок рассрочки и категории
   const r = e.target.closest && e.target.closest('[role="radio"]');
   if (r && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
     e.preventDefault();
     const list = [...r.parentElement.querySelectorAll('[role="radio"]')];
     const i = list.indexOf(r) + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1);
     const nb = list[(i + list.length) % list.length];
-    nb.focus();
     nb.click();
+    const again = nb.dataset.fk ? document.querySelector(`[data-fk="${CSS.escape(nb.dataset.fk)}"]`) : nb;
+    if (again) again.focus();
+    return;
   }
-  // Tab внутри открытого листа не уходит за его пределы (фон — inert, левая панель остаётся доступной)
-  if (e.key === 'Tab' && UI.sheet) {
-    const f = [...$('sheet').querySelectorAll('button,input,select,pre[tabindex],[tabindex="0"]')].filter((x) => !x.disabled && x.offsetParent !== null);
+  // Tab внутри листа или подсказки не уходит за их пределы (фон — inert, левая панель остаётся доступной)
+  if (e.key === 'Tab' && (SHEETS.length || ONB.active)) {
+    const root = ONB.active ? $('onb') : $('sheet');
+    const f = focusables(root);
     if (!f.length) return;
     const first = f[0], last = f[f.length - 1];
+    if (!root.contains(document.activeElement) && !$('panel').contains(document.activeElement)) { e.preventDefault(); first.focus(); return; }
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 });
-// блик на стекле следует за указателем (как в v1)
+// блик на стекле следует за указателем
 document.addEventListener('pointermove', (e) => {
   const g = e.target.closest && e.target.closest('.glass');
   if (!g) return;
-  const r = g.getBoundingClientRect();
-  g.style.setProperty('--mx', `${e.clientX - r.left}px`);
-  g.style.setProperty('--my', `${e.clientY - r.top}px`);
+  const rc = g.getBoundingClientRect();
+  g.style.setProperty('--mx', `${e.clientX - rc.left}px`);
+  g.style.setProperty('--my', `${e.clientY - rc.top}px`);
 }, { passive: true });
-window.addEventListener('resize', () => { moveBlob(); });
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  moveBlob();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (ONB.active && ONB.step > 1) showTip(ONB.step); }, 150);
+});
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { moveBlob(); if (!UI.loading) measureCharForms(); });
+
+// ---------------------------------------------------------------------
+// Установка на ПК (PWA): только по http(s) и не в Android-оболочке; с диска (file://) приложение работает без неё
+// ---------------------------------------------------------------------
+function setupPwa() {
+  if (!/^https?:$/.test(location.protocol) || location.origin === SHELL_ORIGIN) return;
+  const link = document.createElement('link');
+  link.rel = 'manifest';
+  link.href = 'manifest.webmanifest';
+  document.head.appendChild(link);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* без офлайн-кэша приложение работает так же */ });
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    UI.installEvt = e;
+    if (sheetOpen('about')) refreshSheet();
+  });
+  window.addEventListener('appinstalled', () => { UI.installEvt = null; });
+}
+
+/** После загрузки данных: замер подписей, подсказки первого запуска, отложенный файл из «Поделиться». */
+function afterData() {
+  measureCharForms();
+  if (ONB.pendingTip && !ONB.active) { const s = ONB.pendingTip; ONB.pendingTip = 0; setTimeout(() => showTip(s), 60); }
+  flushOnbDone();
+  if (UI.pendingShared && !ONB.active && !ONB.pendingTip) { const f = UI.pendingShared; UI.pendingShared = null; onSharedFile(f); }
+  if (isDesktop() && !isStatements() && !UI.scoredPanel) { UI.scoredPanel = true; track('scoring_block_view', { screen: 'panel' }); }
+}
 
 // ---------------------------------------------------------------------
 // Старт
 // ---------------------------------------------------------------------
 (function init() {
   let theme = 'system';
-  try { theme = localStorage.getItem('fc-theme') || 'system'; } catch (e) { /* без хранилища — как в системе */ }
+  try { theme = localStorage.getItem(THEME_KEY) || 'system'; } catch (e) { /* без хранилища — как в системе */ }
   applyTheme(['system', 'light', 'dark'].includes(theme) ? theme : 'system', false);
-  // для QA-скриптов (qa/tools/demo_flows.py): состояние только для чтения и аудит «аккуратно»
-  window.__fc = { get state() { return S; }, get offers() { return O; }, ui: UI, rules: RULES, isOffDay: (d) => isOffDay(d, ctx.cal), audit: () => auditCareful(EV), missing: () => window.__fcMissing.slice() };
-  startLoad('load');
+  // для проверок (qa/tools/app_flows.py): состояние только для чтения, аудит журнала и записи на устройстве
+  window.__fc = {
+    get state() { return S; }, get offers() { return O; }, get mode() { return MODE; }, get importStep() { return IMP ? IMP.step : null; },
+    ui: UI, rules: RULES, audit: () => auditCareful(EV, { requireConsent: true }), auditEvents: () => auditEvents(EV),
+    missing: () => window.__fcMissing.slice(), storageKeys: () => store.keys(),
+  };
+  buildPanel();
+  installDrop();
+  installNative();
+  setupPwa();
+  track('app_start', { platform: PLATFORM, mode: modeCode(), first: !SETTINGS.onboarded });
+  if (!SETTINGS.onboarded) onbStart();
+  if (isStatements()) showStatements('load'); else startLoad('load');
 })();

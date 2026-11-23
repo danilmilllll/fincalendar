@@ -87,11 +87,29 @@ export function looksLikePdf(bytes) {
   return false;
 }
 
+/** Сколько на странице картинок и контуров — по списку операций рисования (только для страниц почти без текста). */
+async function countMarks(page, pdfjs) {
+  const OPS = (pdfjs && pdfjs.OPS) || {};
+  const IMG = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintJpegXObject, OPS.paintImageMaskXObject, OPS.paintImageXObjectRepeat].filter((x) => x != null));
+  const PATH = OPS.constructPath;
+  const ops = await page.getOperatorList();
+  let images = 0;
+  let paths = 0;
+  for (const fn of ops.fnArray) {
+    if (IMG.has(fn)) images++;
+    else if (fn === PATH) paths++;
+  }
+  return { images, paths };
+}
+
 /**
- * PDF → { pages: [{ number, width, height, items: [{ str, x0, x1, y, h }], rotation? }], images }.
+ * PDF → { pages: [{ number, width, height, items: [{ str, x0, x1, y, h }], rotation? }], images, paths }.
  * Координаты — как на экране при масштабе 1: x вправо, y вниз, y — базовая линия строки, h — кегль.
  * Страница, сохранённая повёрнутой, приводится к строкам слева направо (rotation — на сколько градусов
  * был повёрнут текст); текст другого направления (водяные знаки, вертикальные подписи) пропускается.
+ * opts.countMarks — на страницах почти без текста посчитать картинки и контуры: так скан или текст,
+ * переведённый в кривые (images, paths > 0), отличается от пустого файла. Подсчёт останавливается
+ * на первой странице, где что-то нарисовано.
  */
 export async function extractPdfText(bytes, opts) {
   const pdfjs = opts && opts.pdfjs;
@@ -115,6 +133,7 @@ export async function extractPdfText(bytes, opts) {
     if (doc.numPages > maxPages) throw new StatementError('too_large');
     const pages = [];
     let images = 0;
+    let paths = 0;
     for (let p = 1; p <= doc.numPages; p++) {
       let page;
       try {
@@ -138,10 +157,15 @@ export async function extractPdfText(bytes, opts) {
         const o = orientItems(raw, vp.width, vp.height);
         out = { number: p, width: o.width, height: o.height, items: o.items };
         if (o.rotation) out.rotation = o.rotation;
-        if (!out.items.length && opts && opts.countImages) {
-          const ops = await page.getOperatorList();
-          const IMG = new Set([pdfjs.OPS && pdfjs.OPS.paintImageXObject, pdfjs.OPS && pdfjs.OPS.paintInlineImageXObject, pdfjs.OPS && pdfjs.OPS.paintJpegXObject].filter((x) => x != null));
-          for (const fn of ops.fnArray) if (IMG.has(fn)) images++;
+        const textChars = out.items.reduce((s, it) => s + it.str.trim().length, 0);
+        if (opts && opts.countMarks && textChars < 40 && !images && paths < 10) {
+          try {
+            const marks = await countMarks(page, pdfjs);
+            images += marks.images;
+            paths += marks.paths;
+          } catch (_) {
+            // список операций недоступен — считаем страницу пустой
+          }
         }
       } catch (_) {
         // страница с повреждённым содержимым — пропускаем, остальные разбираем
@@ -149,7 +173,7 @@ export async function extractPdfText(bytes, opts) {
       pages.push(out);
       try { page.cleanup(); } catch (_) { /* нечего чистить */ }
     }
-    return { pages, images };
+    return { pages, images, paths };
   } finally {
     try { await doc.destroy(); } catch (_) { /* уже закрыт */ }
     // копию байтов затираем: после разбора файл не остаётся в памяти модуля (если воркер забрал буфер, длина уже 0)

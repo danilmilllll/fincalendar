@@ -23,6 +23,80 @@ export function digitsOf(s) {
   return String(s ?? '').replace(/\D+/g, '');
 }
 
+/** Строка не длиннее n знаков: обрезка по последнему пробелу, недорезанное слово отбрасывается. */
+export function capText(s, n) {
+  const t = String(s ?? '');
+  if (t.length <= n) return t;
+  const cut = t.lastIndexOf(' ', n);
+  return t.slice(0, cut > n * 0.8 ? cut : n);
+}
+
+// ---------------------------------------------------------------------
+// Разметка HTML в описаниях (выгрузки, собранные из веб-страниц). Разбор линейный: без вложенных
+// повторений, поэтому длинная строка из «<» или незакрытых тегов не замедляет импорт.
+// ---------------------------------------------------------------------
+
+const TAG_RE = /<(\/?)([A-Za-z][A-Za-z0-9-]{0,30})(?:[\s/][^<>]{0,500})?>/y;
+const ENTITY_RE = /&(?:#(\d{1,7})|#[xX]([0-9A-Fa-f]{1,6})|([A-Za-z]{2,8}));/g;
+const CLOSE_SCRIPT_RE = /<\/script[^>]{0,40}>/gi;
+const CLOSE_STYLE_RE = /<\/style[^>]{0,40}>/gi;
+const NAMED_ENTITIES = Object.freeze({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»', ndash: '–', mdash: '—', hellip: '…', numero: '№', shy: '', bull: '•', middot: '·' });
+
+function decodeEntity(m, dec, hex, name) {
+  if (name) { const v = NAMED_ENTITIES[name.toLowerCase()]; return v != null ? v : m; }
+  const code = dec ? Number(dec) : parseInt(hex, 16);
+  if (!(code > 31 && code <= 0x10ffff) || (code >= 0xd800 && code <= 0xdfff) || (code >= 0x7f && code <= 0x9f)) return ' ';
+  return String.fromCodePoint(code);
+}
+
+/** Теги → пробел; содержимое <script> и <style> и комментарии удаляются. */
+function stripTags(t) {
+  let out = '';
+  let i = 0;
+  while (i < t.length) {
+    const lt = t.indexOf('<', i);
+    if (lt < 0) { out += t.slice(i); break; }
+    out += t.slice(i, lt);
+    if (t.startsWith('<!--', lt)) {
+      const end = t.indexOf('-->', lt + 4);
+      i = end < 0 ? t.length : end + 3;
+      out += ' ';
+      continue;
+    }
+    TAG_RE.lastIndex = lt;
+    const m = TAG_RE.exec(t);
+    if (!m) { out += '<'; i = lt + 1; continue; }
+    i = lt + m[0].length;
+    const name = m[2].toLowerCase();
+    if (!m[1] && (name === 'script' || name === 'style')) {
+      // содержимое скрипта и стиля — до закрывающего тега (или до конца строки, если его нет)
+      const close = name === 'script' ? CLOSE_SCRIPT_RE : CLOSE_STYLE_RE;
+      close.lastIndex = i;
+      const c = close.exec(t);
+      i = c ? c.index + c[0].length : t.length;
+    }
+    out += ' ';
+  }
+  return out;
+}
+
+/**
+ * Текст без разметки: содержимое <script> и <style> и комментарии удаляются, теги заменяются пробелом,
+ * сущности (&amp;, &quot;, &#171;) — символами. Строка без «<» и «&» возвращается как есть.
+ * Защита интерфейса от разметки не на этом шаге — строки вставляются только через textContent;
+ * здесь разметка убирается, чтобы по описанию работали категории и маскирование.
+ */
+export function stripMarkup(s) {
+  let t = String(s ?? '');
+  if (t.indexOf('<') >= 0) t = stripTags(t);
+  if (t.indexOf('&') >= 0) {
+    t = t.replace(ENTITY_RE, decodeEntity);
+    // экранированная разметка («&lt;b&gt;») после расшифровки — тоже разметка
+    if (t.indexOf('<') >= 0) t = stripTags(t);
+  }
+  return t;
+}
+
 // ---------------------------------------------------------------------
 // Суммы
 // ---------------------------------------------------------------------
@@ -73,7 +147,8 @@ export function parseAmount(raw) {
   if (m && !currency) { currency = currencyCode(m[1]); s = s.slice(m[0].length).trim(); }
   if (!/^\d[\d '’.,]*$/.test(s)) return null;
   const v = numberPart(s);
-  if (v == null || !Number.isFinite(v) || v > 1e11) return null;
+  // до триллиона рублей: в копейках это точное целое (меньше 2^53); больше — почти наверняка номер, а не сумма
+  if (v == null || !Number.isFinite(v) || v >= 1e12) return null;
   return { value: Math.round(v * 100) / 100, sign, currency };
 }
 
