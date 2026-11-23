@@ -9,6 +9,10 @@
   * тексты strings.xml: русский язык, типографские кавычки, неразрывный пробел перед единицами измерения;
   * Java: пакет и имя класса по пути файла, баланс скобок, импорты, настройки WebView и мост (ровно три метода),
     нет записи на диск, чтения списка приложений и журнала вне отладочной сборки;
+  * контракт с веб-частью (docs/tech/contracts.md, раздел 5) — сверка с app/src/bridge.js и app/src/app.js:
+    адрес оболочки, путь /__shared__/ и формат id, предел размера, accept поля выбора файла, методы FinNative,
+    функции FinApp, которые вызывает оболочка (onSharedFile, onBack, onSharedFileError), очередь
+    window.__finSharedQueue, вызовы installBridge() и openBankApps() в интерфейсе, CSP собранного app/index.html;
   * Gradle: AGP 8.5, compileSdk/targetSdk 34, minSdk 26, версия 3.0.0, нет сторонних зависимостей,
     обёртка Gradle 8.7 и контрольные суммы её дистрибутива и gradle-wrapper.jar;
   * демо-ключ подписи и его отпечаток (если доступен keytool из JDK);
@@ -42,6 +46,10 @@ JAVA_DIR = MAIN / "java"
 RES = MAIN / "res"
 MANIFEST = MAIN / "AndroidManifest.xml"
 WORKFLOW = ROOT / ".github" / "workflows" / "android.yml"
+# Веб-сторона моста: читается только для сверки контракта
+BRIDGE_JS = ROOT / "app" / "src" / "bridge.js"
+APP_JS = ROOT / "app" / "src" / "app.js"
+WEB_INDEX = ROOT / "app" / "index.html"
 KEYSTORE = ANDROID / "keystore" / "fincalendar-demo.p12"
 KEYSTORE_FP = ANDROID / "keystore" / "fincalendar-demo.sha256"
 
@@ -458,6 +466,191 @@ def check_java(rep: Report) -> dict[pathlib.Path, str]:
 
 
 # ----------------------------------------------------------------------------------------------
+# Контракт с веб-частью: app/src/bridge.js и app/src/app.js ↔ оболочка (docs/tech/contracts.md, раздел 5)
+# ----------------------------------------------------------------------------------------------
+
+def _java_unescape(text: str) -> str:
+    return re.sub(r"\\(u[0-9a-fA-F]{4}|.)",
+                  lambda m: chr(int(m.group(1)[1:], 16)) if m.group(1).startswith("u") and len(m.group(1)) == 5
+                  else {"n": "\n", "t": "\t", "r": "\r"}.get(m.group(1), m.group(1)), text)
+
+
+def java_const(sources: dict[pathlib.Path, str], cls: str, name: str, depth: int = 0):
+    """Значение константы static final класса cls: строка (склейка литералов и других констант) или целое число."""
+    path = JAVA_DIR.joinpath(*PACKAGE.split("."), cls + ".java")
+    if path not in sources or depth > 5:
+        return None
+    code = strip_java(sources[path], keep_strings=True)
+    m = re.search(r"\bstatic\s+final\s+[\w.<>\[\]]+\s+" + re.escape(name) + r"\s*=", code)
+    if not m:
+        return None
+    # Выражение — до «;» вне строковых литералов (в JavaScript внутри строк свои «;»)
+    i, quote = m.end(), None
+    while i < len(code):
+        c = code[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "\"'":
+            quote = c
+        elif c == ";":
+            break
+        i += 1
+    expr = code[m.end():i].strip()
+    if re.fullmatch(r"\d[\d_]*[lL]?(\s*\*\s*\d[\d_]*[lL]?)*", expr):
+        value = 1
+        for part in expr.split("*"):
+            value *= int(part.strip().rstrip("lL").replace("_", ""))
+        return value
+    parts = []
+    for literal, ident in re.findall(r'"((?:[^"\\]|\\.)*)"|\b([A-Z][A-Z0-9_]*)\b', expr):
+        if ident:
+            value = java_const(sources, cls, ident, depth + 1)
+            if not isinstance(value, str):
+                return None
+            parts.append(value)
+        else:
+            parts.append(_java_unescape(literal))
+    return "".join(parts) if parts else None
+
+
+def js_const(code: str, name: str):
+    """Значение const из ES-модуля: строка в кавычках, целое выражение a * b * c или литерал регулярного выражения."""
+    m = re.search(r"\bconst\s+" + re.escape(name) + r"\s*=\s*(.+?);\s*(?://.*)?$", code, re.M)
+    if not m:
+        return None
+    expr = m.group(1).strip()
+    s = re.fullmatch(r"'([^'\\]*)'|\"([^\"\\]*)\"", expr)
+    if s:
+        return s.group(1) if s.group(1) is not None else s.group(2)
+    if re.fullmatch(r"\d[\d_]*(\s*\*\s*\d[\d_]*)*", expr):
+        value = 1
+        for part in expr.split("*"):
+            value *= int(part.strip().replace("_", ""))
+        return value
+    r = re.fullmatch(r"/(.+)/([a-z]*)", expr)
+    if r:
+        return ("regex", r.group(1), r.group(2))
+    return None
+
+
+def csp_directives(html: str) -> dict[str, list[str]]:
+    m = re.search(r'http-equiv="Content-Security-Policy"\s+content="([^"]+)"', html)
+    if not m:
+        return {}
+    out: dict[str, list[str]] = {}
+    for part in m.group(1).split(";"):
+        tokens = part.split()
+        if tokens:
+            out[tokens[0]] = tokens[1:]
+    return out
+
+
+def check_contract(rep: Report, sources: dict[pathlib.Path, str]) -> None:
+    """Сверка двух сторон моста: что вызывает оболочка — есть на странице, что ждёт страница — делает оболочка."""
+    if not rep.check(BRIDGE_JS.exists() and APP_JS.exists(),
+                     f"контракт: нет {rel(BRIDGE_JS)} или {rel(APP_JS)} — сверить веб-сторону моста нельзя", warn=True):
+        return
+    bridge = BRIDGE_JS.read_text(encoding="utf-8")
+    app = APP_JS.read_text(encoding="utf-8")
+    web = bridge + "\n" + app
+    where = f"контракт ({rel(BRIDGE_JS)})"
+
+    # Адрес страницы и одноразовой выдачи файла
+    origin = java_const(sources, "AppAssetServer", "ORIGIN")
+    rep.check(origin == "https://appassets.androidplatform.net", f"контракт: AppAssetServer.ORIGIN — {origin!r}")
+    rep.check(js_const(bridge, "SHELL_ORIGIN") == origin,
+              f"{where}: SHELL_ORIGIN {js_const(bridge, 'SHELL_ORIGIN')!r} ≠ адрес оболочки {origin!r}")
+    prefix = java_const(sources, "AppAssetServer", "SHARED_PREFIX")
+    rep.check(js_const(bridge, "SHARED_PATH") == prefix,
+              f"{where}: SHARED_PATH {js_const(bridge, 'SHARED_PATH')!r} ≠ AppAssetServer.SHARED_PREFIX {prefix!r}")
+
+    # Идентификатор файла: оболочка выдаёт 32 шестнадцатеричных знака, веб-часть проверяет id своим шаблоном
+    id_re = js_const(bridge, "ID_RE")
+    sample_id = "0123456789abcdef" * 2
+    if rep.check(isinstance(id_re, tuple), f"{where}: не найден шаблон ID_RE для проверки id файла", warn=True):
+        try:
+            accepted = re.search(id_re[1], sample_id) is not None
+        except re.error:
+            accepted = None
+        rep.check(accepted is True, f"{where}: шаблон ID_RE /{id_re[1]}/ не принимает id оболочки (32 знака 0-9a-f)")
+    native_id = re.search(r'SHARED_ID\s*=\s*Pattern\.compile\("([^"]+)"\)',
+                          strip_java(sources.get(JAVA_DIR.joinpath(*PACKAGE.split("."), "AppAssetServer.java"), ""),
+                                     keep_strings=True))
+    rep.check(native_id is not None and re.fullmatch(native_id.group(1), sample_id) is not None,
+              "контракт: AppAssetServer.SHARED_ID принимает id из SharedFileStore (32 знака 0-9a-f)")
+
+    # Предел размера: один и тот же с двух сторон
+    native_max = java_const(sources, "IncomingFiles", "MAX_BYTES")
+    web_max = js_const(bridge, "MAX_FILE_BYTES")
+    rep.check(isinstance(native_max, int) and native_max == web_max,
+              f"контракт: предел размера файла — оболочка {native_max}, веб-часть {web_max}")
+
+    # Поле выбора файла: каждое значение accept оболочка переводит в тип для ACTION_OPEN_DOCUMENT
+    accept = js_const(bridge, "FILE_ACCEPT")
+    tokens = [t.strip().lower() for t in accept.split(",")] if isinstance(accept, str) else []
+    rep.check(bool(tokens), f"{where}: не найден FILE_ACCEPT")
+    unknown = [t for t in tokens if t not in (".pdf", ".csv") and "/" not in t]
+    rep.check(not unknown, f"{where}: значения accept, которые IncomingFiles.pickerTypes не переводит в тип: {unknown}")
+    mimes = {t for t in tokens if "/" in t}
+    rep.check({"application/pdf", "text/csv"} <= mimes | ({"application/pdf"} if ".pdf" in tokens else set())
+              | ({"text/csv"} if ".csv" in tokens else set()),
+              f"{where}: accept должен разрешать PDF и CSV: {tokens}")
+
+    # Методы FinNative, которые вызывает страница, — ровно методы моста
+    called = set(re.findall(r"\bn\.(\w+)\s*\(", bridge))
+    if rep.check(bool(called), f"{where}: не удалось определить вызовы FinNative (ожидались n.platform() и т. п.)", warn=True):
+        rep.check(called <= BRIDGE_METHODS, f"{where}: страница вызывает методы, которых нет в мосте: {sorted(called - BRIDGE_METHODS)}")
+        rep.check(BRIDGE_METHODS <= called, f"{where}: методы моста, которые страница не вызывает: {sorted(BRIDGE_METHODS - called)}",
+                  warn=True)
+    direct = set(re.findall(r"\bFinNative\.(\w+)", app)) - BRIDGE_METHODS
+    rep.check(not direct, f"контракт ({rel(APP_JS)}): прямые вызовы FinNative вне моста: {sorted(direct)}")
+
+    # Функции FinApp, которые вызывает оболочка (JavaScript в MainActivity.java), должна поставить страница
+    main_activity = JAVA_DIR.joinpath(*PACKAGE.split("."), "MainActivity.java")
+    js_names = re.findall(r"\bstatic\s+final\s+String\s+(JS_\w+)\s*=", strip_java(sources.get(main_activity, "")))
+    shell_js = "".join(java_const(sources, "MainActivity", n) or "" for n in js_names)
+    hooks = set(re.findall(r"\ba\.(on\w+)\s*\(", shell_js))
+    rep.check({"onSharedFile", "onBack", "onSharedFileError"} <= hooks,
+              f"контракт: оболочка вызывает FinApp.onSharedFile, onBack и onSharedFileError — найдено {sorted(hooks)}")
+    defined = set(re.findall(r"\.(on[A-Z]\w*)\s*=(?!=)", web))
+    for hook in sorted(hooks):
+        rep.check(hook in defined, f"контракт: страница не ставит window.FinApp.{hook} — вызов оболочки не дойдёт")
+    if "__finSharedQueue" in shell_js:
+        rep.check("__finSharedQueue" in web,
+                  "контракт: страница не разбирает очередь window.__finSharedQueue (файл, пришедший до запуска "
+                  "интерфейса, дождётся только повторной доставки оболочки)", warn=True)
+
+    # Интерфейс действительно подключает мост: без этого «Поделиться» и «Запросить выписку» на телефоне не работают
+    rep.check(re.search(r"\binstallBridge\s*\(", app) is not None,
+              f"контракт ({rel(APP_JS)}): интерфейс не вызывает installBridge() — файлы из «Поделиться» не дойдут до импорта")
+    rep.check(re.search(r"\bopenBankApps\s*\(", app) is not None,
+              f"контракт ({rel(APP_JS)}): «Запросить выписку» не вызывает openBankApps()")
+
+    # Коды ошибок приёма файла: страница показывает отдельный текст хотя бы для слишком большого файла
+    codes = {java_const(sources, "IncomingFiles", n) for n in
+             re.findall(r"\bstatic\s+final\s+String\s+(ERROR_\w+)\s*=",
+                        strip_java(sources.get(JAVA_DIR.joinpath(*PACKAGE.split("."), "IncomingFiles.java"), "")))}
+    rep.check(codes == {"too_large", "not_supported", "read_failed", "empty"},
+              f"контракт: коды ошибок IncomingFiles — {sorted(c for c in codes if c)}")
+    handler = re.search(r"\.onSharedFileError\s*=\s*(?:function\s*)?\([^)]*\)\s*(?:=>)?\s*\{(.*?)\n\s*\};", app, re.S)
+    rep.check(handler is not None and "too_large" in handler.group(1),
+              f"контракт ({rel(APP_JS)}): FinApp.onSharedFileError не различает код too_large", warn=True)
+
+    # CSP собранной страницы разрешает запрос к оболочке и воркер разбора PDF
+    if rep.check(WEB_INDEX.exists(), f"контракт: нет {rel(WEB_INDEX)} — соберите веб-часть (npm run build)", warn=True):
+        csp = csp_directives(WEB_INDEX.read_text(encoding="utf-8", errors="replace"))
+        if rep.check(bool(csp), f"контракт: в {rel(WEB_INDEX)} нет политики CSP"):
+            connect = csp.get("connect-src", csp.get("default-src", []))
+            rep.check("'self'" in connect or origin in connect,
+                      f"контракт: CSP connect-src {connect} не разрешает запрос к {origin}{prefix}<id>")
+            workers = csp.get("worker-src", csp.get("script-src", []))
+            rep.check("blob:" in workers, f"контракт: CSP worker-src {workers} не разрешает воркер pdf.js (blob:)", warn=True)
+
+
+# ----------------------------------------------------------------------------------------------
 # Gradle, обёртка, ключ
 # ----------------------------------------------------------------------------------------------
 
@@ -797,6 +990,7 @@ def main() -> int:
             rep.error(f"{rel(MANIFEST)}: нет manifest")
         check_backup_rules(rep, docs)
         sources = check_java(rep)
+        check_contract(rep, sources)
         check_resources(rep, docs, sources)
         check_strings(rep, docs)
         check_gradle(rep, args.strict)

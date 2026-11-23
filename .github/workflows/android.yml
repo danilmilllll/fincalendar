@@ -1,20 +1,23 @@
 # Сборка Android-приложения Финкалендаря (APK) — на каждый push и pull request.
 #
-#   apk       статическая проверка оболочки (tools/android/check_shell.py), сборка веб-части и APK
-#             (tools/android/build_apk.py): manifest без разрешений, подпись, выравнивание, веб-часть внутри APK.
-#             APK и его контрольная сумма — артефакт сборки «Finkalendar-apk».
+#   apk       статическая проверка оболочки и сверка контракта с веб-частью (tools/android/check_shell.py),
+#             сборка веб-части и APK (tools/android/build_apk.py): manifest без разрешений, подпись, выравнивание,
+#             веб-часть внутри APK; затем веб-часть из собранного APK открывается в Google Chrome в условиях оболочки
+#             (tools/android/emulate_shell.py): мост FinNative, «Поделиться», «Назад», ошибки приёма, выбор файла.
+#             APK и его контрольная сумма — артефакт «Finkalendar-apk», снимки экрана — «android-shell-screenshots».
 #   release   на тег v* — релиз GitHub с APK и контрольной суммой.
 #
 # Инструменты: JDK 17 (actions/setup-java), Android SDK из образа раннера (platforms;android-34 и build-tools;34.0.0
 # в образе ubuntu-24.04 уже есть), Gradle 8.7 — обёртка android/gradlew: дистрибутив сверяется по distributionSha256Sum,
-# gradle-wrapper.jar — по официальной контрольной сумме (проверка в check_shell.py).
+# gradle-wrapper.jar — по официальной контрольной сумме (проверка в check_shell.py). Для проверки в условиях оболочки —
+# Python 3.12 (actions/setup-python), пакет playwright и Google Chrome из образа раннера.
 #
 # Подпись: по умолчанию — демо-ключ android/keystore/fincalendar-demo.p12 (открытый, только для демо: APK из CI
 # и локальной сборки ставятся поверх друг друга). На тег, если в настройках репозитория заданы секреты
 # FINCAL_RELEASE_KEYSTORE_BASE64, FINCAL_RELEASE_STORE_PASSWORD, FINCAL_RELEASE_KEY_ALIAS и FINCAL_RELEASE_KEY_PASSWORD, —
 # продакшен-ключ (docs/tech/android.md, раздел «Подпись»).
 #
-# Веб-часть проверяет конвейер ci.yml; этот конвейер только собирает из неё APK.
+# Веб-часть целиком проверяет конвейер ci.yml; этот конвейер собирает из неё APK и проверяет связку с оболочкой.
 name: Android
 
 on:
@@ -59,6 +62,10 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
       - name: Пакеты Android SDK
         run: |
           sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -73,8 +80,14 @@ jobs:
             "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "${missing[@]}" < /dev/null
           fi
 
-      - name: Статическая проверка оболочки (manifest, ресурсы, Java, Gradle, обёртка, ключ)
+      - name: Статическая проверка оболочки и контракта с веб-частью (manifest, ресурсы, Java, мост, Gradle, ключ)
         run: python3 tools/android/check_shell.py --strict
+
+      - name: APK в репозитории собран из текущего app/index.html
+        run: |
+          if ! python3 tools/android/build_apk.py --check-fresh; then
+            echo "::warning file=release/Finkalendar-3.0.0.apk::APK в репозитории собран из другой версии app/index.html — пересоберите его командой npm run android и закоммитьте"
+          fi
 
       - name: Продакшен-ключ подписи (только тег и заданные секреты)
         if: startsWith(github.ref, 'refs/tags/v') && env.HAS_RELEASE_KEY == 'true'
@@ -95,6 +108,21 @@ jobs:
       - name: Удалить продакшен-ключ с раннера
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: Playwright для Python (браузер — Google Chrome из образа раннера)
+        run: python -m pip install --disable-pip-version-check --no-input playwright==1.64.1
+
+      - name: Веб-часть из APK в условиях оболочки (мост, «Поделиться», «Назад», ошибки, выбор файла)
+        run: python tools/android/emulate_shell.py --apk release/Finkalendar-3.0.0.apk --shots android-shell-screenshots
+
+      - name: Снимки экрана оболочки — артефакт
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-shell-screenshots
+          path: android-shell-screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: APK — артефакт
         uses: actions/upload-artifact@v7

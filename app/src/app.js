@@ -802,7 +802,7 @@ function variantRow(v, need, cls, screen) {
     const partial = v.partial ? `<p class="vd">${te(v.partialWhy === 'savings' ? 'month.gap.limit.partial_save' : 'month.gap.limit.partial', { limit: num(v.limit), deficit: num(v.deficit) })}</p>` : '';
     return `<div class="vrow">${head}<h4>${te('month.gap.limit.title', { limit: num(v.limit), payday: fdate(v.payday) })}</h4>
 <p class="vd cost">${te('month.gap.limit.cost', { cost: num(v.cost), days: v.days, rate: pctOf(v.rate) })}</p>${partial}
-<div class="acts">${btn('sec', 'offer-open', v, te('month.gap.limit.btn', { limit: num(v.limit) }), sc)}${btn('sec', 'offer-decline', v, te('common.not_now'), sc)}</div></div>`;
+<div class="acts pair">${btn('sec', 'offer-open', v, te('month.gap.limit.btn', { limit: num(v.limit) }), sc)}${btn('sec', 'offer-decline', v, te('common.not_now'), sc)}</div></div>`;
   }
   if (v.type === 'move') {
     const r = recName(v.recurringId);
@@ -819,7 +819,7 @@ function variantRow(v, need, cls, screen) {
     const tm = termsOf(v);
     return `<div class="vrow">${head}<h4>${te('month.big.inst.title', { months: tm.months, monthly: num(tm.monthly) })}</h4>
 <p class="vd cost">${te('month.big.inst.cost', { overpay: num(tm.overpay), rate: pctOf(v.rate) })}</p>
-<div class="acts">${btn('sec', 'offer-open', v, te('month.big.inst.btn', { amount: num(v.amount) }), sc)}${btn('sec', 'offer-decline', v, te('common.not_now'), sc)}</div></div>`;
+<div class="acts pair">${btn('sec', 'offer-open', v, te('month.big.inst.btn', { amount: num(v.amount) }), sc)}${btn('sec', 'offer-decline', v, te('common.not_now'), sc)}</div></div>`;
   }
   if (v.type === 'savings') {
     return `<div class="vrow">${head}<h4>${te('month.big.save.title', { per: num(v.per) })}</h4>
@@ -1099,7 +1099,7 @@ function itemHtml(o, cls, screen = 'offers') {
   const acts = isAdvice(o)
     ? btn(cls, 'offer-apply', o, esc(acceptLabel(o)), sc)
     : btn(o.kind === 'credit' || o.kind === 'partner' ? 'sec' : cls, 'offer-open', o, esc(acceptLabel(o)), sc) + (free ? '' : btn('sec', 'offer-decline', o, te('common.not_now'), sc));
-  return `<div class="vrow"><div class="tags">${chipHtml(o)}</div><h4>${esc(offerTitle(o))}</h4><p class="vd">${esc(text)}</p><p class="vd ${free ? 'free' : 'cost'}">${esc(cost)}</p><div class="acts">${acts}</div></div>`;
+  return `<div class="vrow"><div class="tags">${chipHtml(o)}</div><h4>${esc(offerTitle(o))}</h4><p class="vd">${esc(text)}</p><p class="vd ${free ? 'free' : 'cost'}">${esc(cost)}</p><div class="acts${free ? '' : ' pair'}">${acts}</div></div>`;
 }
 /** Почему «Отложить из отпускных» не предлагается: по прогнозу до следующей выплаты (C-10). */
 function incomeSaveNone(g) {
@@ -1494,7 +1494,10 @@ function spendLine(date) {
   const p = { weekday_acc: w.acc, half: half(sp.half), median: num(sp.median), pct_more: Math.round((sp.ratio - 1) * 100), pct_less: Math.round((1 - sp.ratio) * 100) };
   // в выписках дат аванса и зарплаты нет — без половины месяца
   const edit = hist.statements ? (s) => s.replace(' {half}', '') : undefined;
-  return [t(sp.key === 'busy' ? 'day.char.busy' : sp.key === 'quiet' ? 'day.char.quiet' : 'day.char.normal', p, edit), t('day.char.base', { base: num(hist.base) })];
+  const base = hist.statements ? t('day.char.base_statements', { base: num(hist.base), n: hist.days.length }) : t('day.char.base', { base: num(hist.base) });
+  // редкие траты (sparse): «тихо» не подписываем — честно говорим, что покупки бывают не каждый день
+  if (hist.sparse && sp.key === 'quiet') return [t(sp.median > 0 ? 'day.char.sparse' : 'day.char.sparse_none', p), base];
+  return [t(sp.key === 'busy' ? 'day.char.busy' : sp.key === 'quiet' ? 'day.char.quiet' : 'day.char.normal', p, edit), base];
 }
 function evKind(e) {
   if (e.src === 'st_rec' && e.status === 'found') return t('day.event.statement_found', { mask: e.mask || '' });
@@ -1547,7 +1550,7 @@ function daySheetHtml(date) {
     if (o && o.status !== 'hidden') {
       queueShown(o, 'day');
       html += `<section class="card glass"><h3>${te('offer.busy.day.title', { pct: o.pct, weekday_dat_pl: wdList(o.weekdays) })}</h3><p>${te('offer.busy.day.text')}</p>
-<div class="acts">${o.status === 'accepted' ? `<span class="chip ok">${te('offers.status.accepted')}</span>` : `${btn('sec', 'offer-open', o, esc(acceptLabel(o)), ' data-screen="day"')}${btn('sec', 'offer-decline', o, te('common.not_now'), ' data-screen="day"')}`}</div></section>`;
+<div class="acts${o.status === 'accepted' ? '' : ' pair'}">${o.status === 'accepted' ? `<span class="chip ok">${te('offers.status.accepted')}</span>` : `${btn('sec', 'offer-open', o, esc(acceptLabel(o)), ' data-screen="day"')}${btn('sec', 'offer-decline', o, te('common.not_now'), ' data-screen="day"')}`}</div></section>`;
     }
   }
   html += `<div class="acts"><button class="btn sec full" type="button" data-act="add-open" data-from="day" data-day="${+date.slice(8, 10)}" data-fk="day-add">${te('day.add', { d: +date.slice(8, 10) })}</button></div>`;
@@ -1903,8 +1906,8 @@ function opSheetHtml(E) {
   const changedCat = cur !== info.id;
   const label = allowed && E.remember && n > 1 ? t('cat.edit.save_all', { n, category: catName(cur) }) : t('cat.edit.save', { category: catName(cur) });
   return `${sheetHead(te('cat.edit.title'))}<p class="sub">${esc(opTitle(op))} · ${srub(op.amount)}</p>
-<div class="cats-r" role="radiogroup" aria-labelledby="shTitle">${radios}</div>${remember}
-<div class="sacts col"><button class="btn pri" type="button" data-act="op-save"${changedCat ? '' : ' disabled'}>${esc(label)}</button><button class="btn sec" type="button" data-act="op-cancel">${te('cat.edit.cancel')}</button></div>`;
+<div class="cats-r" role="radiogroup" aria-labelledby="shTitle">${radios}</div><div class="op-foot">${remember}
+<div class="sacts col"><button class="btn pri" type="button" data-act="op-save"${changedCat ? '' : ' disabled'}>${esc(label)}</button><button class="btn sec" type="button" data-act="op-cancel">${te('cat.edit.cancel')}</button></div></div>`;
 }
 function opSheet(id, src, opener) {
   const op = src.find(id);
@@ -3369,6 +3372,12 @@ function setupPwa() {
   link.rel = 'manifest';
   link.href = 'manifest.webmanifest';
   document.head.appendChild(link);
+  // значок вкладки — из папки приложения, иначе браузер запросит несуществующий /favicon.ico
+  const icon = document.createElement('link');
+  icon.rel = 'icon';
+  icon.type = 'image/svg+xml';
+  icon.href = 'icons/icon.svg';
+  document.head.appendChild(icon);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* без офлайн-кэша приложение работает так же */ });
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();

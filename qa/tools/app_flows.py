@@ -10,15 +10,18 @@
 листание месяцев и «Прогноз по месяцам»; согласие на предложения банка и кредит «аккуратно»; «Траты», категории и
 правка категории с «Запомнить для всех»; импорт примера выписки (согласие, разбор, отчёт «Что мы удалили»,
 «Операции из выписки», добавление); все выписки из app/samples/statements через выбор файла, включая ошибки и пароль;
-режим «Мои выписки» (запись на устройстве, перезапуск, «Мои данные», удаление одной выписки и «Удалить всё»);
-ПК 1440×900 (левая панель, ответ API, перетаскивание файла); связь с Android-оболочкой (имитация FinNative);
-ошибка загрузки (?api=fail); тема и prefers-reduced-motion; установка как приложения по http (манифест и офлайн-кэш).
+режим «Мои выписки» (запись на устройстве, перезапуск, редкие траты без подписи «тихо», правило категории и его сброс, «Мои данные», удаление одной
+выписки и «Удалить всё»); ПК 1440×900 (левая панель, рамка телефона, ответ API, перетаскивание файла); связь с
+Android-оболочкой (имитация FinNative); ошибка загрузки (?api=fail); тема и prefers-reduced-motion; без сети (шрифт,
+CSP в meta, pdf.js в Blob-воркере с диска); установка как приложения по http (манифест, офлайн-кэш, воркер pdf.js по
+workerSrc, ошибки установки Chrome, запуск без сети из кэша).
 
-Проверки на каждом экране телефона: текст не меньше 12 px, зоны нажатия не меньше 44 × 44 px. Во всех сценариях:
-ни одной ошибки и предупреждения консоли, ни одного сетевого запроса (любой адрес, кроме file:, data:, blob:, about: и
-локального сервера сценария установки, — FAIL), нет нарушений CSP, журнал событий проходит auditEvents и auditCareful,
-персональные данные из шапки примера (эталон story-other-bank.truth.json) не попадают ни на экран, ни в localStorage.
-Скриншоты — qa/screenshots/app-*.png. Код возврата 1, если есть FAIL.
+Проверки на каждом экране телефона: текст не меньше 12 px, зоны нажатия не меньше 44 × 44 px, нет горизонтальной
+прокрутки и обрезанного текста, перед «—» неразрывный пробел; контраст подписей в светлой и тёмной теме. Во всех
+сценариях: ни одной ошибки и предупреждения консоли, ни одного сетевого запроса (любой адрес, кроме file:, data:, blob:,
+about: и локального сервера сценария установки, — FAIL), нет нарушений CSP, журнал событий проходит auditEvents и
+auditCareful, персональные данные из шапки примера (эталон story-other-bank.truth.json) и фамилия из имени файла не
+попадают ни на экран, ни в localStorage, ни в журнал. Скриншоты — qa/screenshots/app-*.png. Код возврата 1, если есть FAIL.
 """
 import argparse, base64, functools, http.server, json, pathlib, re, sys, threading
 
@@ -46,7 +49,7 @@ JS_CSP = """document.addEventListener('securitypolicyviolation', (e) => {
 # Текст не меньше 12 px и зоны нажатия не меньше 44 × 44 px — внутри телефона (#app), включая прокручиваемое
 JS_UI = r"""
 () => {
-  const out = { small_text: [], small_targets: [], hscroll: null };
+  const out = { small_text: [], small_targets: [], clipped: [], hscroll: null };
   const app = document.getElementById('app');
   if (app.scrollWidth > app.clientWidth + 1) out.hscroll = app.scrollWidth + '>' + app.clientWidth;
   const shown = (el) => {
@@ -69,6 +72,8 @@ JS_UI = r"""
     if (!shown(el)) continue;
     const cs = getComputedStyle(el);
     if (own(el) && parseFloat(cs.fontSize) < 12) out.small_text.push(desc(el) + ' ' + cs.fontSize);
+    // текст шире своего блока и обрезан без многоточия — часть слов не видна
+    if (own(el) && el.scrollWidth > el.clientWidth + 1 && /hidden|clip/.test(cs.overflowX) && cs.textOverflow !== 'ellipsis') out.clipped.push(desc(el) + ' ' + el.scrollWidth + '>' + el.clientWidth);
     if (el.matches('button, a[href], input:not([type=file]), select, [role=switch], [role=radio], [role=checkbox], summary')) {
       const r = el.getBoundingClientRect();
       if (r.width < 44 - 0.5 || r.height < 44 - 0.5) out.small_targets.push(desc(el) + ' ' + Math.round(r.width) + '×' + Math.round(r.height));
@@ -76,9 +81,142 @@ JS_UI = r"""
   }
   out.small_text = [...new Set(out.small_text)].slice(0, 40);
   out.small_targets = [...new Set(out.small_targets)].slice(0, 40);
+  out.clipped = [...new Set(out.clipped)].slice(0, 40);
   return out;
 }
 """
+
+
+# Обычный пробел (U+0020) перед «—» в тексте страницы, aria-label и заголовке: в текстах интерфейса перед тире —
+# неразрывный пробел (copy.md, раздел 0). Ответ API (<pre>) — данные, а не тексты интерфейса, не проверяется.
+JS_DASH = r"""() => {
+  const out = new Set();
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    const p = n.parentElement;
+    if (!p || p.closest('script,style,pre,[hidden]')) continue;
+    if (/ —/.test(n.textContent)) out.add(n.textContent.replace(/\s+/g, ' ').trim().slice(0, 90));
+  }
+  for (const el of document.querySelectorAll('[aria-label]')) if (/ —/.test(el.getAttribute('aria-label'))) out.add('aria: ' + el.getAttribute('aria-label').slice(0, 90));
+  if (/ —/.test(document.title)) out.add('title: ' + document.title);
+  return [...out];
+}"""
+DASH = []
+
+# Шрифт: начертания Manrope загружены документом (встроенный woff2 — data:, без сети) и применены к тексту.
+# Первым в стеке стоит FcDot — только знак «•» (маска счёта) из системного шрифта, его пропускаем.
+JS_FONTS = r"""() => ({
+  manrope: [...document.fonts].filter((f) => f.family.replace(/['"]/g, '') === 'Manrope').map((f) => f.status),
+  check: document.fonts.check('700 16px Manrope') && document.fonts.check('400 14px Manrope'),
+  used: getComputedStyle(document.body).fontFamily.split(',').map((x) => x.replace(/['"]/g, '').trim()).filter((x) => x !== 'FcDot')[0],
+  csp: (document.querySelector('meta[http-equiv="Content-Security-Policy"]') || {}).content || ''
+})"""
+
+# Разбор PDF встроенным pdf.js так, как его вызывает импорт выписок (isEvalSupported: false — в CSP нет unsafe-eval).
+# Воркер: с диска — готовый порт (Blob-воркер), по http(s) — workerSrc с адресом blob:.
+JS_PDF = r"""async (b64) => {
+  const lib = globalThis.pdfjsLib;
+  if (!lib) return { error: 'нет pdfjsLib' };
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const out = { version: lib.version };
+  try {
+    const task = lib.getDocument({ data: bytes, isEvalSupported: false });
+    const doc = await task.promise;
+    const tc = await (await doc.getPage(1)).getTextContent();
+    out.text = tc.items.map((i) => i.str).join(' ');
+    const port = lib.GlobalWorkerOptions.workerPort;
+    out.worker = port ? 'port:' + port.constructor.name : (task._worker && task._worker._webWorker ? 'src:' + task._worker._webWorker.constructor.name : 'нет');
+    out.src = String(lib.GlobalWorkerOptions.workerSrc || '').slice(0, 5);
+    await doc.destroy();
+  } catch (e) { out.error = String((e && e.message) || e); }
+  return out;
+}"""
+
+
+def make_pdf():
+    """Небольшой PDF с текстовым слоем (base64) — проверка запуска pdf.js, не разбора выписок.
+    С PyMuPDF — через него, без него (например, в CI) — минимальный PDF вручную."""
+    text = "Statement 2026-10-11 income 58725.00 expense 45000.00"
+    try:
+        import pymupdf
+        doc = pymupdf.open()
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 100), text, fontsize=11)
+        data = doc.tobytes()
+        doc.close()
+    except ImportError:
+        nl = b"\n"
+        body = b"BT /F1 11 Tf 72 742 Td (" + text.encode("ascii") + b") Tj ET"
+        objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>",
+                b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", b"<</Length %d>>stream" % len(body) + nl + body + nl + b"endstream"]
+        data, offs = b"%PDF-1.4" + nl, []
+        for i, o in enumerate(objs, 1):
+            offs.append(len(data))
+            data += b"%d 0 obj" % i + o + b"endobj" + nl
+        xref = len(data)
+        data += b"xref" + nl + b"0 %d" % (len(objs) + 1) + nl + b"0000000000 65535 f " + nl + b"".join(b"%010d 00000 n " % o + nl for o in offs)
+        data += b"trailer<</Root 1 0 R/Size %d>>" % (len(objs) + 1) + nl + b"startxref" + nl + b"%d" % xref + nl + b"%%EOF" + nl
+    return base64.b64encode(data).decode()
+
+
+JS_MUTED_RECTS = r"""(name) => {
+  const muted = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const tmp = document.createElement('i'); tmp.style.color = muted; document.body.appendChild(tmp);
+  const target = getComputedStyle(tmp).color; tmp.remove();
+  const bar = document.getElementById('seg');
+  const bottom = bar ? bar.getBoundingClientRect().top - 4 : innerHeight - 110;
+  const out = [];
+  for (const el of document.querySelectorAll('#scroll *')) {
+    if (getComputedStyle(el).color !== target) continue;
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      const rg = document.createRange(); rg.selectNodeContents(n);
+      for (const r of rg.getClientRects()) {
+        if (r.width < 4 || r.height < 4 || r.top < 0 || r.bottom > bottom) continue;
+        out.push({ x: r.left, y: r.top, w: r.width, h: r.height, t: n.textContent.trim().slice(0, 30) });
+      }
+    }
+  }
+  return { rects: out.slice(0, 80), color: target };
+}"""
+
+JS_WORST_CONTRAST = r"""async ([b64, rects, color]) => {
+  const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const L = (r, gg, b) => 0.2126 * lin(r) + 0.7152 * lin(gg) + 0.0722 * lin(b);
+  const m = color.match(/\d+/g).map(Number); const Lt = L(m[0], m[1], m[2]);
+  let worst = { ratio: 99, lines: rects.length };
+  for (const r of rects) {
+    const d = g.getImageData(Math.round(r.x), Math.round(r.y), Math.max(1, Math.round(r.w)), Math.max(1, Math.round(r.h))).data;
+    const ls = [];
+    for (let i = 0; i < d.length; i += 4) ls.push(L(d[i], d[i + 1], d[i + 2]));
+    ls.sort((a, b) => a - b);
+    const bg = ls[Math.floor(ls.length * 0.9)] || 0;
+    const ratio = (Math.max(Lt, bg) + 0.05) / (Math.min(Lt, bg) + 0.05);
+    if (ratio < worst.ratio) worst = { ratio: Math.round(ratio * 100) / 100, text: r.t, lines: rects.length };
+  }
+  return worst;
+}"""
+
+
+def contrast_check(pg, theme, var="--muted"):
+    """Контраст текста цвета var (--muted или --text) на стекле в теме theme (light / dark) на видимой части экрана.
+    Текст прячется, фон под строками снимается скриншотом: прямоугольники строк (Range по текстовым узлам),
+    в каждом — 90-й перцентиль яркости фона (устойчиво к отдельным бликам). Возвращает худшую строку."""
+    pg.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+    pg.wait_for_timeout(200)
+    rects = pg.evaluate(JS_MUTED_RECTS, var)
+    pg.add_style_tag(content="#scroll *, #scroll *::before, #scroll *::after { color: transparent !important; text-shadow: none !important }")
+    pg.wait_for_timeout(150)
+    png = pg.screenshot()
+    pg.evaluate("() => { const s = [...document.querySelectorAll('style')].pop(); s.remove(); }")
+    res = pg.evaluate(JS_WORST_CONTRAST, [base64.b64encode(png).decode(), rects["rects"], rects["color"]])
+    pg.evaluate("() => document.documentElement.removeAttribute('data-theme')")
+    pg.wait_for_timeout(150)
+    return res
 
 
 # кнопки кредитных вариантов в блоке «Что можно сделать» (вид варианта — из модели предложений)
@@ -143,6 +281,8 @@ class Flow:
         check(f"{label}: текст не меньше 12 px", not r["small_text"], "; ".join(r["small_text"][:6]))
         check(f"{label}: зоны нажатия не меньше 44 px", not r["small_targets"], "; ".join(r["small_targets"][:8]))
         check(f"{label}: нет горизонтальной прокрутки", not r["hscroll"], r["hscroll"] or "")
+        check(f"{label}: текст не обрезан", not r["clipped"], "; ".join(r["clipped"][:6]))
+        DASH.extend(f"{label}: {x}" for x in self.pg.evaluate(JS_DASH))
 
     def sheet_title(self):
         return self.pg.evaluate("() => { const h = document.querySelector('#sheet #shTitle'); return h ? h.textContent.trim() : ''; }")
@@ -237,6 +377,10 @@ def flow_main(b):
     check("сегодня — кольцо и aria-current=date", f.pg.locator('.day[aria-current="date"][data-date="2026-10-11"]').count() == 1)
     f.ui("главный экран")
     f.shot("390x844")
+    for theme in ("light", "dark"):
+        for var in ("--muted", "--text"):
+            c = contrast_check(f.pg, theme, var)
+            check(f"контраст текста {var} на стекле не ниже 4,5:1 — тема {theme}, верх главного экрана", c["ratio"] >= 4.5 and c["lines"] > 0, json.dumps(c, ensure_ascii=False))
     # выбранный день: нажатие на день меняет блок 3, листа нет
     f.click('.day[data-date="2026-10-20"]', 250)
     day_txt = f.pg.inner_text("#b-day")
@@ -281,6 +425,9 @@ def flow_main(b):
     check("блок «Что можно сделать»: не больше одного кредита, рядом бесплатный вариант", credit_rows <= 1 and f.pg.locator('#b-need [data-act="offer-apply"]').count() >= 1, f"кредитных кнопок {credit_rows}")
     check("стоимость кредита в рублях названа до нажатия", credit_rows == 0 or ("₽ за" in need and "годовых" in need) or "переплата" in need.lower(), need[:200])
     check("кредитная кнопка — вторичная (btn sec), главная — у бесплатного варианта", all("pri" not in c["cls"] for c in credit) and f.pg.locator('#b-need .btn.pri').count() >= 1, json.dumps(credit, ensure_ascii=False))
+    pairs = f.pg.evaluate("""() => [...document.querySelectorAll('#b-need .acts.pair, #scroll .acts.pair')].map((a) =>
+      [...a.querySelectorAll(':scope > .btn')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }))""")
+    check("пары кнопок варианта («Подробнее» и действие) — одной ширины и высоты", pairs and all(len(p) == 2 and abs(p[0][0] - p[1][0]) <= 1 and p[0][1] == p[1][1] for p in pairs), json.dumps(pairs))
     f.shot("390-offer")
     if credit_rows:
         f.click(f'#b-need [data-act="offer-open"][data-id="{credit[0]["id"]}"]', 400)
@@ -351,6 +498,10 @@ def flow_spend(b):
     f.click(f'#sheet [data-act="op-cat"][data-cat="{target}"]', 300)
     label = f.pg.inner_text('#sheet [data-act="op-save"]')
     check("кнопка сохранения называет число операций", bool(re.search(r"\d", label)) or "Перенести" in label, label)
+    vis = f.pg.evaluate("""() => { const sh = document.getElementById('sheet').getBoundingClientRect();
+      return [...document.querySelectorAll('#sheet [data-act="op-save"], #sheet [data-act="op-cancel"], #sheet [data-act="op-remember"]')].map((b) => {
+        const r = b.getBoundingClientRect(); return r.top >= sh.top - 1 && r.bottom <= sh.bottom + 1; }); }""")
+    check("правка категории: «Запомнить для всех», «Сохранить» и «Отмена» видны без прокрутки (закреплены внизу листа)", vis and all(vis), str(vis))
     f.ui("правка категории")
     f.shot("390-category-edit")
     f.click('#sheet [data-act="op-save"]', 450)
@@ -564,6 +715,15 @@ def flow_statements(b):
     check("«Мои выписки»: календарь по выписке, остаток на конец выписки", "₽" in hero and "Пока нет данных" not in hero, hero[:120])
     f.ui("мои выписки")
     f.shot("390-statements")
+    marks = f.pg.evaluate("() => ({ quiet: document.querySelectorAll('#b-cal .day .cl.c-quiet').length, busy: document.querySelectorAll('#b-cal .day .cl.c-busy').length })")
+    check("редкие траты по выписке: подписи «тихо» нет, «много трат» осталось", marks["quiet"] == 0 and marks["busy"] >= 1, json.dumps(marks))
+    f.click('.day[data-date="2026-10-05"]', 250)
+    f.click('#b-day [data-act="day-sheet"]', 350)
+    day = f.pg.inner_text("#sheet")
+    check("лист дня по выписке: «вы тратите не каждый день» и длина истории выписок", "не каждый день" in day and "по выпискам за" in day, day[:300])
+    f.ui("лист дня — мои выписки")
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
     st = storage(f.pg)
     keys = set(st.keys())
     check("запись на устройстве: fc.settings, fc.consents, fc.statements, fc.operations", {"fc.settings", "fc.consents", "fc.statements", "fc.operations"} <= keys, ", ".join(sorted(keys)))
@@ -583,6 +743,21 @@ def flow_statements(b):
     f.goto()
     f.wait_ready()
     check("после перезапуска — режим и выписка восстановлены", f.pg.evaluate("() => window.__fc.mode") == "statements" and (f.pg.evaluate("() => window.__fc.state.accounts.length") == 1))
+    # правка категории операции выписки «для всех» → правило на устройстве → «Сбросить правила» в «Мои данные»
+    f.click('#seg [data-v="spend"]', 400)
+    f.click('#scroll [data-act="cat"]', 400)
+    f.click('#sheet [data-act="op"]', 400)
+    f.click('#sheet [data-act="op-edit"]', 300)
+    cur = f.pg.evaluate("() => (document.querySelector('#sheet [role=radio][aria-checked=true]') || {}).dataset.cat")
+    f.click(f'#sheet [data-act="op-cat"][data-cat="{"health" if cur != "health" else "home"}"]', 250)
+    f.click('#sheet [data-act="op-save"]', 450)
+    ch = f.ev("category_changed")
+    rules = json.loads(storage(f.pg).get("fc.rules") or "[]")
+    check("«Мои выписки»: правка категории «для всех» — category_changed{source: statement}, правило в fc.rules без сумм и дат", ch and ch[-1]["source"] == "statement" and ch[-1]["scope"] == "all" and len(rules) == 1 and "amount" not in json.dumps(rules), json.dumps(rules, ensure_ascii=False)[:200])
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(250)
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(250)
     # «Мои данные»: удалить одну выписку
     f.click('#seg [data-v="accounts"]', 400)
     f.click('#scroll [data-act="mydata"]', 450)
@@ -591,6 +766,12 @@ def flow_statements(b):
     check("«Мои данные» в «Мои выписки»: без переключателя предложений банка", f.pg.locator('#sheet [data-act="offers-toggle"]').count() == 0)
     f.ui("мои данные")
     f.shot("390-mydata")
+    f.click('#sheet [data-act="md-del"][data-what="rules"]', 350)
+    f.click('#sheet [data-act="md-confirm"]', 450)
+    dd = f.ev("data_deleted")
+    check("«Сбросить правила»: data_deleted{rules}, записи fc.rules нет, выписка на месте", dd and dd[-1]["what"] == "rules" and "fc.rules" not in storage(f.pg) and "fc.operations" in storage(f.pg), ", ".join(storage(f.pg).keys()))
+    if not f.pg.evaluate("() => document.getElementById('wrap').classList.contains('open')"):
+        f.click('#scroll [data-act="mydata"]', 450)
     f.click('#sheet [data-act="delete-one"]', 350)
     check("удаление одной выписки — лист подтверждения, фокус на «Отменить»", "Удалить выписку" in f.sheet_title() and f.pg.evaluate("() => document.activeElement && document.activeElement.dataset.act === 'sheet-close'"))
     f.ui("подтверждение удаления")
@@ -615,6 +796,10 @@ def flow_desktop(b):
     f.wait_ready()
     check("ПК: панель слева с режимом, «Что банк узнаёт», «Что попробовать», счётчиком", f.pg.locator("#panelIn .mode-seg").count() == 1 and f.pg.locator("#pScore dl").count() == 1 and f.pg.locator("#pTry li").count() == 5 and "Импорт:" in f.pg.inner_text("#pCounterIn"))
     check("ПК: scoring_block_view{panel}", any(e.get("screen") == "panel" for e in f.ev("scoring_block_view")))
+    geo = f.pg.evaluate("""() => { const d = document.getElementById('device').getBoundingClientRect(), p = document.getElementById('panelIn').getBoundingClientRect();
+      return { dw: Math.round(d.width), dh: Math.round(d.height), panel_left: p.right <= d.left + 1, fits: d.bottom <= innerHeight + 1 && d.top >= -1 }; }""")
+    check("ПК: рамка телефона целиком в окне 1440×900, панель слева от неё", geo["panel_left"] and geo["fits"] and geo["dw"] >= 360, json.dumps(geo))
+    DASH.extend(f"ПК 1440: {x}" for x in f.pg.evaluate(JS_DASH))
     f.shot("1440x900")
     f.click("#apiBtn", 400)
     check("«Показать ответ API» открывает JSON (api_json_open)", not f.pg.evaluate("() => document.getElementById('apiPanel').hidden") and f.ev("api_json_open"))
@@ -726,6 +911,28 @@ def flow_misc(b):
     f.finish()
 
 
+def flow_offline(b):
+    """Без сети: страница с диска, встроенный Manrope, CSP в meta, pdf.js в Blob-воркере (готовый порт)."""
+    f = Flow(b, "offline", init=ONBOARDED % "demo")
+    f.ctx.set_offline(True)
+    logs = []
+    f.pg.on("console", lambda m: logs.append(m.text))
+    f.goto()
+    f.wait_ready()
+    fonts = f.pg.evaluate(JS_FONTS)
+    check("без сети: приложение открывается с диска, Manrope встроен (все начертания loaded) и применён к тексту",
+          fonts["manrope"] and all(x == "loaded" for x in fonts["manrope"]) and fonts["check"] and fonts["used"] == "Manrope", json.dumps({k: fonts[k] for k in ("manrope", "check", "used")}))
+    csp = fonts["csp"]
+    check("CSP в <meta>: default-src 'none'; скрипты только по хешам, без unsafe-eval и unsafe-inline; сеть — 'self', blob:, data: и адрес оболочки",
+          "default-src 'none'" in csp and "unsafe-eval" not in csp and bool(re.search(r"script-src (?:'sha256-[A-Za-z0-9+/=]+' ?)+;", csp))
+          and "connect-src 'self' blob: data: https://appassets.androidplatform.net;" in csp and "font-src data:" in csp, csp[:160])
+    r = f.pg.evaluate(JS_PDF, make_pdf())
+    fake = [x for x in logs if "fake worker" in x.lower()]
+    check("pdf.js с диска: встроенная библиотека 3.11.174, текст PDF извлечён в Blob-воркере (готовый порт), без запасного режима",
+          r.get("text", "").startswith("Statement 2026-10-11") and r.get("worker") == "port:Worker" and r.get("version") == "3.11.174" and not fake and not r.get("error"), json.dumps(r, ensure_ascii=False))
+    f.finish()
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".webmanifest": "application/manifest+json", ".js": "text/javascript", ".svg": "image/svg+xml"}
 
@@ -746,6 +953,26 @@ def flow_pwa(b):
         reg = f.pg.evaluate("() => navigator.serviceWorker.getRegistration().then((r) => r ? r.scope : null)")
         man = f.pg.evaluate("() => { const l = document.querySelector('link[rel=manifest]'); return l ? l.getAttribute('href') : null; }")
         check("по http: манифест подключён и офлайн-кэш зарегистрирован", man == "manifest.webmanifest" and reg and reg.startswith(base), f"{man} {reg}")
+        logs = []
+        f.pg.on("console", lambda m: logs.append(m.text))
+        r = f.pg.evaluate(JS_PDF, make_pdf())
+        fake = [x for x in logs if "fake worker" in x.lower()]
+        check("pdf.js по http (источник как у оболочки и установленного приложения): Blob-воркер по workerSrc, текст извлечён",
+              r.get("text", "").startswith("Statement 2026-10-11") and r.get("worker") == "src:Worker" and r.get("src") == "blob:" and not fake and not r.get("error"), json.dumps(r, ensure_ascii=False))
+        # установка как приложения: Chrome не видит препятствий (Page.getInstallabilityErrors)
+        cdp = f.ctx.new_cdp_session(f.pg)
+        # «in-incognito» — свойство отдельного контекста браузера в сценарии, не приложения
+        errs = [e for e in cdp.send("Page.getInstallabilityErrors").get("installabilityErrors", []) if e.get("errorId") != "in-incognito"]
+        check("Chrome: приложение можно установить на ПК (ошибок установки нет)", not errs, json.dumps(errs, ensure_ascii=False)[:300])
+        cdp.detach()
+        # установленное приложение без сети: страница — из офлайн-кэша
+        f.pg.wait_for_function("() => navigator.serviceWorker.ready.then((r) => !!r.active)", timeout=8000)
+        f.pg.wait_for_function("() => caches.open('fincalendar-v3').then((c) => c.match('./index.html')).then((x) => !!x)", timeout=8000)
+        f.ctx.set_offline(True)
+        f.goto(base + "index.html")
+        f.wait_ready()
+        check("без сети после первого запуска по http: приложение открывается из офлайн-кэша", f.pg.locator("#b-hero").count() == 1 and "не хватит" in f.pg.inner_text("#b-hero"))
+        f.ctx.set_offline(False)
         f.finish()
         f = Flow(b, "file-sw", init=ONBOARDED % "demo")
         f.goto()
@@ -758,7 +985,8 @@ def flow_pwa(b):
 
 FLOWS = {
     "onboarding": flow_onboarding, "main": flow_main, "spend": flow_spend, "import": flow_import, "errors": flow_errors,
-    "statements": flow_statements, "desktop": flow_desktop, "android": flow_android, "misc": flow_misc, "pwa": flow_pwa,
+    "statements": flow_statements, "desktop": flow_desktop, "android": flow_android, "misc": flow_misc,
+    "offline": flow_offline, "pwa": flow_pwa,
 }
 
 
@@ -782,6 +1010,8 @@ def main():
             except Exception as e:  # сценарий упал — это FAIL, остальные продолжаются
                 check(f"сценарий {name} выполнен до конца", False, f"{type(e).__name__}: {str(e)[:300]}")
         b.close()
+    if not only or {"main", "spend", "import", "errors", "statements", "desktop"} & set(only):
+        check("перед «—» неразрывный пробел: текст, aria-label и заголовок на всех проверенных экранах", not DASH, "; ".join(sorted(set(DASH))[:8]))
     check("ни одной ошибки консоли, сетевого запроса и нарушения CSP", not PROBLEMS, "; ".join(PROBLEMS[:10]))
     passed = sum(RESULTS)
     print(f"\nИтог: {passed} из {len(RESULTS)} проверок пройдено", flush=True)

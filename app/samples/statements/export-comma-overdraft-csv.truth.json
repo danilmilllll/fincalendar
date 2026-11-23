@@ -1,0 +1,120 @@
+{
+ "file": "export-comma-overdraft.csv",
+ "title": "CSV через запятую: дата и время ISO, десятичная точка, кавычки, остаток уходит в минус, разметка и HTML-сущности в описаниях, строки «Итого поступлений» и «Итого списаний»",
+ "today": "2026-10-11",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-10-01",
+  "periodTo": "2026-10-10"
+ },
+ "totals": {
+  "totalsMatch": true,
+  "balanceChain": true,
+  "income": 64190,
+  "expense": 35635.9
+ },
+ "operations": [
+  {
+   "date": "2026-10-01",
+   "amount": -1840.5,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-10-02",
+   "amount": -25000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-10-02",
+   "amount": -1290,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-10-03",
+   "amount": -150,
+   "type": "fee",
+   "category": "finance",
+   "counterparty": "Комиссия банка"
+  },
+  {
+   "date": "2026-10-03",
+   "amount": -355,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-10-05",
+   "amount": 61200,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Волна»"
+  },
+  {
+   "date": "2026-10-06",
+   "amount": -718.4,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-10-07",
+   "amount": -412,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-10-08",
+   "amount": 2990,
+   "type": "refund",
+   "category": "clothes",
+   "counterparty": "Возврат: Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-10-09",
+   "amount": -3270,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-10-10",
+   "amount": -2600,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  }
+ ],
+ "recurring": [],
+ "redaction": {
+  "person_name": 1,
+  "account": 1
+ },
+ "pii": [
+  {
+   "type": "person_name",
+   "value": "Соколовой Н. В.",
+   "tokens": [
+    "соколов"
+   ]
+  },
+  {
+   "type": "account",
+   "value": "1234-5678-9012"
+  }
+ ],
+ "keep": [
+  "ООО «Волна»",
+  "Книжный магазин «Переплёт»",
+  "Аптека «Зелёный лист»"
+ ]
+}

@@ -296,7 +296,8 @@ def cell_values(sp, cols, op, bal, rnd):
         elif role == 'out':
             out.append(fmt_money(v, sp, False) if v < 0 else '')
         elif role == 'balance':
-            out.append(fmt_money(bal, sp, False))
+            # отрицательный остаток (овердрафт) — со знаком минус, иначе цепочка остатков в файле не сходится
+            out.append(fmt_money(bal, sp, bal < 0))
         elif role == 'cat':
             out.append(BANK_CAT.get(op['category'], 'Разное'))
     return out
@@ -315,7 +316,7 @@ def make_one(out_dir, rnd, i):
     cols = columns(sp)
     rows_ops, rows_bal = (list(reversed(ops)), list(reversed(bal))) if sp.newest_first else (ops, bal)
     totals = [f'Итого поступлений: {fmt_money(inc, sp, False)}', f'Итого списаний: {fmt_money(exp, sp, False)}'] if sp.totals else []
-    end_lines = [f'Остаток на конец периода: {fmt_money(bal[-1], sp, False)}']
+    end_lines = [f'Остаток на конец периода: {fmt_money(bal[-1], sp, bal[-1] < 0)}']
     if sp.kind.startswith('csv'):
         file = f'{sp.name}.csv'
         q = lambda s: f'"{s}"' if (sp.delim in s or '"' in s) else s  # noqa: E731

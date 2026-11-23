@@ -51,36 +51,75 @@ export function looksBinary(bytes) {
   return n > 0 && bad / n > 0.02;
 }
 
-function parseWith(text, delim, maxRows) {
+/**
+ * Разбор по RFC 4180 → { rows, unclosed }. lenient — нежёсткий режим для файлов с непарной кавычкой
+ * («01.09.2026;"Кофейня;-100,00»): кавычка, не закрытая до конца строки, — обычный символ, строка
+ * разбирается заново с неё; кавычки в этой строке дальше не открывают поле (каждая строка — не больше
+ * одного повторного прохода, разбор остаётся линейным).
+ */
+function parseWith(text, delim, maxRows, lenient) {
   const rows = [];
   let row = [];
   let field = '';
   let quoted = false;
+  let literal = false;
+  let qStart = -1;
+  let qRow = null;
+  let qField = '';
+  let spanned = false;
+  let bad = false;
   let i = 0;
   const n = text.length;
-  while (i < n) {
+  for (;;) {
+    if (i >= n) {
+      if (quoted && lenient) { row = qRow; field = `${qField}"`; i = qStart + 1; quoted = false; literal = true; continue; }
+      break;
+    }
     const ch = text[i];
     if (quoted) {
       if (ch === '"') {
         if (text[i + 1] === '"') { field += '"'; i += 2; continue; }
-        quoted = false; i++; continue;
+        quoted = false; i++;
+        // поле в кавычках шло через перевод строки, а после закрывающей кавычки — не разделитель: кавычки непарные
+        if (spanned) {
+          let j = i;
+          while (j < n && (text[j] === ' ' || text[j] === '\t')) j++;
+          if (j < n && text[j] !== delim && text[j] !== '\n' && text[j] !== '\r') bad = true;
+        }
+        continue;
+      }
+      if (ch === '\n' || ch === '\r') {
+        if (lenient) { row = qRow; field = `${qField}"`; i = qStart + 1; quoted = false; literal = true; continue; }
+        spanned = true;
       }
       field += ch; i++; continue;
     }
-    if (ch === '"' && field.trim() === '') { quoted = true; field = ''; i++; continue; }
+    if (ch === '"' && !literal && field.trim() === '') {
+      quoted = true;
+      spanned = false;
+      if (lenient) { qStart = i; qRow = row.slice(); qField = field; }
+      field = ''; i++; continue;
+    }
     if (ch === delim) { row.push(field); field = ''; i++; continue; }
     if (ch === '\n' || ch === '\r') {
       row.push(field); field = '';
       rows.push(row); row = [];
+      literal = false;
       if (ch === '\r' && text[i + 1] === '\n') i++;
       i++;
-      if (maxRows && rows.length >= maxRows) return rows;
+      if (maxRows && rows.length >= maxRows) return { rows, unclosed: false };
       continue;
     }
     field += ch; i++;
   }
   if (field !== '' || row.length) { row.push(field); rows.push(row); }
-  return rows;
+  return { rows, unclosed: quoted || bad };
+}
+
+/** Строки CSV: кавычка не закрылась до конца файла или непарные кавычки склеили строки — разбор заново в нежёстком режиме. */
+function parseRows(text, delim, maxRows) {
+  const r = parseWith(text, delim, maxRows, false);
+  return r.unclosed ? parseWith(text, delim, maxRows, true).rows : r.rows;
 }
 
 /** Текст CSV → { delimiter, rows: string[][] } (пустые строки удалены, ячейки очищены). */
@@ -90,7 +129,7 @@ export function parseCsv(text) {
   // разделитель — по первым 64 КБ: этого хватает на 60 строк, а огромный файл без переводов строк не читается четыре раза
   const head = src.length > 65536 ? src.slice(0, 65536) : src;
   for (const delim of [';', '\t', ',', '|']) {
-    const sample = parseWith(head, delim, 60).filter((r) => r.some((c) => c.trim()));
+    const sample = parseRows(head, delim, 60).filter((r) => r.some((c) => c.trim()));
     const counts = new Map();
     for (const r of sample) if (r.length >= 2) counts.set(r.length, (counts.get(r.length) || 0) + 1);
     let mode = 0;
@@ -99,10 +138,11 @@ export function parseCsv(text) {
     const score = freq * Math.min(mode, 12);
     if (score > best.score) best = { delim, score };
   }
-  const rows = parseWith(src, best.delim, 0).map((r) => r.map((c) => cleanText(c))).filter((r) => r.some((c) => c));
+  const rows = parseRows(src, best.delim, 0).map((r) => r.map((c) => cleanText(c))).filter((r) => r.some((c) => c));
   return { delimiter: best.delim, rows };
 }
 
+const MAX_HEADER_CELLS = 100;
 const FAILED_STATUS = /^(failed|declined|rejected|error|canceled|cancelled|отклонен\S*|отменен\S*|ошибка|не выполнен\S*|неуспешн\S*)$/i;
 
 /**
@@ -117,6 +157,10 @@ export function csvToRows(table, opts) {
   let cols = null;
   for (let i = 0; i < Math.min(rows.length, 60); i++) {
     const r = rows[i];
+    // шапка выписки — десятки колонок; строка в сотни ячеек (пустые хвосты не в счёт) — не шапка, её не разбираем
+    let width = r.length;
+    while (width > 0 && !r[width - 1]) width--;
+    if (width > MAX_HEADER_CELLS) continue;
     const roles = r.map((c) => headerRole(c));
     const known = roles.filter(Boolean).length;
     const hasDate = roles.some((x) => x === 'date' || x === 'postDate');

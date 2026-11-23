@@ -1,0 +1,9 @@
+{
+ "file": "negative-blank.pdf",
+ "title": "Пустой PDF: страница без текста и изображений",
+ "expect": {
+  "ok": false,
+  "error": "empty"
+ },
+ "pii": []
+}

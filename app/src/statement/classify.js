@@ -30,6 +30,7 @@ const BILL_CATEGORY = /жку|жкх|коммунал|квартплат|свя�
 const BILL = new RegExp(`${NW}жку${NWA}|${NW}жкх${NWA}|коммунальн|квартплат|управляющ|еирц|электроэнерг|энергосбыт|водоканал|теплоснаб|газоснабж|капремонт|домофон|услуг\\S* связи|оператор связи|мобильн\\S* связ|интернет|телевидени|налог|штраф|госпошлин|обучени|образовани|детск\\S* сад|страхов|оплата услуг|по счету №|по квитанци`);
 const TELECOM = /услуг\S*\s+(?:мобильной\s+|сотовой\s+)?связи|оператор\S*\s+связи|мобильн\S*\s+связ|сотов\S*\s+связ/;
 const SHOP_WORDS = /кафе|ресторан|магазин|аптек|супермаркет/;
+const SERVICE_ONLY_IN = /^(?:зачислени[ея]|поступлени[ея]|пополнени[ея])(?:\s+(?:денежных\s+)?средств)?$/i;
 
 const PREFIX_RE = /^(оплата товаров(\s+и|\/)?\s*услуг|оплата по qr-?коду|оплата qr|безналичная оплата|безналичн\S* покупк\S*|покупка товаров|оплата покупки|оплата|покупка|списание( средств)?|операция по карте|операция|retail|pos|card|платеж|платёж|возврат покупки|возврат|отмена покупки|в магазине)\s*[.:,\-–—]?\s*/i;
 const LETTER = 'A-Za-zА-Яа-яЁё';
@@ -41,6 +42,8 @@ const NOISE_RES = Object.freeze([
   lazyRe(String.raw`(по\s+)?сч[её]т[ау]?\s*(№\s*)?••\d{4}`, 'gi'),
   lazyRe('••\\d{4}', 'g'),
   lazyRe(String.raw`(?<![\d.,])\d{1,3}(?:[ \xa0]\d{3})*(?:[.,]\d{2})\s*(?:RUB|USD|EUR|CNY|KZT|BYN|GBP|TRY|AED|₽|руб\.?)(?![${LETTER}])`, 'gi'),
+  // сумма с копейками без валюты: «Возврат 8 999,00 Кофейня «Ветка»» → «Возврат: Кофейня «Ветка»»; даты и время не задевает
+  lazyRe(String.raw`(?<![\d.,:])\d{1,3}(?:[ \xa0]\d{3})*[.,]\d{2}(?![\d.,:]?\d)`, 'g'),
   lazyRe(String.raw`(?<![А-Яа-яЁё])(г\.|город)\s*[А-ЯЁ][а-яё\-]+(?:[ \-][А-ЯЁ][а-яё\-]+)?`, 'g'),
   lazyRe(`(?<![${LETTER}])(?:RUS|RU|РФ|Россия|Российская Федерация|MOSCOW|MOSKVA|SANKT[- ]PETERBURG|ST[- ]PETERSBURG|МОСКВА|САНКТ-ПЕТЕРБУРГ)(?![${LETTER}])`, 'gi'),
   lazyRe(String.raw`(?<![\d.])\d{1,2}:\d{2}(:\d{2})?(?!\d)`, 'g'),
@@ -57,6 +60,8 @@ export const LABELS = Object.freeze({
 /** Строка контрагента для интерфейса: без «<», «>», меток и управляющих символов, не длиннее 64 знаков. */
 export function safeCounterparty(s, fallback) {
   let t = cleanText(String(s ?? '').replace(/[<>⟦⟧]/g, ' '));
+  // непарная кавычка в начале или в конце (CSV с незакрытой кавычкой): «"Аптека» → «Аптека»
+  if ((t.match(/"/g) || []).length === 1) t = cleanText(t.replace(/^"|"$/g, ''));
   if (t.length > 64) {
     t = t.slice(0, 64);
     const cut = t.lastIndexOf(' ');
@@ -206,7 +211,12 @@ export function classifyOperation(row, kop, redactor) {
     }
   } else if (income) {
     type = 'income';
-    if (org) { counterparty = org; kind = SALARY.test(f) ? 'salary' : 'org'; } else if (SALARY.test(f)) { counterparty = LABELS.salary; kind = 'salary'; } else { counterparty = merchantName(cleaned) || LABELS.income; kind = 'other_in'; }
+    if (org) { counterparty = org; kind = SALARY.test(f) ? 'salary' : 'org'; } else if (SALARY.test(f)) { counterparty = LABELS.salary; kind = 'salary'; } else {
+      // после очистки осталось только служебное слово («Зачисление», «Поступление средств») — нейтральная подпись
+      const name = merchantName(cleaned);
+      counterparty = name && !SERVICE_ONLY_IN.test(name) ? name : LABELS.income;
+      kind = 'other_in';
+    }
   } else if ((BILL.test(foldText(row.description)) || BILL_CATEGORY.test(foldText(row.extCategory))) && !SHOP_WORDS.test(f) && !(mcc >= 5000 && mcc <= 5999)) {
     // счёт за услуги — по описанию; категория банка «Образование» у книжного или MCC розницы — это покупка картой
     type = 'payment';

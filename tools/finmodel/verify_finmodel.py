@@ -161,8 +161,10 @@ def main():
     with open(B.JSON_PATH, encoding="utf-8") as f:
         data = json.load(f)
     bad = []
+    ncmp = [0]
 
     def cmp(name, a, b_):
+        ncmp[0] += 1
         if not close(a, b_):
             bad.append((name, a, b_))
     for sc in P.SCEN:
@@ -203,8 +205,58 @@ def main():
     lead = M.leader(vb)
     cmp("leader.npv", data["leader_scale"]["npv_3y_mln_rub"], lead["npv"] / 1e6)
     cmp("leader.payback", data["leader_scale"]["payback_month"], lead["payback"])
-    rep.check("JSON = пересчёт модели (сценарии, торнадо полным пересчётом, безубыточность, сетка, банк-лидер)",
-              not bad, "%d сравнений" % (len(P.SCEN) * (8 + 3 * 17) + 4 * 7 + 4 + 25 + 2) if not bad else repr(bad[:5]))
+    cmp("leader.scen", data["leader_scale"]["scenario_channel_npv_3y_mln_rub"], lead["scen_npv"] / 1e6)
+    # Сценарный канал: вклад по драйверам, годы, ячейка пилота, версия 22.11.2026 по сценариям.
+    for sc in P.SCEN:
+        r = res[sc]
+        ch = data["scenarios"][sc]["scenario_channel"]
+        cmp(sc + ".scen.npv", ch["npv_3y_mln_rub"], r["scen"]["npv"] / 1e6)
+        cmp(sc + ".scen.npv5", ch["npv_5y_mln_rub"], r["scen"]["npv_5y"] / 1e6)
+        for k in M.SCEN_REV:
+            cmp(sc + ".scen." + k, ch["npv_3y_by_driver_mln_rub"][M.REV_KEYS[k]], r["scen"]["by"][k] / 1e6)
+        cmp(sc + ".scen.C7", ch["npv_3y_by_driver_mln_rub"][M.COST_KEYS["C7"]], r["scen"]["by"]["C7"] / 1e6)
+        for y in range(5):
+            cmp(sc + ".scen.y%d" % y, ch["net_by_year_mln_rub"][y], r["scen"]["years"]["scen_net"][y] / 1e6)
+        noscen = M.summarize(book_inputs[sc], scen=False)
+        legacy = M.summarize(book_inputs[sc], scen=False, legacy=True)
+        cmp(sc + ".noscen", ch["npv_without_channel_3y_mln_rub"], noscen["npv"] / 1e6)
+        cmp(sc + ".v1", ch["npv_previous_version_3y_mln_rub"], legacy["npv"] / 1e6)
+        cell = data["scenarios"][sc]["pilot"]["scenario_cell"]
+        for k, v in r["pilot"]["cell"].items():
+            jk = B.CELL_JSON[k]
+            cmp(sc + ".cell." + k, cell[jk], v / 1e6 if k in B.CELL_MLN else v)
+    ba = M.before_after(vb)
+    for col in ("v1", "noscen", "now"):
+        for k, jk in B.BA_JSON.items():
+            x = ba[col][k]
+            cmp("ba.%s.%s" % (col, k), data["before_after"][col][jk], x / 1e6 if (k in B.BA_MONEY and x is not None) else x)
+    gs = M.grid_scen(vb)
+    for i in range(len(M.GRID_NEW)):
+        for k in range(len(M.GRID_PCONV)):
+            cmp("grid_scen.%d.%d" % (i, k), data["sensitivity"]["grid_scenario_channel_npv_3y_mln_rub"]["values"][i][k],
+                gs[i][k] / 1e6)
+    for key, jk in (("scen_new", "scenario_channel_new_money_share_npv3_zero"),
+                    ("scen_conv", "scenario_channel_payday_conversion_npv3_zero"),
+                    ("scen_dchurn", "scenario_channel_churn_reduction_pp_npv3_zero"),
+                    ("pay_be_new", "payday_new_money_share_break_even"),
+                    ("active_share", "active_share_npv3_zero"), ("dchurn", "churn_reduction_pp_npv3_zero")):
+        cmp("be." + key, bj[jk], be[key])
+    n_json = ncmp[0]
+    rep.check("JSON = пересчёт модели (сценарии, сценарный канал, «было → стало», торнадо полным пересчётом, "
+              "безубыточность, сетки, банк-лидер)", not bad, "%d сравнений" % n_json if not bad else repr(bad[:5]))
+
+    # Регрессия: версия 22.11.2026 воспроизводится рядом «как в версии 22.11.2026» (базовый сценарий).
+    ref_v1 = {"npv": -77.2238, "roi": -0.39512, "payback": 50, "npv_5y": -5.5537, "loss_stop_gate": 46.355,
+              "unit_profit": 54.408}
+    scale = {"npv": 1e6, "npv_5y": 1e6, "loss_stop_gate": 1e6}
+    reg_bad = []
+    for k, ref in ref_v1.items():
+        got = ba["v1"][k] / scale.get(k, 1)
+        dec = len(repr(ref).split(".")[1]) if "." in repr(ref) else 0
+        if abs(got - ref) > 0.5 * 10 ** (-dec) + 1e-12:
+            reg_bad.append((k, got, ref))
+    rep.check("версия 22.11.2026 воспроизводится: NPV, ROI, окупаемость, NPV за 5 лет, гейт, прибыль на активного",
+              not reg_bad, repr(reg_bad) if reg_bad else "NPV за 3 года %.4f млн ₽" % (ba["v1"]["npv"] / 1e6))
 
     bad = []
     n = 0
@@ -278,6 +330,40 @@ def main():
                   for sc in P.SCEN))
     rep.check("интерчейндж до начала раскатки не учитывается",
               all(max(res[sc]["s"]["R5"][:int(res[sc]["d"]["m_scale"]) - 1]) == 0 for sc in P.SCEN))
+    # Сценарный канал: без двойного счёта и правило И-4.
+    ok_series = True
+    for sc in P.SCEN:
+        v = book_inputs[sc]
+        _, s0 = M.run(v, scen=False)
+        _, s1 = M.run(v, scen=False, legacy=True)
+        s_ = res[sc]["s"]
+        ok_series &= all(close(a, b_) for a, b_ in zip(s_["profit_noscen"], s0["profit"]))
+        ok_series &= all(close(a, b_) for a, b_ in zip(s_["profit_v1"], s1["profit"]))
+        ok_series &= all(close(a, b_) for a, b_ in zip(s_["cum_noscen"], s0["cum"]))
+        ok_series &= all(close(a, b_) for a, b_ in zip(s_["cum_v1"], s1["cum"]))
+    rep.check("ряды «без сценарного канала» и «как в версии 22.11.2026» = отдельный пересчёт модели", ok_series)
+    i4 = True
+    for sc in P.SCEN:
+        v = book_inputs[sc]
+        _, lo = M.run(M.with_(v, imp_share=0.0))
+        _, hi = M.run(M.with_(v, imp_share=max(book_inputs["opt"]["imp_share"], 0.5)))
+        for k in ("R1", "R2", "R10", "R11", "R12", "R13", "R14"):
+            i4 &= all(close(a, b_) for a, b_ in zip(lo[k], hi[k]))
+    rep.check("правило И-4: импорт выписок не меняет кредитные и сценарные драйверы (R1, R2, R10–R14)", i4)
+    rep.check("кредитные варианты расчёта покупки до монетизации — только ячейка «сценарии вкл» пилота",
+              all(max(res[sc]["s"]["act_scen_credit"][:int(res[sc]["d"]["m_monet"]) - 1])
+                  <= res[sc]["d"]["pilot_active"] * res[sc]["d"]["scen_share"] + 1e-6 for sc in P.SCEN))
+    rep.check("сценарии до пилота не работают, в пилоте — только ячейка «вкл»",
+              all(max(res[sc]["s"]["act_scen"][:int(res[sc]["d"]["m_pilot"]) - 1]) == 0
+                  and all(res[sc]["s"]["act_scen"][t - 1] <= res[sc]["s"]["act"][t - 1] * res[sc]["d"]["scen_share"] + 1e-9
+                          for t in range(int(res[sc]["d"]["m_pilot"]), int(res[sc]["d"]["m_scale"])))
+                  for sc in P.SCEN))
+    rep.check("скоринг по признакам календаря в базе не учитывается (Д34 = 0, R14 = 0)",
+              book_inputs["base"]["scoring_red"] == 0 and max(abs(x) for x in res["base"]["s"]["R14"]) == 0)
+    rep.check("у всех новых входных величин сценарного канала — источник с датой проверки или статус допущения",
+              all((p["status"] in ("источник", "источник-прокси") and p["url"] and P.checked(p["src"]))
+                  or p["status"] in ("допущение", "гипотеза пилота", "оценка команды", "правило продукта", "расчёт")
+                  for p in P.P if p["group"] == "Д" or p["code"] in ("З25", "З26", "З27", "З28")))
     statuses = {p["status"] for p in P.P}
     allowed = {"источник", "источник-прокси", "допущение", "гипотеза пилота", "оценка команды", "правило продукта",
                "расчёт"}

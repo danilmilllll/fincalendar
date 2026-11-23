@@ -208,6 +208,22 @@ test('«Мои выписки»: «сегодня» — дата устройс�
   assert.equal(M.isOffDay('2027-01-04', sctx.cal), false, 'вне производственного календаря праздники не учитываются');
 });
 
+test('Редкие траты по выпискам: подписи «тихо» нет, «много трат» остаётся; плотная история — как раньше (4.10)', () => {
+  const sctx = M.buildStatementsContext(calJson, '2026-11-23');
+  const h = M.statementHistory(M.addStatement(M.initialState(sctx), story));
+  const spendDays = h.days.filter((x) => x.amount > 0).length;
+  assert.ok(spendDays < h.days.length / 2, `в примере траты в ${spendDays} днях из ${h.days.length}`);
+  assert.equal(h.sparse, true);
+  const dates = M.datesBetween(h.from, h.to);
+  const keys = dates.map((d) => M.dayCharacter(h, d).key);
+  assert.ok(!keys.includes('quiet'), 'при редких тратах «тихо» не ставится');
+  assert.ok(keys.includes('busy'), '«много трат» остаётся');
+  assert.equal(M.dayCharacter(h, dates[0], { off: true }).key === 'quiet', false);
+  const dense = { ...h, sparse: false };
+  assert.ok(dates.some((d) => M.dayCharacter(dense, d).key === 'quiet'), 'без флага sparse «тихо» снова возможно');
+  assert.equal(ctx.history.sparse, undefined, 'история банка (демо) флага не имеет');
+});
+
 test('Хранение «Мои выписки»: только поля белого списка, операции старше 13 месяцев удаляются (data-protection.md, §3)', () => {
   const sctx = M.buildStatementsContext(calJson, '2026-11-23');
   const s = M.addStatement(M.initialState(sctx), story);

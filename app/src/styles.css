@@ -2,6 +2,9 @@
    рамка телефона на ПК, таб-бар из четырёх вкладок с жидким индикатором, листы снизу, тосты.
    Правила v3 (docs/ux/mvp-v3-spec.md): текст не меньше 12 px, зоны нажатия не меньше 44 px, одно главное действие
    на экране; блоки главного экрана — «На карте сейчас», календарь, выбранный день, траты, прогноз, «Что можно сделать». */
+/* Маска счёта «••4417»: у знака • в Manrope широкие поля, и маска читалась как «• •4417». Только для этого знака
+   (unicode-range: U+2022) — системный шрифт с узким знаком; ничего не загружается, нет такого шрифта — остаётся Manrope. */
+@font-face{font-family:'FcDot';src:local('Arial'),local('ArialMT'),local('Roboto'),local('Roboto-Regular'),local('Helvetica'),local('Segoe UI');unicode-range:U+2022}
 :root{
   box-sizing:border-box;color-scheme:dark;
   padding-top:env(safe-area-inset-top,0px);
@@ -16,7 +19,7 @@
   --sheet-a:rgba(40,66,160,.94);--sheet-b:rgba(10,24,86,.96);
   --inset:rgba(3,10,46,.32);--line:rgba(255,255,255,.13);
   --glow1:rgba(76,195,255,.2);--glow2:rgba(123,97,255,.3);--glow3:rgba(42,99,240,.42);
-  --font:'Manrope',system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;
+  --font:'FcDot','Manrope',system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace;
 }
 @media (prefers-color-scheme: dark){
@@ -160,9 +163,11 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .day:hover{background:rgba(255,255,255,.1)}
 .day.past{opacity:.55}
 .day.off .dn{color:var(--muted)}
+/* выбранный день — на светлой подложке: число цветом основного текста, иначе контраст ниже 4,5:1 */
+.day.sel .dn{color:var(--text)}
 .day.minus{background:rgba(255,154,168,.16)}
 .day.minus .c-short{border-bottom:2px solid var(--bad);padding-bottom:1px}
-.day.sel{background:linear-gradient(150deg,rgba(255,255,255,.34),rgba(255,255,255,.14));box-shadow:inset 0 1px 0 rgba(255,255,255,.6)}
+.day.sel{background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.09));box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.55),inset 0 1px 0 rgba(255,255,255,.6)}
 .day.today{box-shadow:inset 0 0 0 2px var(--accent)}
 .day.today.sel{box-shadow:inset 0 0 0 2px var(--accent),inset 0 1px 0 rgba(255,255,255,.6)}
 .dn{line-height:1.2}
@@ -246,6 +251,9 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 
 /* кнопки, ссылки, чипы */
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+/* «Подключить…» и «Не сейчас» — одного размера: две равные колонки, высота по более длинной подписи (5.1, п. 5) */
+.acts.pair{display:grid;grid-template-columns:1fr 1fr;align-items:stretch}
+@media (max-width:359px){.acts.pair{grid-template-columns:1fr}}
 .btn{border:0;border-radius:999px;min-height:44px;padding:10px 16px;font-size:14px;font-weight:700;line-height:1.3;text-align:center}
 .btn.pri{background:linear-gradient(180deg,#FFFFFF,#CDEBFF);color:var(--ink);box-shadow:0 8px 20px rgba(76,195,255,.3),inset 0 -1px 0 rgba(0,0,0,.08)}
 .btn.sec{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3)}
@@ -400,6 +408,10 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 .check .bx{flex:none;width:24px;height:24px;border-radius:7px;border:2px solid rgba(255,255,255,.7);display:grid;place-items:center;margin-top:-1px}
 .check[aria-checked="true"] .bx{background:var(--accent);border-color:var(--accent)}
 .check[aria-checked="true"] .bx::after{content:"";width:11px;height:6px;border-left:2.5px solid var(--ink);border-bottom:2.5px solid var(--ink);transform:rotate(-45deg) translate(1px,-1px)}
+/* правка категории: флажок «Запомнить для всех операций» и кнопка с числом операций видны всегда, список категорий
+   прокручивается под ними (4.5.3): клиент видит размах правки до нажатия */
+.op-foot{position:sticky;bottom:-18px;z-index:2;margin:6px -18px -18px;padding:4px 18px 18px;background:var(--sheet-b);border-top:1px solid var(--line);border-radius:0 0 34px 34px}
+.op-foot .sacts{margin-top:6px}
 .op-kv{display:grid;gap:8px;margin:8px 0 12px}
 .op-kv div{display:flex;justify-content:space-between;gap:12px;font-size:14px;line-height:1.4}
 .op-kv dt{color:var(--muted);font-weight:600}
@@ -459,7 +471,7 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 .newl .switch{border-top:1px solid var(--line)}
 .newl .switch:first-child{border-top:0}
 .rv-seg{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
-.rv-seg button{min-height:44px;border-radius:999px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);padding:0 13px;font-size:13px;font-weight:700}
+.rv-seg button{min-height:44px;border-radius:999px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);flex:1 1 auto;padding:0 8px;font-size:13px;font-weight:700;white-space:nowrap}
 .rv-seg button[aria-pressed="true"]{background:linear-gradient(180deg,#FFFFFF,#CDEBFF);color:var(--ink);border-color:transparent}
 .ico-big{width:52px;height:52px;border-radius:18px;display:grid;place-items:center;background:rgba(255,195,122,.18);color:var(--warn);margin:4px 0 10px}
 .ico-big svg{width:28px;height:28px}

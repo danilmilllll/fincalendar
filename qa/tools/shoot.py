@@ -4,6 +4,7 @@
 
 Примеры:
   python -X utf8 qa/tools/shoot.py app                  # app/index.html: qa/screenshots/app-390x844.png и app-1440x900.png
+                                                        # (главный экран; --first-run — приветствие первого запуска)
   python -X utf8 qa/tools/shoot.py deck decks/project/index.html --name project [--pdf decks/project/deck.pdf]
   python -X utf8 qa/tools/shoot.py svg assets/mascot/finik-calm.svg --png out.png --size 400x440
 (режим demo — прежнее имя режима app.)
@@ -26,11 +27,15 @@ JS_CSP_LISTENER = """document.addEventListener('securitypolicyviolation', (e) =>
   (window.__cspViolations = window.__cspViolations || []).push(e.violatedDirective + ' ' + (e.blockedURI || ''));
 });"""
 
+# Приложение: подсказки первого запуска уже показаны (как у вернувшегося клиента), демо-клиент.
+ONBOARDED = "if (!localStorage.getItem('fc.settings')) localStorage.setItem('fc.settings', JSON.stringify({ mode: 'demo', onboarded: true }));"
+
 # Шрифт Manrope: начертания, загруженные документом (встроенный woff2 — data:, без сети).
 JS_FONTS = r"""() => ({
   manrope: [...document.fonts].filter(f => f.family.replace(/['"]/g, '') === 'Manrope').map(f => f.status),
   check: document.fonts.check('700 16px Manrope') && document.fonts.check('400 14px Manrope'),
-  used: getComputedStyle(document.body).fontFamily.split(',')[0].replace(/['"]/g, '').trim(),
+  // FcDot в стеке приложения — только знак «•» маски счёта из системного шрифта, его пропускаем
+  used: getComputedStyle(document.body).fontFamily.split(',').map(f => f.replace(/['"]/g, '').trim()).filter(f => f !== 'FcDot')[0],
   csp: (document.querySelector('meta[http-equiv="Content-Security-Policy"]') || {}).content || '',
   violations: window.__cspViolations || []
 })"""
@@ -113,6 +118,8 @@ def shoot_app(args):
             log = {"console": [], "external": []}
             pg = b.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
             pg.add_init_script(JS_CSP_LISTENER)
+            if not args.first_run:  # снимок главного экрана, а не приветствия первого запуска
+                pg.add_init_script(ONBOARDED)
             attach_listeners(pg, log)
             pg.goto(url_of(args.html)); pg.wait_for_timeout(args.wait)
             shot = outdir / f"{args.prefix}-{w}x{h}.png"; pg.screenshot(path=str(shot))
@@ -182,6 +189,7 @@ if __name__ == "__main__":
     ap.add_argument("--size", default="400x440")
     ap.add_argument("--scale", type=float, default=2)
     ap.add_argument("--wait", type=int, default=2000)
+    ap.add_argument("--first-run", action="store_true", help="приложение: снимок первого запуска (приветствие)")
     a = ap.parse_args()
     if a.mode == "deck" and a.wait == 2000:
         a.wait = 450

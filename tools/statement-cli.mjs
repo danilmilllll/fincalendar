@@ -5,6 +5,7 @@
 //                                [--pretty] [--summary] [--out <папка>]
 //   node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json и метрики разбора
 //                                                  (по умолчанию app/samples/statements)
+//   node tools/statement-cli.mjs --bench <файл>… [--runs 7]   время разбора (прогрев, медиана, минимум, максимум)
 //
 // Пакетная проверка и серверный сценарий: каждый файл разбирается отдельно, в --out пишется <имя.расширение>.json.
 // Исходный файл и его текст никуда не сохраняются. Node 18+, без зависимостей (pdf.js — из app/vendor/pdfjs).
@@ -248,6 +249,32 @@ export async function evaluateDir(dir = SAMPLES_DIR, opts = {}) {
   return { files, summary };
 }
 
+/**
+ * Время разбора файла: первый запуск (с загрузкой pdf.js и созданием шаблонов — msFirst), затем runs замеров подряд.
+ * Замеряется весь импорт, как в приложении: чтение текста PDF, разбор, маскирование, сверка, регулярные.
+ * → { file, ok, pages, operations, runs, msFirst, msMedian, msMin, msMax, node, platform }
+ */
+export async function benchFile(path, opts = {}) {
+  const runs = Math.max(1, Math.min(50, Number(opts.runs) || 7));
+  const { runs: _runs, ...importOpts } = opts;
+  const t1 = performance.now();
+  let r = await importFile(path, importOpts);
+  const first = performance.now() - t1;
+  const times = [];
+  for (let k = 0; k < runs; k++) {
+    const t0 = performance.now();
+    r = await importFile(path, importOpts);
+    times.push(performance.now() - t0);
+  }
+  times.sort((a, b) => a - b);
+  const ms = (x) => Math.round(x * 10) / 10;
+  return {
+    file: basename(path), ok: r.ok, pages: r.statement.pages, operations: r.operations.length, runs,
+    msFirst: ms(first), msMedian: ms(times[Math.floor((runs - 1) / 2)]), msMin: ms(times[0]), msMax: ms(times[runs - 1]),
+    node: process.version, platform: `${process.platform} ${process.arch}`,
+  };
+}
+
 // ---------------------------------------------------------------------
 // Командная строка
 // ---------------------------------------------------------------------
@@ -259,6 +286,8 @@ function parseArgs(argv) {
     if (v === '--pretty') a.pretty = true;
     else if (v === '--summary') a.summary = true;
     else if (v === '--eval') a.eval = true;
+    else if (v === '--bench') a.bench = true;
+    else if (v === '--runs') a.runs = Number(argv[++i]);
     else if (v === '--today') a.today = argv[++i];
     else if (v === '--password') a.password = argv[++i];
     else if (v === '--known') a.known = argv[++i];
@@ -272,7 +301,8 @@ function parseArgs(argv) {
 const HELP = `Импорт выписок: файл → JSON без персональных данных.
   node tools/statement-cli.mjs <файл|папка>… [--today ГГГГ-ММ-ДД] [--password …] [--known data/mock-bank-api.json]
                                [--pretty] [--summary] [--out <папка>]
-  node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json (по умолчанию app/samples/statements)`;
+  node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json (по умолчанию app/samples/statements)
+  node tools/statement-cli.mjs --bench <файл>… [--runs 7] [--today …]   время разбора: прогрев и медиана замеров`;
 
 function expand(paths) {
   const out = [];
@@ -295,6 +325,15 @@ function shortSummary(name, r) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || (!args.eval && !args.files.length)) { console.log(HELP); return args.help ? 0 : 2; }
+  if (args.bench) {
+    let code = 0;
+    for (const file of expand(args.files)) {
+      const b = await benchFile(file, { today: args.today, password: args.password, runs: args.runs });
+      if (!b.ok) code = 1;
+      console.log(JSON.stringify(b));
+    }
+    return code;
+  }
   if (args.eval) {
     const dir = args.files[0] ? resolve(args.files[0]) : SAMPLES_DIR;
     const { files, summary } = await evaluateDir(dir);

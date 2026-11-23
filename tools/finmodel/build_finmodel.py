@@ -125,8 +125,9 @@ def write_assumptions(ws):
     ws["A1"] = "Допущения финансовой модели Финкалендаря"
     ws["A1"].font = TITLE
     ws["A2"] = ("Синие числа — входные величины, их можно менять; чёрные — формулы. Столбцы D–F — сценарии. "
-                "Внешние данные проверены %s; статус «допущение» или «гипотеза пилота» — оценка команды, "
-                "которую проверяет пилот." % P.CHECKED)
+                "Внешние данные проверены %s, источники сценарного канала и ключевая ставка — %s; статус "
+                "«допущение» или «гипотеза пилота» — оценка команды, которую проверяет пилот."
+                % (P.CHECKED, P.CHECKED_NEW))
     ws["A2"].alignment = WRAP
     ws.merge_cells("A2:J2")
     ws.row_dimensions[2].height = 32
@@ -189,41 +190,43 @@ CALC_ROWS = [
     ("act_credit", "", "Активные, которым показываются кредитные офферы", "чел.", "stock"),
     ("act_partner", "", "Активные, которым показываются партнёрские офферы", "чел.", "stock"),
     ("ret", "", "Удержанные зарплатные клиенты (накопленно)", "чел.", "stock"),
+    ("act_scen", "", "Активные пользователи со сценариями (в пилоте — ячейка «сценарии вкл»)", "чел.", "stock"),
+    ("act_scen_credit", "", "Активные, которым доступны кредитные варианты расчёта покупки", "чел.", "stock"),
+    ("ret_scen", "", "Удержанные сценариями зарплатные клиенты (накопленно)", "чел.", "stock"),
     ("pre_scale", "", "До начала раскатки (1 — да)", "", "flag"),
+    ("pre_monet", "", "До решения о монетизации (1 — да)", "", "flag"),
     ("in_pilot", "", "Пилот и наблюдение когорты (1 — да)", "", "flag"),
     ("h_rev", "", "Доход и экономия банка", "", "head"),
-    ("R1", "R1", M.REV_NAMES["R1"], "₽", "flow"),
-    ("R2", "R2", M.REV_NAMES["R2"], "₽", "flow"),
-    ("R3", "R3", M.REV_NAMES["R3"], "₽", "flow"),
-    ("R4", "R4", M.REV_NAMES["R4"], "₽", "flow"),
-    ("R5", "R5", M.REV_NAMES["R5"], "₽", "flow"),
-    ("R6", "R6", M.REV_NAMES["R6"], "₽", "flow"),
-    ("R7", "R7", M.REV_NAMES["R7"], "₽", "flow"),
-    ("R8", "R8", M.REV_NAMES["R8"], "₽", "flow"),
-    ("R9", "R9", M.REV_NAMES["R9"], "₽", "flow"),
+] + [(k, k, M.REV_NAMES[k], "₽", "flow") for k in M.REV] + [
     ("Rtot", "R", "Доход и экономия, всего", "₽", "flow"),
+    ("el_new", "", "Справочно: ожидаемые потери по новым кредитам календаря и сценариев (база скоринга R14)", "₽", "flow"),
     ("h_cost", "", "Затраты банка", "", "head"),
     ("fte_team", "", "FTE команды продукта", "FTE", "rate"),
     ("fte_it", "", "FTE ИТ банка", "FTE", "rate"),
     ("fte_sup", "", "FTE поддержки", "FTE", "rate"),
+    ("fte_scen_t", "", "FTE сценарного канала (до пилота — ИТ банка, с пилота — сопровождение)", "FTE", "rate"),
     ("mkt_fixed", "", "Маркетинг: кампании", "₽", "flow"),
     ("V1", "V1", "Переменные: инфраструктура на подключённого", "₽", "flow"),
     ("V2", "V2", "Переменные: обращения в поддержку", "₽", "flow"),
     ("V3", "V3", "Переменные: коммуникации на новое подключение", "₽", "flow"),
-    ("C1", "C1", M.COST_NAMES["C1"], "₽", "flow"),
-    ("C2", "C2", M.COST_NAMES["C2"], "₽", "flow"),
-    ("C3", "C3", M.COST_NAMES["C3"], "₽", "flow"),
-    ("C4", "C4", M.COST_NAMES["C4"], "₽", "flow"),
-    ("C5", "C5", M.COST_NAMES["C5"], "₽", "flow"),
-    ("C6", "C6", M.COST_NAMES["C6"], "₽", "flow"),
+    ("V4", "V4", "Переменные: обращения о сценариях", "₽", "flow"),
+] + [(k, k, M.COST_NAMES[k], "₽", "flow") for k in M.COST] + [
     ("Ctot", "C", "Затраты, всего", "₽", "flow"),
     ("Vtot", "V", "из них переменные", "₽", "flow"),
     ("fixed", "", "из них постоянные", "₽", "flow"),
-    ("staff", "", "из них персонал (команда, ИТ, поддержка)", "₽", "flow"),
+    ("staff", "", "из них персонал (команда, ИТ, поддержка, сценарии)", "₽", "flow"),
     ("h_res", "", "Результат", "", "head"),
     ("profit", "", "Прибыль до налога (денежный поток)", "₽", "flow"),
     ("cum", "", "Накопленный денежный поток", "₽", "stock"),
     ("flag", "", "Месяц выхода накопленного потока в плюс", "мес.", "flag"),
+    ("h_bridge", "", "Было → стало: без сценарного канала и как в версии 22.11.2026", "", "head"),
+    ("scen_net", "", "Сценарный канал: доход − затраты (R10–R14 − C7)", "₽", "flow"),
+    ("profit_noscen", "", "Прибыль без сценарного канала", "₽", "flow"),
+    ("cum_noscen", "", "Накопленный поток без сценарного канала", "₽", "stock"),
+    ("flag_noscen", "", "Месяц выхода в плюс без сценарного канала", "мес.", "flag"),
+    ("profit_v1", "", "Прибыль как в версии 22.11.2026: импорт выписок увеличивал кредитные драйверы", "₽", "flow"),
+    ("cum_v1", "", "Накопленный поток как в версии 22.11.2026", "₽", "stock"),
+    ("flag_v1", "", "Месяц выхода в плюс как в версии 22.11.2026", "мес.", "flag"),
 ]
 CROW = {}
 
@@ -268,14 +271,27 @@ def calc_formula(key, t, sc):
         if t == 1:
             return "=%s*%s/12" % (c("act"), a("dchurn"))
         return "=%s*(1-%s)+%s*%s/12" % (p("ret"), a("churn_m"), c("act"), a("dchurn"))
+    if key == "act_scen":
+        return ("=IF({T}<{mp},0,IF({T}<{ms},{act}*{sh},{act}))"
+                .format(T=T, mp=a("m_pilot"), ms=a("m_scale"), act=c("act"), sh=a("scen_share")))
+    if key == "act_scen_credit":
+        return ("=IF({T}<{mp},0,IF({T}<{mm},MIN({x},{pa}*{sh}),{x}))"
+                .format(T=T, mp=a("m_pilot"), mm=a("m_monet"), x=c("act_scen"), pa=a("pilot_active"),
+                        sh=a("scen_share")))
+    if key == "ret_scen":
+        if t == 1:
+            return "=%s*%s/12" % (c("act_scen"), a("dchurn_scen"))
+        return "=%s*(1-%s)+%s*%s/12" % (p("ret_scen"), a("churn_m"), c("act_scen"), a("dchurn_scen"))
     if key == "pre_scale":
         return "=IF(%s<%s,1,0)" % (T, a("m_scale"))
+    if key == "pre_monet":
+        return "=IF(%s<%s,1,0)" % (T, a("m_monet"))
     if key == "in_pilot":
         return "=IF(AND(%s>=%s,%s<%s),1,0)" % (T, a("m_pilot"), T, a("m_scale"))
     if key == "R1":
-        return "=%s*%s*%s*(1-%s)*%s" % (c("act_credit"), a("bridges_pm"), a("bridge_margin"), a("cannib"), a("imp_mult"))
+        return "=%s*%s*%s*(1-%s)" % (c("act_credit"), a("bridges_pm"), a("bridge_margin"), a("cannib"))
     if key == "R2":
-        return "=%s*%s*%s*(1-%s)*%s" % (c("act_credit"), a("inst_pm"), a("inst_margin"), a("cannib"), a("imp_mult"))
+        return "=%s*%s*%s*(1-%s)" % (c("act_credit"), a("inst_pm"), a("inst_margin"), a("cannib"))
     if key == "R3":
         return "=%s*%s*%s*%s/12*%s" % (c("act"), a("goal_stock"), a("goal_bal"), a("goal_margin"), a("imp_mult"))
     if key == "R4":
@@ -292,8 +308,46 @@ def calc_formula(key, t, sc):
         return "=%s*%s*%s*%s*%s/12" % (c("act"), a("share_loan"), a("card_debt"), a("cor"), a("loss_red"))
     if key == "R9":
         return "=%s*%s/12*%s" % (c("act"), a("calls_saved"), a("call_cost"))
+    if key == "R10":
+        return "=%s*%s*%s/12" % (c("act_scen"), a("pay_bal"), a("pay_margin"))
+    if key == "R11":
+        return "=%s*%s/12" % (c("ret_scen"), a("client_margin"))
+    if key == "R12":
+        return "=%s*%s*%s*%s*(1-%s)" % (c("act_scen_credit"), a("purch_pm"), a("card_share"), a("card_margin"),
+                                        a("cannib"))
+    if key == "R13":
+        return "=%s*%s*(1-%s)*%s*(1-%s)" % (c("act_scen_credit"), a("purch_pm"), a("card_share"),
+                                            a("inst_s_margin"), a("cannib"))
+    if key == "R14":
+        return "=%s*%s" % (a("scoring_red"), c("el_new"))
     if key == "Rtot":
-        return "=SUM(%s:%s)" % (c("R1"), c("R9"))
+        return "=SUM(%s:%s)" % (c("R1"), c(M.REV[-1]))
+    if key == "el_new":
+        return ("=IF({T}<{mm},0,({ac}*({bpm}*{bel}+{ipm}*{iel})+{asc}*{ppm}*{sel})*(1-{k}))"
+                .format(T=T, mm=a("m_monet"), ac=c("act_credit"), bpm=a("bridges_pm"), bel=a("bridge_el"),
+                        ipm=a("inst_pm"), iel=a("inst_el"), asc=c("act_scen_credit"), ppm=a("purch_pm"),
+                        sel=a("scen_el"), k=a("cannib")))
+    if key == "fte_scen_t":
+        return "=IF(%s<%s,%s,%s)" % (T, a("m_pilot"), a("it_scen"), a("fte_scen"))
+    if key == "V4":
+        return "=%s*%s/12*%s" % (c("act_scen"), a("scen_calls"), a("call_cost"))
+    if key == "C7":
+        return "=%s*%s+IF(%s<%s,%s/(%s-1),0)+%s" % (c("fte_scen_t"), a("fte_cost"), T, a("m_pilot"),
+                                                     a("legal_scen"), a("m_pilot"), c("V4"))
+    if key == "scen_net":
+        return "=SUM(%s:%s)-%s" % (c("R10"), c("R14"), c("C7"))
+    if key == "profit_noscen":
+        return "=%s-%s" % (c("profit"), c("scen_net"))
+    if key == "profit_v1":
+        return "=%s+(%s-1)*(%s+%s)" % (c("profit_noscen"), a("imp_mult"), c("R1"), c("R2"))
+    if key in ("cum_noscen", "cum_v1"):
+        src = "profit_" + key.split("_")[1]
+        return "=%s" % c(src) if t == 1 else "=%s+%s" % (p(key), c(src))
+    if key in ("flag_noscen", "flag_v1"):
+        cum = "cum_" + key.split("_")[1]
+        if t == 1:
+            return "=IF(%s>=0,1,0)" % c(cum)
+        return "=IF(AND(%s>=0,%s<0),%s,0)" % (c(cum), p(cum), T)
     if key == "fte_team":
         return ("=IF({T}<{ms},{b},IF({T}<{ms}+{ramp},{s},{st}))"
                 .format(T=T, ms=a("m_scale"), ramp=a("ramp"), b=a("fte_build"), s=a("fte_scale"), st=a("fte_steady")))
@@ -327,13 +381,13 @@ def calc_formula(key, t, sc):
     if key == "C6":
         return "=%s+%s" % (c("mkt_fixed"), c("V3"))
     if key == "Ctot":
-        return "=SUM(%s:%s)" % (c("C1"), c("C6"))
+        return "=SUM(%s:%s)" % (c("C1"), c(M.COST[-1]))
     if key == "Vtot":
-        return "=%s+%s+%s" % (c("V1"), c("V2"), c("V3"))
+        return "=%s+%s+%s+%s" % (c("V1"), c("V2"), c("V3"), c("V4"))
     if key == "fixed":
         return "=%s-%s" % (c("Ctot"), c("Vtot"))
     if key == "staff":
-        return "=(%s+%s+%s)*%s" % (c("fte_team"), c("fte_it"), c("fte_sup"), a("fte_cost"))
+        return "=(%s+%s+%s+%s)*%s" % (c("fte_team"), c("fte_it"), c("fte_sup"), c("fte_scen_t"), a("fte_cost"))
     if key == "profit":
         return "=%s-%s" % (c("Rtot"), c("Ctot"))
     if key == "cum":
@@ -467,10 +521,7 @@ def write_scenarios(ws):
     r = 5
     ws.cell(row=r, column=2, value="Ключевые допущения").font = BOLD
     r += 1
-    inputs = [("conn_share", FMT_PCT), ("active_share", FMT_PCT), ("m_scale", "0"), ("ramp", "0"),
-              ("dchurn", "0.0%"), ("client_margin", FMT_RUB), ("uplift_cal", "0.0%"), ("uplift_mcc", "0.0%"),
-              ("loss_red", "0.0%"), ("cannib", "0.00"), ("salary", FMT_RUB)]
-    for key, fmt in inputs:
+    for key, fmt in SCEN_INPUTS:
         p = P.BY_KEY[key]
         ws.cell(row=r, column=1, value=p["code"])
         ws.cell(row=r, column=2, value=p["name"])
@@ -502,7 +553,23 @@ def write_scenarios(ws):
          lambda w: "=-MIN(0,MIN(%s))/1000000" % crange(w, "cum")),
         ("loss_stop_gate_mln_rub", "Потери, если остановиться на гейте пилота", "млн ₽", FMT_MLN,
          lambda w: "=-INDEX(%s,1,%s+3)/1000000" % (crange(w, "cum"), A("m_pilot", CALC_SCEN[w]))),
+        ("scen_npv_3y_mln_rub", "Вклад сценарного канала в NPV за 3 года (R10–R14 − C7)", "млн ₽", FMT_MLN,
+         lambda w: "=%s/1000000" % cref(w, "scen_net", "E")),
+        ("scen_npv_5y_mln_rub", "Вклад сценарного канала в NPV за 5 лет (справочно)", "млн ₽", FMT_MLN,
+         lambda w: "=%s/1000000" % cref(w, "scen_net", "G")),
+        ("npv_noscen_3y_mln_rub", "NPV за 3 года без сценарного канала", "млн ₽", FMT_MLN,
+         lambda w: "=%s/1000000" % cref(w, "profit_noscen", "E")),
+        ("npv_v1_3y_mln_rub", "NPV за 3 года как в версии 22.11.2026 (без сценариев, до правки И-4)", "млн ₽", FMT_MLN,
+         lambda w: "=%s/1000000" % cref(w, "profit_v1", "E")),
+        ("scen_issues_y3", "Выдач карт и рассрочек из расчёта покупки в 2029 году", "шт.", FMT_INT,
+         lambda w: "=SUM(%s)*%s" % (cyear(w, "act_scen_credit", 2), A("purch_pm", CALC_SCEN[w]))),
+        ("scen_transfers_y3", "Переводов на накопительный счёт из сценария выплаты в 2029 году", "шт.", FMT_INT,
+         lambda w: "=SUM(%s)*%s*%s*%s" % (cyear(w, "act_scen", 2), A("payouts_pm", CALC_SCEN[w]),
+                                          A("pay_cover", CALC_SCEN[w]), A("pay_conv", CALC_SCEN[w]))),
+        ("scen_balance_end_y3_mln_rub", "Прирост остатков от сценария выплаты на конец 2029 года", "млн ₽", FMT_MLN,
+         lambda w: "=%s!$%s$%d*%s/1000000" % (q(CALC[w]), mcol(M.H), CROW["act_scen"], A("pay_bal", CALC_SCEN[w]))),
     ]
+    assert [o[0] for o in outs] == SCEN_OUTS
     for key, name, unit, fmt, fn in outs:
         ws.cell(row=r, column=2, value=name).alignment = WRAP
         ws.cell(row=r, column=3, value=unit)
@@ -533,7 +600,8 @@ def write_pl(ws):
         r += 1
         lines = [(k, k, M.REV_NAMES[k]) for k in M.REV] + [("Rtot", "", "Доход и экономия, всего")]
         lines += [(k, k, M.COST_NAMES[k]) for k in M.COST] + [("Ctot", "", "Затраты, всего"),
-                                                              ("profit", "", "Прибыль до налога")]
+                                                              ("profit", "", "Прибыль до налога"),
+                                                              ("scen_net", "", "из неё сценарный канал (R10–R14 − C7)")]
         for key, code, name in lines:
             ws.cell(row=r, column=1, value=code)
             ws.cell(row=r, column=2, value=name)
@@ -575,6 +643,93 @@ def write_pl(ws):
     ws.column_dimensions["G"].width = 3
 
 
+BA_ROWS = [
+    ("npv", "NPV за 3 года", "млн ₽", FMT_MLN),
+    ("roi", "ROI за 3 года", "доля", FMT_PCT),
+    ("payback", "Срок окупаемости, месяц", "мес.", "0"),
+    ("npv_5y", "NPV за 5 лет (справочно)", "млн ₽", FMT_MLN),
+    ("loss_stop_gate", "Потери, если остановиться на гейте пилота", "млн ₽", FMT_MLN),
+    ("be_conn", "Подключение, при котором NPV за 3 года = 0", "доля", FMT_PCT),
+    ("leader_npv", "NPV за 3 года у банка-лидера", "млн ₽", FMT_MLN),
+    ("unit_profit", "Прибыль на активного пользователя в 2029 году", "₽", FMT_RUB2),
+]
+BA_COLS = [("v1", "Версия 22.11.2026"),
+           ("noscen", "Без сценарного канала; импорт выписок не увеличивает кредит (И-4)"),
+           ("now", "Со сценарным каналом (MVP v3, ноябрь 2026)")]
+BA_DELTAS = [("delta_i4", "Правка И-4", "E", "D"), ("delta_scen", "Сценарный канал", "F", "E"),
+             ("delta", "Итого к версии 22.11.2026", "F", "D")]
+BA_SERIES = {"v1": ("profit_v1", "cum_v1", "flag_v1"), "noscen": ("profit_noscen", "cum_noscen", "flag_noscen"),
+             "now": ("profit", "cum", "flag")}
+
+
+def ba_formula(key, col):
+    """Формулы блока «Было → стало» (базовый сценарий; банк-лидер — свой лист расчёта)."""
+    b = "base"
+    prow, crow, frow = BA_SERIES[col]
+
+    def E(k):
+        return cref(b, k, "E")
+
+    def D(k):
+        return cref(b, k, "D")
+    if key == "npv":
+        return "=%s/1000000" % E(prow)
+    if key == "npv_5y":
+        return "=%s/1000000" % cref(b, prow, "G")
+    if key == "roi":
+        cost = D("Ctot") if col == "now" else "(%s-%s)" % (D("Ctot"), D("C7"))
+        return "=%s/%s" % (D(prow), cost)
+    if key == "payback":
+        last = "%s!$%s$%d" % (q(CALC[b]), mcol(M.N), CROW[crow])
+        return '=IF(%s<0,"более 60",MAX(%s))' % (last, crange(b, frow))
+    if key == "loss_stop_gate":
+        return "=-INDEX(%s,1,%s+3)/1000000" % (crange(b, crow), A("m_pilot"))
+    if key == "be_conn":
+        if col == "now":
+            return "=%s*%s/(%s-%s)" % (A("conn_share"), E("fixed"), E("Rtot"), E("Vtot"))
+        scen_rev = "+".join(E(k) for k in M.SCEN_REV)
+        fixed = "(%s-%s+%s)" % (E("fixed"), E("C7"), E("V4"))
+        rev = "(%s-(%s))" % (E("Rtot"), scen_rev)
+        if col == "v1":
+            rev = "(%s+(%s-1)*(%s+%s))" % (rev, A("imp_mult"), E("R1"), E("R2"))
+        var = "(%s-%s)" % (E("Vtot"), E("V4"))
+        return "=%s*%s/(%s-%s)" % (A("conn_share"), fixed, rev, var)
+    if key == "leader_npv":
+        return "=%s/1000000" % cref("leader", prow, "E")
+    if key == "unit_profit":
+        return "=SUM(%s)/AVERAGE(%s)" % (cyear(b, prow, 2), cyear(b, "act", 2))
+    raise KeyError(key)
+
+
+def write_before_after(ws, r):
+    ws.cell(row=r, column=2, value="Было → стало: базовый сценарий, банк из топ-10").font = Font(bold=True, size=12)
+    r += 1
+    ws.cell(row=r, column=2, value=(
+        "Версия 22.11.2026 — модель без сценариев, в которой импорт выписок увеличивал и кредитные драйверы. "
+        "По правилу MVP v3 (И-4) выписка может только уменьшить или убрать кредитное предложение — множитель у "
+        "кредита убран. Затем добавлен сценарный канал: доход R10–R14 и затраты C7.")).alignment = WRAP
+    ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=9)
+    ws.row_dimensions[r].height = 44
+    r += 1
+    header_row(ws, r, ["", "Показатель", "Ед."] + [name for _, name in BA_COLS]
+               + [name for _, name, _, _ in BA_DELTAS])
+    ws.row_dimensions[r].height = 58
+    r += 1
+    for key, name, unit, fmt in BA_ROWS:
+        ws.cell(row=r, column=2, value=name)
+        ws.cell(row=r, column=3, value=unit)
+        for j, (col, _) in enumerate(BA_COLS):
+            setc(ws, "%s%d" % ("DEF"[j], r), ba_formula(key, col), fmt, ref="before_after.%s.%s" % (col, key),
+                 font=BOLD if col == "now" else None)
+        for j, (dkey, _, c1, c0) in enumerate(BA_DELTAS):
+            setc(ws, "%s%d" % ("GHI"[j], r), '=IFERROR(%s%d-%s%d,"—")' % (c1, r, c0, r), fmt,
+                 ref="before_after.%s.%s" % (dkey, key), font=BOLD if dkey == "delta" else None)
+        r += 1
+    for col in "GHI":
+        ws.column_dimensions[col].width = 16
+    return r
+
+
 def write_roi(ws):
     ws["A1"] = "ROI, NPV и окупаемость"
     ws["A1"].font = TITLE
@@ -610,6 +765,8 @@ def write_roi(ws):
             setc(ws, "%s%d" % ("DEFG"[i], r), fn(w), fmt, ref=path)
         r += 1
     r += 1
+    r = write_before_after(ws, r)
+    r += 1
     ws.cell(row=r, column=2, value="Накопленный денежный поток по месяцам, млн ₽").font = BOLD
     r += 1
     hdr = r
@@ -640,6 +797,31 @@ def write_roi(ws):
     ws.column_dimensions["C"].width = 18
     for col in "DEFG":
         ws.column_dimensions[col].width = 16
+
+
+def _code(key):
+    return P.BY_KEY[key]["code"]
+
+
+UE_SCEN = [
+    # (ключ, код, название, единица, формат, формула(сценарий, столбец, строка активных))
+    ("scen_net", "", "Вклад сценарного канала на активного пользователя в 2029 году (R10–R14 − C7)", "₽", FMT_RUB2,
+     lambda sc, col, ar: "=SUM(%s)/%s$%d" % (cyear(sc, "scen_net", 2), col, ar)),
+    ("pay_bal", _code("pay_bal"), "Прирост остатков на сберегательных продуктах на активного пользователя", "₽",
+     FMT_RUB2, lambda sc, col, ar: "=" + A("pay_bal", sc)),
+    ("pay_margin", _code("pay_margin"), "Чистая маржа банка на остаток сценария выплаты", "% годовых", "0.00%",
+     lambda sc, col, ar: "=" + A("pay_margin", sc)),
+    ("pay_be_new", _code("pay_be_new"), "Доля новых денег, при которой остатки сценария выплаты окупаются", "доля",
+     FMT_PCT, lambda sc, col, ar: "=" + A("pay_be_new", sc)),
+    ("issues_per_1000", _code("purch_pm"), "Выдач карт и рассрочек из расчёта покупки на 1 000 активных пользователей в год",
+     "шт.", "0.00", lambda sc, col, ar: "=%s*12*1000" % A("purch_pm", sc)),
+    ("card_margin", _code("card_margin"), "Маржа банка на одну карту из расчёта покупки", "₽", FMT_RUB2,
+     lambda sc, col, ar: "=" + A("card_margin", sc)),
+    ("inst_s_margin", _code("inst_s_margin"), "Маржа банка на одну рассрочку из расчёта покупки", "₽", FMT_RUB2,
+     lambda sc, col, ar: "=" + A("inst_s_margin", sc)),
+    ("scen_el", _code("scen_el"), "Ожидаемые потери на одну выдачу из расчёта покупки", "₽", FMT_RUB2,
+     lambda sc, col, ar: "=" + A("scen_el", sc)),
+]
 
 
 def write_ue(ws):
@@ -719,9 +901,16 @@ def write_ue(ws):
         ("subs", "Отменил ненужную подписку",
          lambda sc: "=%s*%s*%s" % (A("subs_share", sc), A("subs_cost", sc), A("subs_months", sc))),
         ("credit_paid", "Заплатил проценты по «мостику» и рассрочке (со знаком минус)",
-         lambda sc: "=-(%s*12*%s*%s*%s/365+%s*12*%s)*%s" % (
+         lambda sc: "=-(%s*12*%s*%s*%s/365+%s*12*%s)" % (
              A("bridges_pm", sc), A("bridge_amt", sc), A("loan_rate", sc), A("bridge_days", sc),
-             A("inst_pm", sc), A("inst_overpay", sc), A("imp_mult", sc))),
+             A("inst_pm", sc), A("inst_overpay", sc))),
+        ("payday_interest", "Проценты на остатке, отложенном по сценарию выплаты (верхняя граница)",
+         lambda sc: "=%s*%s" % (A("pay_bal", sc), A("sav_rate", sc))),
+        ("scen_credit_paid", "Заплатил проценты по карте и рассрочке из расчёта покупки (со знаком минус)",
+         lambda sc: "=-%s*12*(%s*%s*%s*0.5*%s/12*%s+(1-%s)*%s*%s/%s)" % (
+             A("purch_pm", sc), A("card_share", sc), A("card_revolve", sc), A("purch_amt", sc),
+             A("card_rev_months", sc), A("card_rate", sc), A("card_share", sc), A("inst_overpay", sc),
+             A("purch_amt", sc), A("inst_amt", sc))),
     ]
     cv_first = r
     for key, name, fn in cv:
@@ -746,8 +935,25 @@ def write_ue(ws):
              ref="cv.%s.total_y3_mln_rub" % sc)
     r += 1
     ws.cell(row=r + 1, column=2, value=("Кроме денег клиент получает предсказуемость: видит аванс, зарплату, "
-                                        "обязательные платежи и нехватку заранее. Это проверяет метрика V6 пилота."))
+                                        "обязательные платежи и нехватку заранее. Это проверяет метрика V6 пилота. "
+                                        "Проценты на отложенном — верхняя граница: часть этих денег клиент держал бы "
+                                        "под процент и в другом банке."))
     ws.cell(row=r + 1, column=2).alignment = WRAP
+    ws.row_dimensions[r + 1].height = 44
+    r += 3
+    ws.cell(row=r, column=2, value="Сценарный канал на единицу").font = Font(bold=True, size=12)
+    r += 1
+    header_row(ws, r, ["Код", "Показатель", "Ед.", P.SCEN_RU["pess"], P.SCEN_RU["base"], P.SCEN_RU["opt"]])
+    r += 1
+    for key, code, name, unit, fmt, fn in UE_SCEN:
+        ws.cell(row=r, column=1, value=code)
+        ws.cell(row=r, column=2, value=name).alignment = WRAP
+        ws.cell(row=r, column=3, value=unit)
+        for i, sc in enumerate(P.SCEN):
+            col = "DEF"[i]
+            setc(ws, "%s%d" % (col, r), fn(sc, col, act_row), fmt, ref="ue_scen.%s.%s" % (sc, key),
+                 font=BOLD if key == "scen_net" else None)
+        r += 1
     ws.column_dimensions["A"].width = 5
     ws.column_dimensions["B"].width = 60
     ws.column_dimensions["C"].width = 8
@@ -756,6 +962,13 @@ def write_ue(ws):
 
 
 SENS = {}
+
+
+def k_pay(which="base"):
+    """NPV драйвера R10 за 3 года на единицу маржи Д13: дисконтированные активные со сценариями × Д10 / 12
+    (R10 = act_scen × Д10 × Д13 / 12 — линейно по Д13)."""
+    return "(SUMPRODUCT(%s,%s)*%s/12)" % (crange(which, "act_scen", 1, M.H), crange(which, "df", 1, M.H),
+                                          A("pay_bal", CALC_SCEN[which]))
 
 
 def write_sens(ws, tornado_order):
@@ -795,9 +1008,21 @@ def write_sens(ws, tornado_order):
             if key == "conn_share":
                 return "=(%s/%s*(%s-%s)-%s)/1000000" % (x, cb, E("Rtot"), E("Vtot"), E("fixed"))
             if key == "active_share":
-                return "=(%s/%s*(%s-%s)-%s-%s-%s)/1000000" % (x, cb, E("Rtot"), E("V2"), E("V1"), E("V3"), E("fixed"))
-            if key in ("dchurn", "client_margin"):
+                return "=(%s/%s*(%s-%s-%s)-%s-%s-%s)/1000000" % (x, cb, E("Rtot"), E("V2"), E("V4"), E("V1"),
+                                                                  E("V3"), E("fixed"))
+            if key == "dchurn":
                 return "=(%s+(%s/%s-1)*%s)/1000000" % (E("profit"), x, cb, E("R4"))
+            if key == "client_margin":
+                return "=(%s+(%s/%s-1)*(%s+%s))/1000000" % (E("profit"), x, cb, E("R4"), E("R11"))
+            if key == "pay_conv":
+                return "=(%s+(%s/%s-1)*%s)/1000000" % (E("profit"), x, cb, E("R10"))
+            if key == "dchurn_scen":
+                return "=(%s+(%s/%s-1)*%s)/1000000" % (E("profit"), x, cb, E("R11"))
+            if key == "pay_new":
+                return "=(%s-%s+%s*(%s*(%s-%s)-(%s-%s)))/1000000" % (
+                    E("profit"), E("R10"), k_pay(), x, A("ftp"), A("cur_rate"), A("sav_rate"), A("cur_rate"))
+            if key == "scoring_red":
+                return "=(%s-%s+%s*%s)/1000000" % (E("profit"), E("R14"), x, E("el_new"))
             if key == "card_uplift":
                 return "=(%s+(%s/%s-1)*%s)/1000000" % (E("profit"), x, cb, E("R5"))
             if key == "loss_red":
@@ -841,7 +1066,8 @@ def write_sens(ws, tornado_order):
         ("effect_per_active", "Доход и экономия на активного в 2029 году для NPV за 3 года = 0, ₽", FMT_RUB2,
          "=C%d*%s!E%d" % (r + 2, q(SH_UE), UE_ROWS["Rtot"]), "=%s!E%d" % (q(SH_UE), UE_ROWS["Rtot"])),
         ("active_share", "Доля активных среди подключивших для NPV за 3 года = 0", FMT_PCT,
-         "=%s*(%s+%s+%s)/(%s-%s)" % (A("active_share"), E("V1"), E("V3"), E("fixed"), E("Rtot"), E("V2")),
+         "=%s*(%s+%s+%s)/(%s-%s-%s)" % (A("active_share"), E("V1"), E("V3"), E("fixed"), E("Rtot"), E("V2"),
+                                        E("V4")),
          "=" + A("active_share")),
         ("dchurn", "Снижение оттока для NPV за 3 года = 0, п. п. в год", "0.0%",
          "=%s*(1-%s/%s)" % (A("dchurn"), E("profit"), E("R4")), "=" + A("dchurn")),
@@ -849,6 +1075,16 @@ def write_sens(ws, tornado_order):
          "0.0", "=1-%s/(%s+%s)" % (E("profit"), E("R1"), E("R2")), 1),
         ("be_conn_y3", "Годовая безубыточность 2029 года: доля подключивших", FMT_PCT,
          "=%s!E%d" % (q(SH_UE), UE_ROWS["be_conn"]), "=" + A("conn_share")),
+        ("pay_be_new", "Сценарий выплаты: доля новых денег, при которой остатки окупаются сами (%s)" % _code("pay_be_new"),
+         FMT_PCT, "=" + A("pay_be_new"), "=" + A("pay_new")),
+        ("scen_new", "Доля новых денег, при которой NPV сценарного канала за 3 года = 0", FMT_PCT,
+         "=((%s-%s)/%s+(%s-%s))/(%s-%s)" % (E("R10"), E("scen_net"), k_pay(), A("sav_rate"), A("cur_rate"), A("ftp"),
+                                            A("cur_rate")), "=" + A("pay_new")),
+        ("scen_conv", "Перевод после карточки выплаты, при котором NPV сценарного канала за 3 года = 0", FMT_PCT,
+         '=IF(%s<=0,"не достигается",MAX(0,%s*(1-%s/%s)))' % (E("R10"), A("pay_conv"), E("scen_net"), E("R10")),
+         "=" + A("pay_conv")),
+        ("scen_dchurn", "Снижение оттока от сценариев, при котором NPV сценарного канала за 3 года = 0, п. п. в год",
+         "0.00%", "=%s*(1-%s/%s)" % (A("dchurn_scen"), E("scen_net"), E("R11")), "=" + A("dchurn_scen")),
     ]
     for key, name, fmt, f, basev in be:
         ws.cell(row=r, column=2, value=name).alignment = WRAP
@@ -863,8 +1099,10 @@ def write_sens(ws, tornado_order):
         ("npv_no_retention", "Без удержания зарплатных клиентов (R4)", "=(%s-%s)/1000000" % (E("profit"), E("R4"))),
         ("npv_no_interchange", "Без интерчейнджа (R5)", "=(%s-%s)/1000000" % (E("profit"), E("R5"))),
         ("npv_no_loss_savings", "Без экономии на потерях по кредитным картам (R8)", "=(%s-%s)/1000000" % (E("profit"), E("R8"))),
-        ("npv_direct_only", "Только прямые драйверы (без R4, R5, R8)",
-         "=(%s-%s-%s-%s)/1000000" % (E("profit"), E("R4"), E("R5"), E("R8"))),
+        ("npv_no_scenarios", "Без сценарного канала (R10–R14 и C7)", "=%s/1000000" % E("profit_noscen")),
+        ("npv_no_scen_retention", "Без удержания от сценариев (R11)", "=(%s-%s)/1000000" % (E("profit"), E("R11"))),
+        ("npv_direct_only", "Только прямые драйверы (без R4, R5, R8, R11)",
+         "=(%s-%s-%s-%s-%s)/1000000" % (E("profit"), E("R4"), E("R5"), E("R8"), E("R11"))),
     ]
     for key, name, f in stress:
         ws.cell(row=r, column=2, value=name)
@@ -913,14 +1151,57 @@ def ue_layout():
     UE_ROWS["be_conn"] = r + 1
 
 
+PILOT_CELL = [
+    # (ключ, название, единица, формат, формула(сценарий)); суммы в млн ₽ — ключи из CELL_MLN
+    ("clients", "Клиентов в ячейке «сценарии вкл»", "чел.", FMT_INT,
+     lambda sc: "=%s*%s*%s" % (A("pilot_n", sc), A("test_share", sc), A("scen_share", sc))),
+    ("active", "Активные пользователи календаря в ячейке", "чел.", FMT_INT,
+     lambda sc: "=%s*%s" % (A("pilot_active", sc), A("scen_share", sc))),
+    ("payday_shows_3m", "Показов карточки «можно отложить» за 3 месяца", "шт.", FMT_INT,
+     lambda sc: "=%s*%s*%s*%s*3" % (A("pilot_active", sc), A("scen_share", sc), A("payouts_pm", sc),
+                                    A("pay_cover", sc))),
+    ("transfers_3m", "Переводов на накопительный счёт за 3 месяца", "шт.", FMT_INT,
+     lambda sc: "=%s*%s*%s*%s*3*%s" % (A("pilot_active", sc), A("scen_share", sc), A("payouts_pm", sc),
+                                       A("pay_cover", sc), A("pay_conv", sc))),
+    ("balance_per_active", "Прирост остатков на активного пользователя ячейки, установившийся режим (%s)"
+     % _code("pay_bal"), "₽", FMT_RUB2, lambda sc: "=" + A("pay_bal", sc)),
+    ("balance_cell", "Прирост остатков по ячейке, установившийся режим", "млн ₽", "#,##0.00",
+     lambda sc: "=%s*%s*%s/1000000" % (A("pilot_active", sc), A("scen_share", sc), A("pay_bal", sc))),
+    ("balance_itt_per_client", "То же на клиента ячейки по ITT (все клиенты ячейки, метрика SC12)", "₽", FMT_RUB2,
+     lambda sc: "=%s*%s*%s/(%s*%s*%s)" % (A("pilot_active", sc), A("scen_share", sc), A("pay_bal", sc),
+                                         A("pilot_n", sc), A("test_share", sc), A("scen_share", sc))),
+    ("client_interest_3m", "Проценты клиентам ячейки на отложенном за 3 месяца, установившийся режим", "₽", FMT_RUB,
+     lambda sc: "=%s*%s*%s*%s*3/12" % (A("pilot_active", sc), A("scen_share", sc), A("pay_bal", sc),
+                                       A("sav_rate", sc))),
+    ("purchase_calcs_3m", "Расчётов «Планирую покупку» за 3 месяца", "шт.", FMT_INT,
+     lambda sc: "=%s*%s*%s/12*3" % (A("pilot_active", sc), A("scen_share", sc), A("p_purch", sc))),
+    ("credit_issues_3m", "Выдач карт и рассрочек из расчёта покупки за 3 месяца", "шт.", "0.0",
+     lambda sc: "=%s*%s*%s*3" % (A("pilot_active", sc), A("scen_share", sc), A("purch_pm", sc))),
+    ("cards_before_monet", "Карт из расчёта покупки до решения о монетизации (когорта SC15; вывод — от 50 карт)",
+     "шт.", "0.0",
+     lambda sc: "=SUMPRODUCT(%s,%s)*%s*%s" % (crange(sc, "act_scen_credit"), crange(sc, "pre_monet"),
+                                             A("purch_pm", sc), A("card_share", sc))),
+    ("cost_before_scale", "Затраты сценарного канала до начала раскатки (C7)", "млн ₽", FMT_MLN,
+     lambda sc: "=SUMPRODUCT(%s,%s)/1000000" % (crange(sc, "C7"), crange(sc, "pre_scale"))),
+    ("cost_pilot_phase", "из них с начала пилота до раскатки", "млн ₽", FMT_MLN,
+     lambda sc: "=SUMPRODUCT(%s,%s)/1000000" % (crange(sc, "C7"), crange(sc, "in_pilot"))),
+    ("rev_pilot_phase", "Доход сценарного канала с начала пилота до раскатки (R10–R14)", "млн ₽", "#,##0.00;[Red]-#,##0.00",
+     lambda sc: "=(SUMPRODUCT(%s,%s)+SUMPRODUCT(%s,%s))/1000000" % (crange(sc, "scen_net"), crange(sc, "in_pilot"),
+                                                                    crange(sc, "C7"), crange(sc, "in_pilot"))),
+]
+CELL_MLN = {"balance_cell", "cost_before_scale", "cost_pilot_phase", "rev_pilot_phase"}
+
+
 def write_pilot(ws):
+    b = "base"
     ws["A1"] = "Пилот: сколько стоит, что даёт и при какой конверсии проект окупается"
     ws["A1"].font = TITLE
-    ws["A2"] = ("Пилот — 12 недель на зарплатных клиентах банка-партнёра, тест и контроль поровну; затем 6 месяцев "
-                "наблюдения кредитной когорты до решения о монетизации. Денежные суммы — млн ₽.")
+    ws["A2"] = ("Пилот — 12 недель на зарплатных клиентах банка-партнёра, тест и контроль поровну; внутри теста — "
+                "ячейки «сценарии вкл» и «сценарии выкл» поровну. Затем 6 месяцев наблюдения кредитной когорты до "
+                "решения о монетизации. Денежные суммы — млн ₽, если не указано иное.")
     ws["A2"].alignment = WRAP
     ws.merge_cells("A2:F2")
-    ws.row_dimensions[2].height = 30
+    ws.row_dimensions[2].height = 44
     header_row(ws, 4, ["", "Показатель", "Ед.", P.SCEN_RU["pess"], P.SCEN_RU["base"], P.SCEN_RU["opt"]])
     rows = [
         ("clients", "Клиентов в пилоте (тест + контроль)", "чел.", FMT_INT, lambda sc: "=" + A("pilot_n", sc)),
@@ -935,6 +1216,8 @@ def write_pilot(ws):
         ("gate_month", "Месяц гейта: конец пилота и итоговый отчёт", "мес.", "0",
          lambda sc: "=%s+3" % A("m_pilot", sc)),
         ("m_scale", "Месяц начала раскатки", "мес.", "0", lambda sc: "=" + A("m_scale", sc)),
+        ("m_monet", "Месяц решения о монетизации: кредитные варианты для всех", "мес.", "0",
+         lambda sc: "=" + A("m_monet", sc)),
         ("cost_before_scale", "Затраты до начала раскатки (MVP, пилот, наблюдение)", "млн ₽", FMT_MLN,
          lambda sc: "=SUMPRODUCT(%s,%s)/1000000" % (crange(sc, "Ctot"), crange(sc, "pre_scale"))),
         ("cost_pilot_phase", "из них с начала пилота до раскатки", "млн ₽", FMT_MLN,
@@ -954,6 +1237,18 @@ def write_pilot(ws):
             setc(ws, "%s%d" % ("DEF"[i], r), fn(sc), fmt, ref="pilot.%s.%s" % (sc, key))
         r += 1
     r += 1
+    ws.cell(row=r, column=2, value="Ячейка «сценарии вкл»: 12 недель ≈ 3 месяца, разница «вкл − выкл»").font = Font(
+        bold=True, size=12)
+    r += 1
+    header_row(ws, r, ["", "Показатель", "Ед.", P.SCEN_RU["pess"], P.SCEN_RU["base"], P.SCEN_RU["opt"]])
+    r += 1
+    for key, name, unit, fmt, fn in PILOT_CELL:
+        ws.cell(row=r, column=2, value=name).alignment = WRAP
+        ws.cell(row=r, column=3, value=unit)
+        for i, sc in enumerate(P.SCEN):
+            setc(ws, "%s%d" % ("DEF"[i], r), fn(sc), fmt, ref="pilot_cell.%s.%s" % (sc, key))
+        r += 1
+    r += 1
     ws.cell(row=r, column=2, value="Безубыточность по конверсии (базовый сценарий)").font = Font(bold=True, size=12)
     r += 1
     be = [
@@ -964,27 +1259,65 @@ def write_pilot(ws):
         ("Доля активных среди подключивших для NPV за 3 года = 0", "=%s!%s" % (q(SH_SENS), SENS["active_share"]), FMT_PCT),
         ("Во сколько раз должна вырасти конверсия в кредит, чтобы кредит один окупил проект",
          "=%s!%s" % (q(SH_SENS), SENS["credit_mult"]), "0.0"),
+        ("Сценарий выплаты: перевод после карточки — гипотеза пилота (%s)" % _code("pay_conv"), "=" + A("pay_conv"),
+         FMT_PCT),
+        ("Перевод после карточки, при котором NPV сценарного канала за 3 года = 0",
+         "=%s!%s" % (q(SH_SENS), SENS["scen_conv"]), FMT_PCT),
+        ("Доля новых денег в остатках — допущение (%s)" % _code("pay_new"), "=" + A("pay_new"), FMT_PCT),
+        ("Доля новых денег, при которой остатки сценария выплаты окупаются сами (%s)" % _code("pay_be_new"),
+         "=%s!%s" % (q(SH_SENS), SENS["pay_be_new"]), FMT_PCT),
+        ("Доля новых денег, при которой NPV сценарного канала за 3 года = 0",
+         "=%s!%s" % (q(SH_SENS), SENS["scen_new"]), FMT_PCT),
+        ("Снижение оттока от сценариев, при котором NPV сценарного канала за 3 года = 0",
+         "=%s!%s" % (q(SH_SENS), SENS["scen_dchurn"]), "0.00%"),
     ]
     for name, f, fmt in be:
         ws.cell(row=r, column=2, value=name).alignment = WRAP
         setc(ws, "E%d" % r, f, fmt, font=BOLD)
         r += 1
     r += 1
+    ws.cell(row=r, column=2, value=("NPV сценарного канала за 3 года, млн ₽: доля новых денег (строки) × перевод после "
+                                    "карточки выплаты (столбцы), остальное — база")).font = Font(bold=True, size=12)
+    r += 1
+    hr = r
+    ws.cell(row=hr, column=2, value="Новые деньги \\ перевод").font = BOLD
+    for j, c in enumerate(M.GRID_PCONV):
+        cell = ws.cell(row=hr, column=3 + j, value=c)
+        cell.font = BOLD
+        cell.number_format = "0%"
+        cell.fill = HDR_FILL
+    for i, n_ in enumerate(M.GRID_NEW):
+        rr_ = hr + 1 + i
+        cell = ws.cell(row=rr_, column=2, value=n_)
+        cell.number_format = "0%"
+        cell.font = BOLD
+        for j in range(len(M.GRID_PCONV)):
+            mc = get_column_letter(3 + j)
+            f = "=(%s-%s+%s*($B%d*(%s-%s)-(%s-%s))*%s$%d/%s)/1000000" % (
+                cref(b, "scen_net", "E"), cref(b, "R10", "E"), k_pay(), rr_, A("ftp"), A("cur_rate"),
+                A("sav_rate"), A("cur_rate"), mc, hr, A("pay_conv"))
+            setc(ws, "%s%d" % (mc, rr_), f, FMT_MLN, ref="pilot_grid.%d.%d" % (i, j))
+    r = hr + len(M.GRID_NEW) + 2
     ws.cell(row=r, column=2, value="Что проверит пилот").font = Font(bold=True, size=12)
     r += 1
     header_row(ws, r, ["", "Драйвер модели", "Величины", "Метрики пилота", "", ""])
     r += 1
     for name, codes, metrics in PILOT_CHECKS:
         ws.cell(row=r, column=2, value=name).alignment = WRAP
-        ws.cell(row=r, column=3, value=codes)
+        ws.cell(row=r, column=3, value=codes).alignment = WRAP
         ws.cell(row=r, column=4, value=metrics).alignment = WRAP
         ws.merge_cells(start_row=r, start_column=4, end_row=r, end_column=6)
+        ws.row_dimensions[r].height = 44
         r += 1
     ws.column_dimensions["A"].width = 3
     ws.column_dimensions["B"].width = 58
     ws.column_dimensions["C"].width = 14
     for col in "DEF":
         ws.column_dimensions[col].width = 17
+
+
+def _codes(*keys):
+    return ", ".join(_code(k) for k in keys)
 
 
 PILOT_CHECKS = [
@@ -998,14 +1331,27 @@ PILOT_CHECKS = [
     ("Просрочка и обращения", "Э6, Э8, Э9", "V2 срывы и просрочки; B18 раннее взыскание и обращения"),
     ("Импорт выписки другого банка", "В1, В2", "I1 запросы выписки; I5 сквозная конверсия; I8 повторный импорт"),
     ("Ценность для клиента", "Ц2, Ц5", "V3 цена разрыва; V4 внешние займы; V5 отменённые подписки"),
+    ("Сценарий выплаты: остатки на накопительных счетах",
+     _codes("pay_cover", "pay_conv", "pay_share", "pay_hold", "pay_new"),
+     "SC1 показ карточки; SC6 (а) переводы; SC12 остатки на сберегательных продуктах «вкл − выкл»; SC13 возвраты на "
+     "карту; SC14 разрывы после перевода; доля новых денег — прирост всех остатков, включая карту, «вкл − выкл»"),
+    ("Расчёт покупки: кредитная карта и рассрочка",
+     _codes("p_purch", "p_credit_ok", "c_deeplink", "approve", "card_revolve", "card_cor"),
+     "SC2 расчёты; SC7 доступность кредитного варианта; SC5 переходы к условиям; SC6 (в) выдачи; SC15 погашение по "
+     "плану; SC16 просрочка; SC17 нагрузка; ΔП «вкл − выкл»; B2 по ячейкам (пара 19)"),
+    ("Скоринг по признакам календаря", _codes("scoring_red"),
+     "B6 покрытие признаками; B7 прирост качества модели при том же риске — ретро-тест риск-подразделения после пилота"),
+    ("Удержание от сценариев", _codes("dchurn_scen"),
+     "R2 по ячейкам «вкл − выкл» при раскатке с сохранённой ячейкой «выкл»; в пилоте — только направление"),
 ]
 
 
 def write_sources(ws):
     ws["A1"] = "Источники"
     ws["A1"].font = TITLE
-    ws["A2"] = "Все ссылки открыты и проверены %s." % P.CHECKED
-    header_row(ws, 4, ["№", "Источник", "Сайт (ссылка)", "Где используется"])
+    ws["A2"] = ("Все ссылки открыты и проверены; дата — в столбце «Проверено»: %s или %s (источники сценарного "
+                "канала и решение о ключевой ставке)." % (P.CHECKED, P.CHECKED_NEW))
+    header_row(ws, 4, ["№", "Источник", "Сайт (ссылка)", "Где используется", "Проверено"])
     r = 5
     for i, (key, (title, url)) in enumerate(P.SRC.items(), 1):
         used = ", ".join([p["code"] for p in P.P if p["src"] == key] + P.SRC_EXTRA.get(key, []))
@@ -1015,11 +1361,13 @@ def write_sources(ws):
         c.hyperlink = url
         c.font = Font(color="1F4E9E", underline="single")
         ws.cell(row=r, column=4, value=used)
+        ws.cell(row=r, column=5, value=P.checked(key))
         r += 1
     ws.column_dimensions["A"].width = 4
     ws.column_dimensions["B"].width = 70
     ws.column_dimensions["C"].width = 22
     ws.column_dimensions["D"].width = 22
+    ws.column_dimensions["E"].width = 12
 
 
 def write_readme(ws):
@@ -1028,8 +1376,9 @@ def write_readme(ws):
     lines = [
         "Взгляд банка, в приложении которого работает календарь. База — банк из топ-10: 27 млн MAU, 36 % из них — зарплатные клиенты (оценка рынка, сценарий 2). Банк-лидер — только оценка масштаба.",
         "Месяц 1 — январь 2027. P&L, ROI и NPV — за 3 года (2027–2029); срок окупаемости ищем на 60 месяцах, годы 4–5 — продление тех же допущений. Все суммы — до налога на прибыль, без остаточной стоимости.",
-        "Доход и экономия — инкрементальный эффект: тест против контроля, за вычетом фондирования, стоимости риска и каннибализации. Кредит — только при прогнозе нехватки или крупного платежа, рядом с бесплатной альтернативой; данные импортированных выписок в кредитные решения без отдельного согласия не попадают.",
-        "Листы: «Допущения» — все входные величины со статусом и источником (синие можно менять); «Юнит-экономика» — на активного пользователя в год; «Сценарии»; «P&L 3 года»; «ROI и окупаемость»; «Чувствительность» — торнадо, точки безубыточности, сетка NPV; «Пилот»; «Источники»; «Расчёт — …» — помесячные формулы.",
+        "Доход и экономия — инкрементальный эффект: тест против контроля, за вычетом фондирования, стоимости риска и каннибализации. Кредит — только при прогнозе нехватки или крупного платежа, рядом с бесплатной альтернативой; данные импортированных выписок в кредитные решения без отдельного согласия не попадают и кредитное предложение не увеличивают (правило И-4).",
+        "Сценарии «что будет, если…» — канал продуктов банка: доход R10–R14 и затраты C7 — разница ячеек «сценарии вкл» − «сценарии выкл»; остальные драйверы — эффект календаря без сценариев. Блок «Было → стало» на листе «ROI и окупаемость» сравнивает версию 22.11.2026, модель без сценарного канала и модель со сценарным каналом.",
+        "Листы: «Допущения» — все входные величины со статусом и источником (синие можно менять); «Юнит-экономика» — на активного пользователя в год; «Сценарии»; «P&L 3 года»; «ROI и окупаемость»; «Чувствительность» — торнадо, точки безубыточности, сетка NPV; «Пилот» — в том числе ячейка сценариев; «Источники»; «Расчёт — …» — помесячные формулы.",
         "Пересчёт: книга считается формулами при открытии. Числа сверены с независимым пересчётом кода модели, с JSON и с текстом отчёта.",
     ]
     r = 3
@@ -1047,6 +1396,8 @@ def write_readme(ws):
         ("Срок окупаемости, месяц", "=%s!E%d" % (q(SH_SCEN), SCEN_ROWS["payback_month"]), "0"),
         ("Потери, если остановиться на гейте пилота, млн ₽", "=%s!E%d" % (q(SH_SCEN), SCEN_ROWS["loss_stop_gate_mln_rub"]), FMT_MLN),
         ("Подключение, при котором NPV за 3 года = 0", "=%s!%s" % (q(SH_SENS), SENS["conn_share"]), FMT_PCT),
+        ("Вклад сценарного канала в NPV за 3 года, млн ₽", "=%s!E%d" % (q(SH_SCEN), SCEN_ROWS["scen_npv_3y_mln_rub"]), FMT_MLN),
+        ("NPV за 3 года в версии 22.11.2026, млн ₽", "=" + REFS["before_after.v1.npv"], FMT_MLN),
         ("NPV за 3 года у банка-лидера, млн ₽", "=%s!G8" % q(SH_ROI), FMT_MLN),
     ]
     for name, f, fmt in key:
@@ -1062,13 +1413,21 @@ def write_readme(ws):
 
 
 SCEN_ROWS = {}
+SCEN_INPUTS = [("conn_share", FMT_PCT), ("active_share", FMT_PCT), ("m_scale", "0"), ("ramp", "0"),
+               ("dchurn", "0.0%"), ("client_margin", FMT_RUB), ("uplift_cal", "0.0%"), ("uplift_mcc", "0.0%"),
+               ("loss_red", "0.0%"), ("cannib", "0.00"), ("salary", FMT_RUB),
+               ("pay_conv", "0%"), ("pay_new", "0%"), ("sav_rate", "0.00%"), ("dchurn_scen", "0.00%"),
+               ("card_revolve", "0%"), ("scoring_red", "0%")]
+SCEN_OUTS = ["act_y3", "revenue_3y_mln_rub", "costs_3y_mln_rub", "profit_3y_mln_rub", "roi_3y",
+             "npv_3y_mln_rub", "payback_month", "npv_5y_mln_rub", "peak_funding_mln_rub",
+             "loss_stop_gate_mln_rub", "scen_npv_3y_mln_rub", "scen_npv_5y_mln_rub", "npv_noscen_3y_mln_rub",
+             "npv_v1_3y_mln_rub", "scen_issues_y3", "scen_transfers_y3", "scen_balance_end_y3_mln_rub"]
 
 
 def scen_layout():
-    r = 6 + 11 + 1 + 1
-    for key in ["act_y3", "revenue_3y_mln_rub", "costs_3y_mln_rub", "profit_3y_mln_rub", "roi_3y",
-                "npv_3y_mln_rub", "payback_month", "npv_5y_mln_rub", "peak_funding_mln_rub",
-                "loss_stop_gate_mln_rub"]:
+    # Номера строк листа «Сценарии» (совпадают с write_scenarios).
+    r = 6 + len(SCEN_INPUTS) + 1 + 1
+    for key in SCEN_OUTS:
         SCEN_ROWS[key] = r
         r += 1
 
@@ -1133,13 +1492,23 @@ def mln(x):
     return None if x is None else x / 1e6
 
 
-def build_data(res, sens_rows, be, grid3, grid5, lead):
+BA_JSON = {"npv": "npv_3y_mln_rub", "roi": "roi_3y", "payback": "payback_month", "npv_5y": "npv_5y_mln_rub",
+           "loss_stop_gate": "loss_if_stopped_at_gate_mln_rub", "be_conn": "break_even_connection_share_3y",
+           "leader_npv": "leader_npv_3y_mln_rub", "unit_profit": "unit_profit_2029_rub"}
+BA_MONEY = {"npv", "npv_5y", "loss_stop_gate", "leader_npv"}
+CELL_JSON = {k: (k + "_mln_rub" if k in CELL_MLN else k) for k, *_ in PILOT_CELL}
+UE_SCEN_KEYS = [k for k, *_ in UE_SCEN]
+
+
+def build_data(res, sens_rows, be, grid3, grid5, lead, ba, grid_sc):
     data = {
         "meta": {
             "title": "Финансовая модель Финкалендаря",
             "version": "MVP v3, ноябрь 2026",
+            "previous_version": "22.11.2026",
             "author": "команда проекта",
             "checked": P.CHECKED,
+            "checked_new": P.CHECKED_NEW,
             "perspective": "банк, в приложении которого работает календарь",
             "base_bank": "банк из топ-10: 27 млн MAU, 36 % — зарплатные клиенты (оценка рынка, сценарий 2)",
             "currency": "RUB",
@@ -1152,6 +1521,7 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
             "report": "finmodel.md",
         },
         "summary": {},
+        "before_after": {},
         "scenarios": {},
         "sensitivity": {},
         "leader_scale": {},
@@ -1163,11 +1533,12 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
     for sc in P.SCEN:
         r = res[sc]
         yrs = r["years"]
+        d = r["d"]
+        sc_ = r["scen"]
+        cell = r["pilot"]["cell"]
         ent = {
             "name": P.SCEN_RU[sc],
-            "key_inputs": {k: P.inputs(sc)[k] for k in ["conn_share", "active_share", "m_scale", "ramp", "dchurn",
-                                                         "client_margin", "uplift_cal", "uplift_mcc", "loss_red",
-                                                         "cannib", "salary"]},
+            "key_inputs": {k: P.inputs(sc)[k] for k, _ in SCEN_INPUTS},
             "revenue_by_year_mln_rub": {M.REV_KEYS[k]: [mln(x) for x in yrs[k][:3]] for k in M.REV},
             "revenue_total_by_year_mln_rub": [mln(x) for x in yrs["Rtot"][:3]],
             "costs_by_year_mln_rub": {M.COST_KEYS[k]: [mln(x) for x in yrs[k][:3]] for k in M.COST},
@@ -1198,6 +1569,7 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
                 "contribution": r["ue"]["contrib"],
                 "fixed_costs": r["ue"]["fixed"],
                 "profit": r["ue"]["profit"],
+                "scenario_channel_net": r["ue"]["scen_net"],
                 "break_even_active_users": r["ue"]["be_active"],
                 "break_even_connection_share": r["ue"]["be_conn"],
             },
@@ -1206,8 +1578,35 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
                 "interest_on_savings_goals": r["cv"]["goal_interest"],
                 "cancelled_subscriptions": r["cv"]["subs"],
                 "interest_paid_on_bridge_and_installment": r["cv"]["credit_paid"],
+                "interest_on_payday_savings": r["cv"]["payday_interest"],
+                "interest_paid_on_purchase_credit": r["cv"]["scen_credit_paid"],
                 "net": r["cv"]["net"],
                 "total_2029_mln_rub": mln(r["cv"]["total_y3"]),
+            },
+            "scenario_channel": {
+                "npv_3y_mln_rub": mln(sc_["npv"]),
+                "npv_5y_mln_rub": mln(sc_["npv_5y"]),
+                "npv_3y_by_driver_mln_rub": dict(
+                    [(M.REV_KEYS[k], mln(sc_["by"][k])) for k in M.SCEN_REV]
+                    + [(M.COST_KEYS["C7"], mln(sc_["by"]["C7"]))]),
+                "net_by_year_mln_rub": [mln(x) for x in sc_["years"]["scen_net"]],
+                "revenue_3y_mln_rub": mln(sc_["rev_3y"]),
+                "costs_3y_mln_rub": mln(sc_["cost_3y"]),
+                "credit_issues_2029": sc_["issues_y3"],
+                "payday_transfers_2029": sc_["transfers_y3"],
+                "balance_end_2029_mln_rub": mln(sc_["balance_end_y3"]),
+                "npv_without_channel_3y_mln_rub": mln(r["npv_by"]["profit_noscen"]),
+                "npv_previous_version_3y_mln_rub": mln(r["npv_by"]["profit_v1"]),
+                "unit": {
+                    "scen_net": r["ue"]["scen_net"],
+                    "pay_bal": d["pay_bal"],
+                    "pay_margin": d["pay_margin"],
+                    "pay_be_new": d["pay_be_new"],
+                    "issues_per_1000": d["purch_pm"] * 12 * 1000,
+                    "card_margin": d["card_margin"],
+                    "inst_s_margin": d["inst_s_margin"],
+                    "scen_el": d["scen_el"],
+                },
             },
             "pilot": {
                 "clients": r["pilot"]["clients"],
@@ -1218,11 +1617,13 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
                 "start_month": r["pilot"]["m_pilot"],
                 "gate_month": r["pilot"]["gate_month"],
                 "scale_start_month": r["pilot"]["m_scale"],
+                "monetization_month": r["pilot"]["m_monet"],
                 "costs_before_scale_mln_rub": mln(r["pilot"]["cost_before_scale"]),
                 "costs_pilot_to_scale_mln_rub": mln(r["pilot"]["cost_pilot_phase"]),
                 "revenue_pilot_to_scale_mln_rub": mln(r["pilot"]["rev_pilot_phase"]),
                 "loss_if_stopped_at_gate_mln_rub": mln(r["pilot"]["loss_stop_gate"]),
                 "loss_if_not_scaled_after_cohort_mln_rub": mln(r["pilot"]["loss_stop_decision"]),
+                "scenario_cell": {CELL_JSON[k]: (mln(cell[k]) if k in CELL_MLN else cell[k]) for k in CELL_JSON},
             },
         }
         data["scenarios"][sc] = ent
@@ -1242,7 +1643,29 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
         "leader_payback_month": lead["payback"],
         "unit_profit_2029_rub_per_active_user": b["unit_economics_2029_rub_per_active_user"]["profit"],
         "credit_conversion_multiplier_to_pay_back_alone": be["credit_mult"],
+        "scenario_channel_npv_3y_mln_rub": b["scenario_channel"]["npv_3y_mln_rub"],
+        "scenario_channel_npv_3y_mln_rub_pess_opt": [S_["scenario_channel"]["npv_3y_mln_rub"]
+                                                     for S_ in (data["scenarios"]["pess"], data["scenarios"]["opt"])],
+        "npv_without_scenarios_3y_mln_rub": b["scenario_channel"]["npv_without_channel_3y_mln_rub"],
+        "npv_previous_version_3y_mln_rub": mln(ba["v1"]["npv"]),
+        "payday_break_even_new_money_share": be["pay_be_new"],
+        "scenario_channel_break_even_new_money_share": be["scen_new"],
     }
+    data["before_after"] = {
+        "labels": {k: name for k, name in BA_COLS},
+        "rows": {k: name for k, name, *_ in BA_ROWS},
+    }
+    for col, _ in BA_COLS:
+        data["before_after"][col] = {BA_JSON[k]: (mln(ba[col][k]) if k in BA_MONEY else ba[col][k])
+                                     for k, *_ in BA_ROWS}
+    data["before_after"]["delta_labels"] = {k: name for k, name, _, _ in BA_DELTAS}
+    pairs = {"delta_i4": ("noscen", "v1"), "delta_scen": ("now", "noscen"), "delta": ("now", "v1")}
+    for dkey, (c1, c0) in pairs.items():
+        delta = {}
+        for k, *_ in BA_ROWS:
+            a_, b_ = data["before_after"][c0][BA_JSON[k]], data["before_after"][c1][BA_JSON[k]]
+            delta[BA_JSON[k]] = None if a_ is None or b_ is None else b_ - a_
+        data["before_after"][dkey] = delta
     data["sensitivity"] = {
         "base_npv_3y_mln_rub": b["npv_3y_mln_rub"],
         "tornado": [{
@@ -1262,17 +1685,25 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
             "churn_reduction_pp_npv3_zero": be["dchurn"],
             "credit_conversion_multiplier_npv3_zero": be["credit_mult"],
             "connection_share_annual_break_even_2029": be["be_conn_y3"],
+            "payday_new_money_share_break_even": be["pay_be_new"],
+            "scenario_channel_new_money_share_npv3_zero": be["scen_new"],
+            "scenario_channel_payday_conversion_npv3_zero": be["scen_conv"],
+            "scenario_channel_churn_reduction_pp_npv3_zero": be["scen_dchurn"],
         },
         "stress_npv_3y_mln_rub": {
             "without_retention": mln(be["npv_no_retention"]),
             "without_interchange": mln(be["npv_no_interchange"]),
             "without_credit_card_loss_savings": mln(be["npv_no_loss_savings"]),
+            "without_scenario_channel": mln(be["npv_no_scenarios"]),
+            "without_scenario_retention": mln(be["npv_no_scen_retention"]),
             "direct_drivers_only": mln(be["npv_direct_only"]),
         },
         "grid_npv_3y_mln_rub": {"connection_share": M.GRID_CONN, "effect_multiplier": M.GRID_MULT,
                                 "values": [[mln(x) for x in row] for row in grid3]},
         "grid_npv_5y_mln_rub": {"connection_share": M.GRID_CONN, "effect_multiplier": M.GRID_MULT,
                                 "values": [[mln(x) for x in row] for row in grid5]},
+        "grid_scenario_channel_npv_3y_mln_rub": {"new_money_share": M.GRID_NEW, "payday_conversion": M.GRID_PCONV,
+                                                 "values": [[mln(x) for x in row] for row in grid_sc]},
     }
     data["leader_scale"] = {
         "note": "базовые допущения у банка-лидера (84,4 млн MAU, оценка рынка, сценарий 1) — только оценка масштаба",
@@ -1285,6 +1716,7 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
         "payback_label": payback_label(lead["payback"]),
         "profit_3y_mln_rub": mln(lead["profit_3y"]),
         "peak_funding_mln_rub": mln(lead["peak"]),
+        "scenario_channel_npv_3y_mln_rub": mln(lead["scen_npv"]),
     }
     for p in P.P:
         data["assumptions"].append({
@@ -1298,14 +1730,16 @@ def build_data(res, sens_rows, be, grid3, grid5, lead):
             "basis": "источник" if p["status"].startswith("источник") else (
                 "расчёт" if p["status"] == "расчёт" else "допущение"),
             "source": p["source"],
+            "src": p["src"],
             "url": p["url"] or None,
+            "checked": P.checked(p["src"]) if p["src"] else None,
             "pilot_check": p["check"] or None,
             "excel_format": p["fmt"],
         })
     for key, (title, url) in P.SRC.items():
         used = [p["code"] for p in P.P if p["src"] == key] + P.SRC_EXTRA.get(key, [])
-        data["sources"].append({"key": key, "title": title, "url": url, "checked": P.CHECKED, "used_in": used})
-    data["pilot_checks"] = [{"driver": d, "codes": c, "metrics": m} for d, c, m in PILOT_CHECKS]
+        data["sources"].append({"key": key, "title": title, "url": url, "checked": P.checked(key), "used_in": used})
+    data["pilot_checks"] = [{"driver": d_, "codes": c, "metrics": m} for d_, c, m in PILOT_CHECKS]
     return data
 
 
@@ -1316,7 +1750,10 @@ def payback_label(m):
 
 
 NOT_INCLUDED = [
-    "Скоринг по данным импортированных выписок: без отдельного согласия клиента они не влияют на кредитные решения (правило продукта).",
+    "Скоринг по данным импортированных выписок: без отдельного согласия клиента они не влияют на кредитные решения (правило продукта); выписка может только уменьшить или убрать кредитное предложение (правило И-4).",
+    "Скоринг по признакам календаря для всего кредитного портфеля банка и рост одобрений при том же риске: в модели — только снижение ожидаемых потерь по новым кредитам календаря и сценариев (Д34), в базе — ноль до ретро-теста риск-подразделения.",
+    "Дальнейшая жизнь кредитной карты из расчёта покупки: траты после первой покупки, повторное использование лимита и проценты сверх плана погашения. Траты по карте банка уже входят в R5, а доход от неплановой задолженности — сигнал к пересмотру условий, а не цель сценария.",
+    "Изменение карточных трат из-за сценария выплаты: если клиент откладывает деньги, которые иначе сразу потратил бы картой, интерчейндж банка немного снижается. Пилот увидит это в обороте B17 по ячейкам «вкл − выкл»; в модели не учтено.",
     "Новые клиенты, которые подключат календарь через импорт выписки своего зарплатного банка: по оценке рынка +0,2 млн человек у банка из топ-10 — отдельный сценарий, не база.",
     "Рост подключения после первого года раскатки (ориентир сверху — 43 % зарплатных MAU): в модели подключение остаётся на уровне первого года.",
     "Перевод зарплаты в банк по итогам импорта выписки и дальнейшее использование подключённых лимитов.",
@@ -1341,7 +1778,14 @@ def fill_refs(data):
                    "roi_3y": e["roi_3y"], "npv_3y_mln_rub": e["npv_3y_mln_rub"],
                    "payback_month": e["payback_month"], "npv_5y_mln_rub": e["npv_5y_mln_rub"],
                    "peak_funding_mln_rub": e["peak_funding_mln_rub"],
-                   "loss_stop_gate_mln_rub": e["pilot"]["loss_if_stopped_at_gate_mln_rub"]}[key]
+                   "loss_stop_gate_mln_rub": e["pilot"]["loss_if_stopped_at_gate_mln_rub"],
+                   "scen_npv_3y_mln_rub": e["scenario_channel"]["npv_3y_mln_rub"],
+                   "scen_npv_5y_mln_rub": e["scenario_channel"]["npv_5y_mln_rub"],
+                   "npv_noscen_3y_mln_rub": e["scenario_channel"]["npv_without_channel_3y_mln_rub"],
+                   "npv_v1_3y_mln_rub": e["scenario_channel"]["npv_previous_version_3y_mln_rub"],
+                   "scen_issues_y3": e["scenario_channel"]["credit_issues_2029"],
+                   "scen_transfers_y3": e["scenario_channel"]["payday_transfers_2029"],
+                   "scen_balance_end_y3_mln_rub": e["scenario_channel"]["balance_end_2029_mln_rub"]}[key]
         elif parts[0] == "roi":
             sc, key = parts[1], parts[2]
             e = S[sc]
@@ -1355,6 +1799,11 @@ def fill_refs(data):
                    "peak_funding_mln_rub": L["peak_funding_mln_rub"]}[parts[1]]
         elif parts[0] == "meta":
             val = data["meta"]["discount_rate"]
+        elif parts[0] == "before_after":
+            col, key = parts[1], parts[2]
+            val = data["before_after"][col][BA_JSON[key]]
+            if col.startswith("delta") and val is None:
+                val = "—"
         elif parts[0] == "pl":
             sc, key, y = parts[1], parts[2], parts[3]
             e = S[sc]
@@ -1370,6 +1819,9 @@ def fill_refs(data):
                 arr, ext = e["costs_total_by_year_mln_rub"], e["extension_2030_2031"]["costs_total_mln_rub"]
             elif key == "profit":
                 arr, ext = e["profit_by_year_mln_rub"], e["extension_2030_2031"]["profit_mln_rub"]
+            elif key == "scen_net":
+                nb = e["scenario_channel"]["net_by_year_mln_rub"]
+                arr, ext = nb[:3], nb[3:]
             elif key == "cum":
                 arr, ext = (e["cumulative_cash_flow_end_of_year_mln_rub"],
                             e["extension_2030_2031"]["cumulative_cash_flow_end_of_year_mln_rub"])
@@ -1394,11 +1846,16 @@ def fill_refs(data):
                 val = {"act": u["active_users_avg"], "Rtot": u["revenue_total"], "Vtot": u["variable_costs"],
                        "contrib": u["contribution"], "fixed": u["fixed_costs"], "profit": u["profit"],
                        "be_active": u["break_even_active_users"], "be_conn": u["break_even_connection_share"]}[key]
+        elif parts[0] == "ue_scen":
+            sc, key = parts[1], parts[2]
+            val = S[sc]["scenario_channel"]["unit"][key]
         elif parts[0] == "cv":
             sc, key = parts[1], parts[2]
             c = S[sc]["client_value_rub_per_active_user_year"]
             val = {"mfo": c["avoided_mfo_loans"], "goal_interest": c["interest_on_savings_goals"],
                    "subs": c["cancelled_subscriptions"], "credit_paid": c["interest_paid_on_bridge_and_installment"],
+                   "payday_interest": c["interest_on_payday_savings"],
+                   "scen_credit_paid": c["interest_paid_on_purchase_credit"],
                    "net": c["net"], "total_y3_mln_rub": c["total_2029_mln_rub"]}[key]
         elif parts[0] == "sensitivity":
             sn = data["sensitivity"]
@@ -1415,11 +1872,17 @@ def fill_refs(data):
                        "effect_per_active": bk["effect_per_active_user_2029_rub_npv3_zero"],
                        "active_share": bk["active_share_npv3_zero"], "dchurn": bk["churn_reduction_pp_npv3_zero"],
                        "credit_mult": bk["credit_conversion_multiplier_npv3_zero"],
-                       "be_conn_y3": bk["connection_share_annual_break_even_2029"]}[parts[2]]
+                       "be_conn_y3": bk["connection_share_annual_break_even_2029"],
+                       "pay_be_new": bk["payday_new_money_share_break_even"],
+                       "scen_new": bk["scenario_channel_new_money_share_npv3_zero"],
+                       "scen_conv": bk["scenario_channel_payday_conversion_npv3_zero"],
+                       "scen_dchurn": bk["scenario_channel_churn_reduction_pp_npv3_zero"]}[parts[2]]
             elif parts[1] == "stress":
                 st = sn["stress_npv_3y_mln_rub"]
                 val = {"npv_no_retention": st["without_retention"], "npv_no_interchange": st["without_interchange"],
                        "npv_no_loss_savings": st["without_credit_card_loss_savings"],
+                       "npv_no_scenarios": st["without_scenario_channel"],
+                       "npv_no_scen_retention": st["without_scenario_retention"],
                        "npv_direct_only": st["direct_drivers_only"]}[parts[2]]
             elif parts[1].startswith("grid"):
                 g = sn["grid_npv_5y_mln_rub"] if parts[1] == "grid_5y" else sn["grid_npv_3y_mln_rub"]
@@ -1430,11 +1893,19 @@ def fill_refs(data):
             val = {"clients": pl["clients"], "test": pl["test_group"], "test_conn": pl["test_connected"],
                    "test_active": pl["test_active"], "pilot_frac": pl["test_share_of_salary_mau"],
                    "m_pilot": pl["start_month"], "gate_month": pl["gate_month"], "m_scale": pl["scale_start_month"],
+                   "m_monet": pl["monetization_month"],
                    "cost_before_scale": pl["costs_before_scale_mln_rub"],
                    "cost_pilot_phase": pl["costs_pilot_to_scale_mln_rub"],
                    "rev_pilot_phase": pl["revenue_pilot_to_scale_mln_rub"],
                    "loss_stop_gate": pl["loss_if_stopped_at_gate_mln_rub"],
                    "loss_stop_decision": pl["loss_if_not_scaled_after_cohort_mln_rub"]}[key]
+        elif parts[0] == "pilot_cell":
+            sc, key = parts[1], parts[2]
+            val = S[sc]["pilot"]["scenario_cell"][CELL_JSON[key]]
+        elif parts[0] == "pilot_grid":
+            val = data["sensitivity"]["grid_scenario_channel_npv_3y_mln_rub"]["values"][int(parts[1])][int(parts[2])]
+        else:
+            raise KeyError(path)
         if val == "skip":
             continue
         out[path] = {"cell": addr, "value": val}
@@ -1454,6 +1925,8 @@ def build():
     grid3 = M.grid(vb)
     grid5 = M.grid(vb, "npv_5y")
     lead = M.leader(vb)
+    ba = M.before_after(vb)
+    grid_sc = M.grid_scen(vb)
 
     wb = Workbook()
     ws_readme = wb.active
@@ -1491,7 +1964,7 @@ def build():
         raise SystemExit("ошибки в формулах: %r" % errors[:10])
     n = inject_cached_values(XLSX, values)
 
-    data = build_data(res, sens_rows, be, grid3, grid5, lead)
+    data = build_data(res, sens_rows, be, grid3, grid5, lead, ba, grid_sc)
     data["xlsx_refs"] = fill_refs(data)
     with open(JSON_PATH, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)

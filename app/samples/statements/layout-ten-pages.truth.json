@@ -1,0 +1,3234 @@
+{
+ "file": "layout-ten-pages.pdf",
+ "title": "Десять страниц: дата и время в одной ячейке, сумма со знаком, остаток, «Итого по странице» внизу каждой страницы",
+ "today": "2026-10-11",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-07-01",
+  "periodTo": "2026-09-30",
+  "accountMask": "••7208",
+  "openingBalance": 18340.25,
+  "closingBalance": -1758.71
+ },
+ "totals": {
+  "totalsMatch": true,
+  "balanceChain": true,
+  "income": 240900,
+  "expense": 260998.96
+ },
+ "operations": [
+  {
+   "date": "2026-07-01",
+   "amount": -30000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-07-01",
+   "amount": -427.13,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-01",
+   "amount": -317.65,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-01",
+   "amount": -110.76,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-01",
+   "amount": -150.53,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-01",
+   "amount": -478.64,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-02",
+   "amount": -324.12,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-02",
+   "amount": -435.81,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-02",
+   "amount": -410.27,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-02",
+   "amount": -324.01,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-02",
+   "amount": -364.81,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-03",
+   "amount": -413.12,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-03",
+   "amount": -317.62,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-03",
+   "amount": -163.49,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-03",
+   "amount": -478.86,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-04",
+   "amount": -100.93,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-04",
+   "amount": -208.06,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-04",
+   "amount": -502.66,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-04",
+   "amount": -442.87,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-04",
+   "amount": -378.66,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-05",
+   "amount": -543.29,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-05",
+   "amount": 54800,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Волна»"
+  },
+  {
+   "date": "2026-07-05",
+   "amount": -210.51,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-05",
+   "amount": -236.63,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-05",
+   "amount": -113.62,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-05",
+   "amount": -476.91,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-06",
+   "amount": -497.52,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-06",
+   "amount": -157.94,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-06",
+   "amount": -92.65,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-06",
+   "amount": -5000,
+   "type": "cash",
+   "category": "cash",
+   "counterparty": "Снятие наличных"
+  },
+  {
+   "date": "2026-07-06",
+   "amount": -427.82,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-07",
+   "amount": -509.0,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-07",
+   "amount": -286.46,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-07",
+   "amount": -530.97,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-07",
+   "amount": -548.1,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-07",
+   "amount": -125.71,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-08",
+   "amount": -218.82,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-08",
+   "amount": -112.88,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-08",
+   "amount": -70.0,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-08",
+   "amount": -346.53,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-09",
+   "amount": -416.37,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-09",
+   "amount": -374.66,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-09",
+   "amount": -195.73,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-09",
+   "amount": -87.1,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-09",
+   "amount": -464.26,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-10",
+   "amount": -600,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "Оплата услуг связи"
+  },
+  {
+   "date": "2026-07-10",
+   "amount": -433.75,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-10",
+   "amount": -132.69,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-10",
+   "amount": -199.91,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-10",
+   "amount": -308.69,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-10",
+   "amount": -380.19,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-11",
+   "amount": -341.33,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-11",
+   "amount": -139.4,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-11",
+   "amount": -513.25,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-11",
+   "amount": -468.08,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-12",
+   "amount": -299,
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр «Экран»"
+  },
+  {
+   "date": "2026-07-12",
+   "amount": -514.25,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-12",
+   "amount": -413.4,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-12",
+   "amount": -400.77,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-12",
+   "amount": -450.09,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-12",
+   "amount": -266.05,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-13",
+   "amount": -488.42,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-13",
+   "amount": -300.13,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-13",
+   "amount": -403.68,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-13",
+   "amount": -305.4,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-14",
+   "amount": -395.91,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-14",
+   "amount": -242.31,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-14",
+   "amount": -228.77,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-14",
+   "amount": -295.35,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-14",
+   "amount": -530.96,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-15",
+   "amount": -548.98,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-15",
+   "amount": -293.52,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-15",
+   "amount": -290.17,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-15",
+   "amount": -309.64,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-15",
+   "amount": -394.24,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-16",
+   "amount": -540.54,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-16",
+   "amount": -267.1,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-16",
+   "amount": -464.46,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-16",
+   "amount": -148.77,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-17",
+   "amount": -330.84,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-17",
+   "amount": -527.31,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-17",
+   "amount": -450.32,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-17",
+   "amount": -106.3,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-17",
+   "amount": -481.15,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-18",
+   "amount": -135.42,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-18",
+   "amount": -458.4,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-18",
+   "amount": -440.89,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-18",
+   "amount": -162.48,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-18",
+   "amount": -5840.15,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЖКУ ЕИРЦ лицевой счёт"
+  },
+  {
+   "date": "2026-07-19",
+   "amount": -389.44,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-19",
+   "amount": -137.06,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-19",
+   "amount": -199.97,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-19",
+   "amount": -225.09,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-19",
+   "amount": -144.65,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-20",
+   "amount": 25000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Волна»"
+  },
+  {
+   "date": "2026-07-20",
+   "amount": -80.45,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-20",
+   "amount": -162.73,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-20",
+   "amount": -415.15,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-20",
+   "amount": -457.89,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-20",
+   "amount": -470.53,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-21",
+   "amount": -132.36,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-21",
+   "amount": -539.22,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-21",
+   "amount": -536.5,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-21",
+   "amount": -194.06,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-22",
+   "amount": -500.65,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-22",
+   "amount": -255.42,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-22",
+   "amount": -185.34,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-22",
+   "amount": -214.54,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-22",
+   "amount": -507.41,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-23",
+   "amount": -456.6,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-23",
+   "amount": -338.5,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-23",
+   "amount": -162.48,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-23",
+   "amount": -193.62,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-23",
+   "amount": -2000,
+   "type": "cash",
+   "category": "cash",
+   "counterparty": "Снятие наличных"
+  },
+  {
+   "date": "2026-07-24",
+   "amount": -496.4,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-24",
+   "amount": -183.02,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-24",
+   "amount": -466.06,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-24",
+   "amount": -271.48,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-24",
+   "amount": -547.65,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-25",
+   "amount": -242.87,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-25",
+   "amount": -428.52,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-25",
+   "amount": -527.58,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-25",
+   "amount": -481.53,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-25",
+   "amount": -510.63,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-26",
+   "amount": -503.14,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-26",
+   "amount": -354.94,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-26",
+   "amount": -316.34,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-26",
+   "amount": -125.96,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-27",
+   "amount": -324.15,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-27",
+   "amount": -264.84,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-27",
+   "amount": -420.5,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-27",
+   "amount": -291.44,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-27",
+   "amount": -501.08,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-28",
+   "amount": -240.13,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-28",
+   "amount": -446.27,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-07-28",
+   "amount": -87.52,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-07-28",
+   "amount": -496.49,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-07-28",
+   "amount": -120.01,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-29",
+   "amount": -519.79,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-07-29",
+   "amount": -544.2,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-07-29",
+   "amount": -445.0,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-07-29",
+   "amount": -516.27,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-07-30",
+   "amount": -329.19,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-07-30",
+   "amount": -359.46,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-07-30",
+   "amount": -311.18,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-07-30",
+   "amount": -342.89,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-07-30",
+   "amount": -475.01,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-07-31",
+   "amount": -480.93,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-07-31",
+   "amount": -532.81,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-07-31",
+   "amount": -326.78,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-07-31",
+   "amount": -130.64,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-01",
+   "amount": -30000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-08-01",
+   "amount": -523.81,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-01",
+   "amount": -539.44,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-01",
+   "amount": -192.07,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-01",
+   "amount": -346.65,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-01",
+   "amount": -224.7,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-02",
+   "amount": -483.7,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-02",
+   "amount": -537.04,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-02",
+   "amount": -217.2,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-02",
+   "amount": -363.15,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-02",
+   "amount": -166.39,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-03",
+   "amount": -322.56,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-03",
+   "amount": -133.33,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-03",
+   "amount": -467.76,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-03",
+   "amount": -375.5,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-04",
+   "amount": -544.33,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-04",
+   "amount": -474.45,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-04",
+   "amount": -197.56,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-04",
+   "amount": -180.24,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-04",
+   "amount": -110.98,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": -258.05,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": 54800,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Волна»"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": -436.89,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": -181.45,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-05",
+   "amount": -241.28,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-06",
+   "amount": -498.65,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-06",
+   "amount": -482.79,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-06",
+   "amount": -272.09,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-06",
+   "amount": -148.25,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-06",
+   "amount": -253.55,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-07",
+   "amount": -524.71,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-07",
+   "amount": -478.35,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-07",
+   "amount": -82.8,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-07",
+   "amount": -514.68,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-07",
+   "amount": -477.54,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-08",
+   "amount": -279.41,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-08",
+   "amount": -367.21,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-08",
+   "amount": -425.72,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-08",
+   "amount": -525.92,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-09",
+   "amount": -447.02,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-09",
+   "amount": -537.9,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-09",
+   "amount": -467.3,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-09",
+   "amount": -155.1,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-09",
+   "amount": -285.86,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-10",
+   "amount": -600,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "Оплата услуг связи"
+  },
+  {
+   "date": "2026-08-10",
+   "amount": -198.51,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-10",
+   "amount": -347.37,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-10",
+   "amount": -351.06,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-10",
+   "amount": -544.1,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-11",
+   "amount": -380.32,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-11",
+   "amount": -132.79,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-11",
+   "amount": -515.07,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-11",
+   "amount": -87.48,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-11",
+   "amount": -303.62,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-12",
+   "amount": -299,
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр «Экран»"
+  },
+  {
+   "date": "2026-08-12",
+   "amount": -306.45,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-12",
+   "amount": -504.32,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-12",
+   "amount": -296.33,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-12",
+   "amount": -138.83,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-12",
+   "amount": -453.07,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-13",
+   "amount": -312.98,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-13",
+   "amount": -250.1,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-13",
+   "amount": -192.98,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-13",
+   "amount": -533.74,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-14",
+   "amount": -539.76,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-14",
+   "amount": -335.52,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-14",
+   "amount": -427.84,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-14",
+   "amount": -550.86,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-14",
+   "amount": -253.62,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-15",
+   "amount": -308.66,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-15",
+   "amount": -549.87,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-15",
+   "amount": -127.84,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-15",
+   "amount": -144.51,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-16",
+   "amount": -442.31,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-16",
+   "amount": -157.59,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-16",
+   "amount": -555.61,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-16",
+   "amount": -132.24,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-16",
+   "amount": -220.13,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-17",
+   "amount": -180.52,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-17",
+   "amount": -97.41,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-17",
+   "amount": -309.2,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-17",
+   "amount": -535.09,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-17",
+   "amount": -301.91,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-18",
+   "amount": -440.45,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-18",
+   "amount": -391.38,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-18",
+   "amount": -443.91,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-18",
+   "amount": -128.33,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-18",
+   "amount": -5911.4,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЖКУ ЕИРЦ лицевой счёт"
+  },
+  {
+   "date": "2026-08-19",
+   "amount": -280.32,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-19",
+   "amount": -176.86,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-19",
+   "amount": -105.87,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-19",
+   "amount": -524.58,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-19",
+   "amount": -298.24,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-20",
+   "amount": -293.13,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-20",
+   "amount": 25000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Волна»"
+  },
+  {
+   "date": "2026-08-20",
+   "amount": -556.41,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-20",
+   "amount": -106.61,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-20",
+   "amount": -269.74,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-20",
+   "amount": -185.44,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-21",
+   "amount": -83.91,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-21",
+   "amount": -359.69,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-21",
+   "amount": -172.59,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-21",
+   "amount": -545.56,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-22",
+   "amount": -338.16,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-22",
+   "amount": -344.97,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-22",
+   "amount": -231.08,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-22",
+   "amount": -419.75,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-22",
+   "amount": -547.92,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-23",
+   "amount": -370.59,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-23",
+   "amount": -401.69,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-23",
+   "amount": -521.86,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-23",
+   "amount": -360.75,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-24",
+   "amount": -387.54,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-24",
+   "amount": -463.48,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-24",
+   "amount": -511.2,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-24",
+   "amount": -531.7,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-24",
+   "amount": -522.53,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-25",
+   "amount": -266.85,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-25",
+   "amount": -439.05,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-25",
+   "amount": -427.7,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-25",
+   "amount": -363.12,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-25",
+   "amount": -142.4,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-26",
+   "amount": -279.73,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-26",
+   "amount": -336.69,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-26",
+   "amount": -442.19,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-26",
+   "amount": -287.62,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-27",
+   "amount": -475.58,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-27",
+   "amount": -236.64,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-27",
+   "amount": -393.74,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-27",
+   "amount": -548.89,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-27",
+   "amount": -145.82,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-28",
+   "amount": -139.35,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-08-28",
+   "amount": -137.78,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-28",
+   "amount": -86.19,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-28",
+   "amount": -341.76,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-08-29",
+   "amount": -533.32,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-08-29",
+   "amount": -122.84,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-08-29",
+   "amount": -511.49,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-08-29",
+   "amount": -418.98,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-08-29",
+   "amount": -272.67,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-08-30",
+   "amount": -169.09,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-08-30",
+   "amount": -161.56,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-08-30",
+   "amount": -3500,
+   "type": "cash",
+   "category": "cash",
+   "counterparty": "Снятие наличных"
+  },
+  {
+   "date": "2026-08-30",
+   "amount": -356.56,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-08-30",
+   "amount": -79.29,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-08-30",
+   "amount": -139.94,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-08-31",
+   "amount": -89.89,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-08-31",
+   "amount": -96.85,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-08-31",
+   "amount": -498.22,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-08-31",
+   "amount": -326.15,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-01",
+   "amount": -30000,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-09-01",
+   "amount": -124.15,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-01",
+   "amount": -169.98,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-01",
+   "amount": -373.92,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-01",
+   "amount": -359.92,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-01",
+   "amount": -155.44,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-02",
+   "amount": -403.64,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-02",
+   "amount": -267.97,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-02",
+   "amount": -94.87,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-02",
+   "amount": -315.75,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-03",
+   "amount": -541.85,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-03",
+   "amount": -355.3,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-03",
+   "amount": -519.8,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-03",
+   "amount": -280.8,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-03",
+   "amount": -99.34,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-04",
+   "amount": -499.15,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-04",
+   "amount": -525.21,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-04",
+   "amount": -367.05,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-04",
+   "amount": -454.82,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-04",
+   "amount": -250.07,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-05",
+   "amount": 56300,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Волна»"
+  },
+  {
+   "date": "2026-09-05",
+   "amount": -196.34,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-05",
+   "amount": -217.41,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-05",
+   "amount": -542.99,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-05",
+   "amount": -236.79,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-06",
+   "amount": -144.16,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-06",
+   "amount": -205.28,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-06",
+   "amount": -108.84,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-06",
+   "amount": -311.03,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-06",
+   "amount": -206.88,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-07",
+   "amount": -438.23,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-07",
+   "amount": -544.9,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-07",
+   "amount": -186.1,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-07",
+   "amount": -378.56,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-08",
+   "amount": -427.68,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-08",
+   "amount": -532.6,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-08",
+   "amount": -463.53,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-08",
+   "amount": -335.13,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-08",
+   "amount": -485.59,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-09",
+   "amount": -377.65,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-09",
+   "amount": -316.2,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-09",
+   "amount": -392.68,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-09",
+   "amount": -101.01,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-09",
+   "amount": -377.47,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-10",
+   "amount": -600,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "Оплата услуг связи"
+  },
+  {
+   "date": "2026-09-10",
+   "amount": -353.83,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-10",
+   "amount": -395.34,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-10",
+   "amount": -120.21,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-10",
+   "amount": -426.14,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-11",
+   "amount": -541.11,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-11",
+   "amount": -311.01,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-11",
+   "amount": -460.71,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-11",
+   "amount": -414.14,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-11",
+   "amount": -91.49,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -299,
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр «Экран»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -145.02,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -82.37,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -426.11,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -177.79,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -291.93,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-13",
+   "amount": -425.11,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-13",
+   "amount": -212.03,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-13",
+   "amount": -558.38,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-13",
+   "amount": -445.49,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-14",
+   "amount": -342.52,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-14",
+   "amount": -303.59,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-14",
+   "amount": -303.23,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-14",
+   "amount": -261.62,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-14",
+   "amount": -71.76,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-15",
+   "amount": -521.48,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-15",
+   "amount": -426.0,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-15",
+   "amount": -466.07,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-15",
+   "amount": -543.18,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-16",
+   "amount": -130.32,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-16",
+   "amount": -352.97,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-16",
+   "amount": -175.39,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-16",
+   "amount": -167.42,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-16",
+   "amount": -144.27,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-17",
+   "amount": -420.88,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-17",
+   "amount": -313.35,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-17",
+   "amount": -309.44,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-17",
+   "amount": -502.0,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-17",
+   "amount": -336.49,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-18",
+   "amount": 25000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Волна»"
+  },
+  {
+   "date": "2026-09-18",
+   "amount": -283.9,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-18",
+   "amount": -447.63,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-18",
+   "amount": -406.51,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-18",
+   "amount": -6020.8,
+   "type": "payment",
+   "category": "utilities",
+   "counterparty": "ЖКУ ЕИРЦ лицевой счёт"
+  },
+  {
+   "date": "2026-09-18",
+   "amount": -381.96,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-19",
+   "amount": -181.94,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-19",
+   "amount": -499.95,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-19",
+   "amount": -266.79,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-19",
+   "amount": -504.82,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-19",
+   "amount": -102.27,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-20",
+   "amount": -170.34,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-20",
+   "amount": -446.32,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-20",
+   "amount": -535.77,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-20",
+   "amount": -234.59,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-21",
+   "amount": -337.42,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-21",
+   "amount": -355.12,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-21",
+   "amount": -73.21,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-21",
+   "amount": -239.8,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-21",
+   "amount": -441.91,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-22",
+   "amount": -167.08,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-22",
+   "amount": -117.57,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-22",
+   "amount": -221.96,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-22",
+   "amount": -268.44,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-22",
+   "amount": -466.26,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-23",
+   "amount": -194.84,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-23",
+   "amount": -291.71,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-23",
+   "amount": -362.62,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-23",
+   "amount": -517.78,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-24",
+   "amount": -112.57,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-24",
+   "amount": -223.14,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-24",
+   "amount": -337.04,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-24",
+   "amount": -398.41,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-24",
+   "amount": -358.79,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-25",
+   "amount": -305.73,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-25",
+   "amount": -548.05,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-25",
+   "amount": -162.23,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-25",
+   "amount": -260.7,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-26",
+   "amount": -292.33,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-26",
+   "amount": -154.25,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-26",
+   "amount": -162.98,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-26",
+   "amount": -445.78,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-26",
+   "amount": -182.28,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-27",
+   "amount": -296.44,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-09-27",
+   "amount": -323.61,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-27",
+   "amount": -305.63,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-27",
+   "amount": -447.27,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Фитнес-клуб «Пульс»"
+  },
+  {
+   "date": "2026-09-27",
+   "amount": -466.52,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-28",
+   "amount": -433.81,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Вера и Надежда»"
+  },
+  {
+   "date": "2026-09-28",
+   "amount": -249.07,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кафе «Анна Пицца»"
+  },
+  {
+   "date": "2026-09-28",
+   "amount": -203.16,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-09-28",
+   "amount": -510.7,
+   "type": "card",
+   "category": "home",
+   "counterparty": "Строймаркет «Гвоздь»"
+  },
+  {
+   "date": "2026-09-29",
+   "amount": -403.15,
+   "type": "card",
+   "category": "clothes",
+   "counterparty": "Магазин обуви «Шаг»"
+  },
+  {
+   "date": "2026-09-29",
+   "amount": -358.75,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-29",
+   "amount": -81.98,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-09-29",
+   "amount": -136.37,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-09-29",
+   "amount": -244.43,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-09-30",
+   "amount": -243.75,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-09-30",
+   "amount": -116.2,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-30",
+   "amount": -485.88,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-30",
+   "amount": -497.5,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  }
+ ],
+ "recurring": [
+  {
+   "kind": "salary",
+   "direction": "in",
+   "dayOfMonth": 5,
+   "amount": 55000,
+   "nextDate": "2026-11-05"
+  },
+  {
+   "kind": "salary",
+   "direction": "in",
+   "dayOfMonth": 20,
+   "amount": 25000,
+   "nextDate": "2026-10-20"
+  },
+  {
+   "kind": "transfer",
+   "direction": "out",
+   "dayOfMonth": 1,
+   "amount": -30000,
+   "nextDate": "2026-11-01"
+  },
+  {
+   "kind": "bill",
+   "direction": "out",
+   "dayOfMonth": 10,
+   "amount": -600,
+   "nextDate": "2026-11-10",
+   "titleIncludes": "услуг связи"
+  },
+  {
+   "kind": "subscription",
+   "direction": "out",
+   "dayOfMonth": 12,
+   "amount": -299,
+   "nextDate": "2026-10-12"
+  },
+  {
+   "kind": "bill",
+   "direction": "out",
+   "dayOfMonth": 18,
+   "amount": -5900,
+   "nextDate": "2026-10-18"
+  }
+ ],
+ "redaction": {
+  "account": 4,
+  "fio": 11,
+  "address": 1,
+  "phone": 4,
+  "person_name": 3
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Тарасов Илья Романович"
+  },
+  {
+   "type": "fio",
+   "value": "Тарасов И. Р."
+  },
+  {
+   "type": "address",
+   "value": "ул. Береговая, д. 21, кв. 9"
+  },
+  {
+   "type": "address",
+   "value": "344000"
+  },
+  {
+   "type": "phone",
+   "value": "+7 (961) 222-33-44"
+  },
+  {
+   "type": "account",
+   "value": "40817810800000007208"
+  },
+  {
+   "type": "person_name",
+   "value": "Соколовой Н. В.",
+   "tokens": [
+    "соколов"
+   ]
+  },
+  {
+   "type": "account",
+   "value": "7700112233"
+  }
+ ],
+ "keep": [
+  "ООО «Волна»",
+  "Онлайн-кинотеатр «Экран»",
+  "ЖКУ ЕИРЦ лицевой счёт",
+  "Кафе «Анна Пицца»",
+  "Кофейня «Вера и Надежда»"
+ ]
+}

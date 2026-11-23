@@ -7,14 +7,17 @@
   python tools/android/build_apk.py --clean             # собрать с нуля (после переименования папок ресурсов)
   python tools/android/build_apk.py --verify-only       # только проверить release/Finkalendar-3.0.0.apk
   python tools/android/build_apk.py --verify-only путь/к/файлу.apk
+  python tools/android/build_apk.py --check-fresh       # APK собран из текущего app/index.html? (без SDK, код 1 — нет)
 
 Шаги:
-  1. node app/build.mjs — сборка веб-части app/index.html (пропуск: --skip-web-build);
+  1. веб-часть: node app/build.mjs --check сверяет app/index.html с исходниками app/src; если файл устарел —
+     node app/build.mjs пересобирает его (пропуск шага: --skip-web-build);
   2. Gradle :app:assembleRelease (или assembleDebug): задача copyWebApp кладёт app/index.html в assets/www;
   3. копия в release/Finkalendar-3.0.0.apk и файл контрольной суммы release/Finkalendar-3.0.0.apk.sha256;
   4. проверка APK: пакет, версия, minSdk/targetSdk, ни одного разрешения, allowBackup=false,
      usesCleartextTraffic=false, наружу открыта только главная activity; подпись (apksigner) и отпечаток
-     демо-ключа; выравнивание (zipalign); assets/www/index.html совпадает с app/index.html; мост FinNative в коде.
+     демо-ключа; выравнивание (zipalign); в архиве только код, ресурсы и assets/www/index.html, размер;
+     assets/www/index.html совпадает с app/index.html; мост FinNative в коде.
 
 Инструменты ищутся по порядку: ключи --java-home/--sdk-dir → android/.toolchain/android-toolchain.json
 (пишет setup_toolchain.py) → переменные JAVA_HOME и ANDROID_HOME → стандартные папки установки.
@@ -49,6 +52,11 @@ VERSION_CODE = "30000"
 GRADLE_VERSION = "8.7"
 BUILD_TOOLS = "34.0.0"
 PLATFORM = "android-34"
+# Предел размера APK: оболочка без библиотек плюс сжатая веб-часть; больше — в архив попало лишнее
+MAX_APK_BYTES = 5_000_000
+# Что может лежать в APK: код, manifest, ресурсы, веб-часть и служебные файлы сборки и подписи
+APK_ENTRY = re.compile(r"AndroidManifest\.xml|classes\d*\.dex|resources\.arsc|res/[\w./-]+|assets/www/index\.html"
+                       r"|META-INF/[\w./-]+")
 EXE = ".exe" if os.name == "nt" else ""
 BAT = ".bat" if os.name == "nt" else ""
 HOME = pathlib.Path.home()
@@ -243,7 +251,8 @@ def verify_apk(apk: pathlib.Path, sdk: pathlib.Path, env: dict, debug: bool, exp
     apksigner = build_tools / ("apksigner" + BAT)
     zipalign = build_tools / ("zipalign" + EXE)
     package = PACKAGE + (".debug" if debug else "")
-    print(f"Проверка {apk} ({apk.stat().st_size / 1e6:.2f} МБ, SHA-256 {sha256(apk)})")
+    size = apk.stat().st_size
+    print(f"Проверка {apk} ({size} байт, SHA-256 {sha256(apk)})")
 
     # Содержимое архива
     with zipfile.ZipFile(apk) as z:
@@ -251,9 +260,15 @@ def verify_apk(apk: pathlib.Path, sdk: pathlib.Path, env: dict, debug: bool, exp
         checks.ok({"AndroidManifest.xml", "classes.dex", "resources.arsc", "assets/www/index.html"} <= names,
                   "в APK есть manifest, код, ресурсы и веб-часть assets/www/index.html")
         checks.ok(not any(n.startswith("lib/") for n in names), "нет нативных библиотек (lib/)")
-        web = z.read("assets/www/index.html") if "assets/www/index.html" in names else b""
+        extra = sorted(n for n in names if not APK_ENTRY.fullmatch(n))
+        checks.ok(not extra, "в архиве нет лишних файлов: только код, manifest, ресурсы, assets/www/index.html и META-INF"
+                  if not extra else f"лишние файлы в APK: {extra[:8]}")
+        web_info = z.getinfo("assets/www/index.html") if "assets/www/index.html" in names else None
+        web = z.read("assets/www/index.html") if web_info else b""
         dex = b"".join(z.read(n) for n in names if re.fullmatch(r"classes\d*\.dex", n))
-    checks.ok(len(web) > 10_000 and b"<html" in web[:4096].lower(), f"веб-часть в APK: {len(web)} байт")
+    checks.ok(size <= MAX_APK_BYTES, f"размер APK {size / 1e6:.2f} МБ (предел {MAX_APK_BYTES / 1e6:.0f} МБ)")
+    checks.ok(len(web) > 10_000 and b"<html" in web[:4096].lower(),
+              f"веб-часть в APK: {len(web)} байт" + (f", в архиве сжата до {web_info.compress_size} байт" if web_info else ""))
     if WEB_APP.exists():
         same = hashlib.sha256(web).hexdigest() == sha256(WEB_APP)
         checks.ok(same, "assets/www/index.html совпадает с app/index.html" if same else
@@ -318,6 +333,45 @@ def verify_apk(apk: pathlib.Path, sdk: pathlib.Path, env: dict, debug: bool, exp
     return checks
 
 
+def web_in_apk(apk: pathlib.Path) -> bytes | None:
+    try:
+        with zipfile.ZipFile(apk) as z:
+            return z.read("assets/www/index.html")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
+
+
+def check_fresh(apk: pathlib.Path) -> int:
+    """APK собран из текущего app/index.html? Без JDK и Android SDK: сравниваются байты веб-части."""
+    if not apk.exists():
+        print(f"нет файла {apk}: соберите APK командой npm run android")
+        return 1
+    web = web_in_apk(apk)
+    if web is None:
+        print(f"в {apk} нет assets/www/index.html")
+        return 1
+    if not WEB_APP.exists():
+        print("нет app/index.html: соберите веб-часть командой npm run build")
+        return 1
+    apk_sha, web_sha = hashlib.sha256(web).hexdigest(), sha256(WEB_APP)
+    if apk_sha == web_sha:
+        print(f"{apk.name} собран из текущего app/index.html (SHA-256 {web_sha})")
+        return 0
+    print(f"{apk.name} отстал от app/index.html: в APK веб-часть с SHA-256 {apk_sha}, в репозитории — {web_sha}. "
+          "Пересоберите APK: npm run android")
+    return 1
+
+
+def web_build_needed(node: str) -> bool:
+    """node app/build.mjs --check: True — app/index.html устарел или проверка не прошла (тогда сборка покажет ошибку)."""
+    try:
+        r = subprocess.run([node, str(ROOT / "app" / "build.mjs"), "--check"], cwd=ROOT, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return r.returncode != 0
+
+
 def find_merged_manifest(variant: str) -> pathlib.Path | None:
     base = ANDROID / "app" / "build" / "intermediates"
     for folder in ("merged_manifests", "merged_manifest", "packaged_manifests"):
@@ -339,6 +393,8 @@ def main() -> int:
     parser.add_argument("--clean", action="store_true",
                         help="очистить результаты прошлой сборки (нужно после переименования папок ресурсов)")
     parser.add_argument("--verify-only", nargs="?", const="", metavar="APK", help="только проверить готовый APK")
+    parser.add_argument("--check-fresh", nargs="?", const="", metavar="APK",
+                        help="только сверить веб-часть в APK с app/index.html (без JDK и SDK); код 1 — APK отстал")
     parser.add_argument("--java-home", type=pathlib.Path, help="папка JDK 17")
     parser.add_argument("--sdk-dir", type=pathlib.Path, help="папка Android SDK")
     parser.add_argument("--state-dir", type=pathlib.Path,
@@ -349,6 +405,9 @@ def main() -> int:
     args = parser.parse_args()
     if args.use_wrapper and args.no_wrapper:
         fail("--use-wrapper и --no-wrapper вместе не используются")
+    if args.check_fresh is not None:
+        apk_name = f"Finkalendar-{VERSION}{'-debug' if args.debug else ''}.apk"
+        return check_fresh(pathlib.Path(args.check_fresh) if args.check_fresh else args.out / apk_name)
 
     state = load_state(args.state_dir.expanduser().resolve())
     java_home = pick_java(args, state)
@@ -369,7 +428,10 @@ def main() -> int:
             node = shutil.which("node")
             if not node:
                 fail("не найден Node.js 18+ для сборки app/index.html; установите его или запустите с --skip-web-build")
-            run([node, str(ROOT / "app" / "build.mjs")], env, ROOT)
+            if web_build_needed(node):
+                run([node, str(ROOT / "app" / "build.mjs")], env, ROOT)
+            else:
+                log("app/index.html совпадает с исходниками app/src (node app/build.mjs --check) — пересборка не нужна")
         if not WEB_APP.exists() or WEB_APP.stat().st_size == 0:
             fail("нет app/index.html: соберите веб-часть командой node app/build.mjs")
         log(f"веб-часть: app/index.html, {WEB_APP.stat().st_size} байт, SHA-256 {sha256(WEB_APP)}")
@@ -383,7 +445,9 @@ def main() -> int:
         args.out.mkdir(parents=True, exist_ok=True)
         apk = args.out / name
         shutil.copyfile(built, apk)
-        (args.out / (name + ".sha256")).write_text(f"{sha256(apk)}  {name}\n", encoding="utf-8")
+        # Перевод строки — LF на любой системе: файл проверяется командой sha256sum -c и в Linux
+        with open(args.out / (name + ".sha256"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"{sha256(apk)}  {name}\n")
         log(f"APK: {apk}")
         checks = verify_apk(apk, sdk, env, args.debug, not production, compare_web=True)
         merged = find_merged_manifest(variant)

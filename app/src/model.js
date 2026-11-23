@@ -32,6 +32,7 @@ export const RULES = Object.freeze({
   recurringOn: 0.65,        // регулярный кандидат выписки включён по умолчанию от этой уверенности (Д-14)
   lowConfidence: 0.7,       // строка выписки разобрана неуверенно (Д-4)
   historyMinDays: 28,       // подписи трат в «Мои выписки» — при истории не короче 4 недель (4.10)
+  sparseShare: 0.5,         // траты по выпискам меньше чем в половине дней — «тихо» не подписываем (условно)
   sameShare: 0.01,          // «столько же», если траты отличаются меньше чем на 1 % (3.17, условно)
   catDeltaMin: 10,          // чип изменения категории — от 10 % (условно)
 });
@@ -290,7 +291,7 @@ export function dayCharacter(history, date, ctx = {}) {
   if (ctx.future && ctx.balance != null && ctx.balance < 0) key = 'short';
   else if (ctx.payout) key = 'payout';
   else if (ctx.payment) key = 'payment';
-  else if (spend && spend.key !== 'normal') key = spend.key;
+  else if (spend && spend.key !== 'normal' && !(spend.key === 'quiet' && history.sparse)) key = spend.key;
   else if (ctx.off) key = 'off';
   return { key, spend };
 }
@@ -1350,8 +1351,11 @@ export function statementHistory(state) {
       }
       const days = [...sums].map(([date, amount]) => ({ date, amount, wd: weekday(date), half: 'after_salary' }));
       const byWeekday = Array.from({ length: 7 }, (_, w) => median(days.filter((x) => x.wd === w).map((x) => x.amount)));
+      // траты меньше чем в половине дней (второй счёт, карта для отдельных покупок): медиана большинства дней недели —
+      // ноль, и «тихо» стояло бы почти на каждом дне. Такую историю помечаем sparse: «много трат» остаётся, «тихо» — нет
+      const sparse = days.filter((x) => x.amount > 0).length < days.length * RULES.sparseShare;
       // без пар «день недели × половина месяца»: дат аванса и зарплаты в выписках нет — только день недели
-      res = { from, to, days, base: mean(days.map((x) => x.amount)), byWeekday, byPair: {}, avgMedian: mean(byWeekday), schedule: { advanceDay: 25, salaryDay: 10 }, statements: true };
+      res = { from, to, days, base: mean(days.map((x) => x.amount)), byWeekday, byPair: {}, avgMedian: mean(byWeekday), schedule: { advanceDay: 25, salaryDay: 10 }, statements: true, sparse };
     }
   }
   histMemo.set(state, res);

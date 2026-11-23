@@ -1,0 +1,319 @@
+{
+ "file": "export-semicolon-year-end.csv",
+ "title": "CSV через «;»: переход через Новый год, новые операции сверху, дата и время в одной ячейке, сумма в валюте операции, итоги по месяцам внутри таблицы",
+ "today": "2027-01-15",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-12-15",
+  "periodTo": "2027-01-14",
+  "openingBalance": 4120.0,
+  "closingBalance": 23574.36
+ },
+ "totals": {
+  "totalsMatch": true,
+  "balanceChain": true,
+  "income": 110290,
+  "expense": 90835.64
+ },
+ "operations": [
+  {
+   "date": "2026-12-15",
+   "amount": -99,
+   "type": "fee",
+   "category": "finance",
+   "counterparty": "Комиссия банка"
+  },
+  {
+   "date": "2026-12-15",
+   "amount": -469.18,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-12-16",
+   "amount": -2039.97,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-12-17",
+   "amount": -1364.49,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-12-18",
+   "amount": -3371.09,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-12-19",
+   "amount": -481.0,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-12-20",
+   "amount": -2287.5,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2026-12-22",
+   "amount": -845.77,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2026-12-23",
+   "amount": -633.4,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2026-12-24",
+   "amount": -2180.2,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2026-12-25",
+   "amount": 64000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Кедр и партнёры»"
+  },
+  {
+   "date": "2026-12-25",
+   "amount": -3129.35,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2026-12-26",
+   "amount": -422.43,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-12-28",
+   "amount": 30000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Кедр и партнёры»"
+  },
+  {
+   "date": "2026-12-28",
+   "amount": -3764.27,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2026-12-29",
+   "amount": 15000,
+   "type": "transfer",
+   "category": "income",
+   "counterparty": "Перевод между своими счетами"
+  },
+  {
+   "date": "2026-12-29",
+   "amount": -742.14,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-12-30",
+   "amount": -10000,
+   "type": "cash",
+   "category": "cash",
+   "counterparty": "Снятие наличных"
+  },
+  {
+   "date": "2026-12-30",
+   "amount": -2500,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  },
+  {
+   "date": "2026-12-30",
+   "amount": -552.75,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-12-31",
+   "amount": -2714.37,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-12-31",
+   "amount": -5340.6,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2027-01-01",
+   "amount": -890,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2027-01-01",
+   "amount": -1319.46,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  },
+  {
+   "date": "2027-01-03",
+   "amount": -24768.0,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "HOTEL ALPINA"
+  },
+  {
+   "date": "2027-01-03",
+   "amount": -868.87,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Кинотеатр «Октава»"
+  },
+  {
+   "date": "2027-01-04",
+   "amount": -302.4,
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "CLOUD STORAGE SERVICE"
+  },
+  {
+   "date": "2027-01-04",
+   "amount": -1024.69,
+   "type": "card",
+   "category": "education",
+   "counterparty": "Книжный магазин «Переплёт»"
+  },
+  {
+   "date": "2027-01-05",
+   "amount": -1272.54,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Пекарня «Тёплый хлеб»"
+  },
+  {
+   "date": "2027-01-06",
+   "amount": -1443.24,
+   "type": "card",
+   "category": "other",
+   "counterparty": "Маркетплейс «Полка»"
+  },
+  {
+   "date": "2027-01-07",
+   "amount": -3748.49,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2027-01-09",
+   "amount": -1429.85,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Минимаркет «Огород»"
+  },
+  {
+   "date": "2027-01-10",
+   "amount": 1290,
+   "type": "refund",
+   "category": "other",
+   "counterparty": "Возврат: Маркетплейс «Полка»"
+  },
+  {
+   "date": "2027-01-10",
+   "amount": -3393.27,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2027-01-11",
+   "amount": -2162.73,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2027-01-12",
+   "amount": -2528.42,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2027-01-13",
+   "amount": -2746.17,
+   "type": "card",
+   "category": "auto",
+   "counterparty": "АЗС «Дорожная»"
+  }
+ ],
+ "recurring": [],
+ "redaction": {
+  "fio": 2,
+  "phone": 2,
+  "person_name": 1
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Тихонов Арсений Львович",
+   "tokens": [
+    "тихонов",
+    "львович"
+   ]
+  },
+  {
+   "type": "fio",
+   "value": "ТИХОНОВ А.Л."
+  },
+  {
+   "type": "phone",
+   "value": "+7 912 345-67-89"
+  },
+  {
+   "type": "phone",
+   "value": "+7 922 111-00-99"
+  },
+  {
+   "type": "person_name",
+   "value": "Елена К."
+  }
+ ],
+ "keep": [
+  "ООО «Кедр и партнёры»",
+  "HOTEL ALPINA",
+  "CLOUD STORAGE SERVICE",
+  "Продукты «Северный двор»"
+ ]
+}

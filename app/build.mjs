@@ -220,7 +220,8 @@ export function buildCsp(hashes) {
     `script-src ${hashes.join(' ')}`,
     "style-src 'unsafe-inline'",
     'font-src data:',
-    'img-src data: blob:',
+    // 'self' — только иконки манифеста при установке на ПК (браузер загружает их по правилам страницы)
+    "img-src 'self' data: blob:",
     `connect-src 'self' blob: data: ${SHELL_ORIGIN}`,
     "worker-src 'self' blob:",
     "manifest-src 'self'",

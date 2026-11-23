@@ -501,17 +501,19 @@ def header_lines(pdf, lines, y=48, size=8.5, gap=12.5):
 
 
 def table_pdf(path, header, cols, ops, cell, *, opening=None, footer=None, totals=None, end=None, row_gap=4.5,
-              size=8.0, page_footer=None, desc_col=None, metadata=None, encrypt=None, pdf=None):
+              size=8.0, page_footer=None, desc_col=None, metadata=None, encrypt=None, pdf=None, page_total=None):
     """Таблица с переносом описаний, повтором шапки на каждой странице и колонтитулом.
     cols: [(заголовок, x0, x1, выравнивание)]; cell(op, balance) → список значений колонок.
-    pdf — свой «писатель» страниц (например, GlyphPdf); по умолчанию обычный Pdf."""
+    pdf — свой «писатель» страниц (например, GlyphPdf); по умолчанию обычный Pdf.
+    page_total(операции страницы) → строка «Итого по странице» внизу каждой страницы таблицы."""
     pdf = pdf or Pdf()
     pdf.new_page()
     y = header_lines(pdf, header)
     bal = balances(ops, opening or 0)
     line_h = size * 1.25
-    bottom = pdf.H - 60
+    bottom = pdf.H - 60 - (line_h + 6 if page_total else 0)
     pages = []
+    page_ops = []
 
     def draw_head(y0):
         for title, x0, x1, al in cols:
@@ -536,6 +538,9 @@ def table_pdf(path, header, cols, ops, cell, *, opening=None, footer=None, total
                 wrapped.append([v])
         n = max(len(w) for w in wrapped)
         if y + n * line_h > bottom:
+            if page_total and page_ops:
+                pdf.text(40, y + 2, page_total(page_ops), size=size, font='b')
+            page_ops = []
             pdf.new_page()
             pages.append(pdf.page)
             y = draw_head(50)
@@ -543,6 +548,10 @@ def table_pdf(path, header, cols, ops, cell, *, opening=None, footer=None, total
             for k, t in enumerate(w):
                 pdf.text(x1 if al == 'right' else x0, y + k * line_h, t, size=size, align=al)
         y += n * line_h + row_gap
+        page_ops.append(o)
+    if page_total and page_ops:
+        pdf.text(40, y + 2, page_total(page_ops), size=size, font='b')
+        y += line_h + 4
     y += 8
     for s in (totals or []):
         if y > bottom:
@@ -1001,6 +1010,321 @@ def csv_cp1251():
 
 
 # ---------------------------------------------------------------------
+# Печать HTML в Chrome: дата и время в одной ячейке, сумма в валюте операции, «Приход» / «Расход» / «Остаток»
+# с уходом в минус, итоги по месяцам внутри таблицы и итог за период, колонтитул с ФИО на каждой странице
+# ---------------------------------------------------------------------
+
+KRAVTSOVA = dict(fio='Кравцова Ольга Дмитриевна', short='Кравцова О. Д.', passport='45 18 765432', phone='8 (921) 765-43-21',
+                 email='o.kravtsova@example.com', account='40817810500000005521', inn=inn12('7801234567'))
+MONTHS_NOM = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
+CHROME_OPENING = 1250.00
+
+
+def chrome_ops():
+    o = Ops(303)
+    for m, amt in ((7, 61200), (8, 61200), (9, 63450)):
+        o.add(D(2026, m, 5), 'Зачисление заработной платы ООО «Кедр и партнёры»', amt, 'income', 'income', 'ООО «Кедр и партнёры»', time='10:05')
+        o.add(D(2026, m, 15), 'Погашение задолженности по кредитной карте ••7731', -7500, 'payment', 'finance', 'Погашение кредитной карты ••7731', time='09:00')
+    for d, usd, rub in ((D(2026, 7, 2), 2.99, 279.60), (D(2026, 8, 2), 2.99, 281.06), (D(2026, 9, 2), 2.99, 283.15)):
+        o.add(d, 'Оплата. CLOUD STORAGE SERVICE, DUBLIN IRL. MCC 5818', -rub, 'card', 'subscriptions', 'CLOUD STORAGE SERVICE', mcc=5818, time='04:12',
+              extra=dict(cur=money(-usd, 'minus') + NB + 'USD'))
+    o.add(D(2026, 8, 21), 'Оплата. HOTEL ALPINA, INNSBRUCK AUT. MCC 7011', -15038.00, 'card', 'entertainment', 'HOTEL ALPINA', mcc=7011, time='16:40',
+          extra=dict(cur=money(-146, 'minus') + NB + 'EUR'))
+    o.add(D(2026, 8, 21), 'Комиссия за конвертацию', -150.38, 'fee', 'finance', 'Комиссия банка', time='16:41')
+    o.add(D(2026, 8, 27), 'Возврат покупки. HOTEL ALPINA, INNSBRUCK AUT', 4112.40, 'refund', 'entertainment', 'Возврат: HOTEL ALPINA', mcc=7011, time='12:15',
+          extra=dict(cur=money(40, 'minus') + NB + 'EUR'))
+    # до первой зарплаты остаток уходит в минус: 1 250,00 → −2 310,00
+    o.buy(D(2026, 7, 1), 'groceries', 1980.40, time='19:22')
+    o.buy(D(2026, 7, 3), 'pharmacy', 845.00, time='13:05')
+    o.buy(D(2026, 7, 4), 'taxi', 455.00, time='23:40')
+    o.add(D(2026, 7, 10), 'Перевод по СБП от Кузнецов Пётр Ильич', 5000, 'transfer', 'income', 'Перевод от физлица', pii={'person_name': 1}, time='18:30')
+    o.add(D(2026, 7, 18), 'Снятие наличных в банкомате', -3000, 'cash', 'cash', 'Снятие наличных', mcc=6011, time='12:00')
+    o.add(D(2026, 7, 29), 'Оплата ИП Юрьева А.С. Цветы. MCC 5992', -1490, 'card', 'other', 'ИП Цветы', mcc=5992, pii={'person_name': 1}, time='17:45')
+    o.add(D(2026, 8, 24), 'Перевод клиенту 999 000-12-34 Маргарита Л.', -1500, 'transfer', 'transfers', 'Перевод физлицу', pii={'phone': 1, 'person_name': 1}, time='21:10')
+    o.add(D(2026, 9, 12), 'Перевод Кравцовой О. Д. на вклад', -10000, 'transfer', 'transfers', 'Перевод между своими счетами', pii={'fio': 1}, time='11:11')
+    keys = ['groceries', 'minimarket', 'cafe', 'pizza', 'pharmacy', 'taxi', 'fuel', 'shoes', 'cinema', 'books', 'diy', 'bakery', 'market']
+    for i in range(44):
+        d = D(2026, 7, 6) + dt.timedelta(days=(i * 86) // 44)
+        o.buy(d, keys[i % len(keys)], round(o.rnd.uniform(180, 4600), 2), desc_fmt='Оплата товаров и услуг. {m}' if i % 2 else 'Покупка. {m}. MCC {mcc}')
+    return o.sorted()
+
+
+def chrome_html(ops, pages_hint=''):
+    p = KRAVTSOVA
+    bal = balances(ops, CHROME_OPENING)
+    inc, exp = totals_of(ops)
+    rows = []
+    for k, (op, b) in enumerate(zip(ops, bal)):
+        cur = op.get('cur') or (money(op['amount'], 'minus') + NB + 'RUB')
+        rows.append(f'<tr><td class="d">{ddmmyyyy(op["date"])} {op["time"]}</td><td>{esc(op["desc"])}</td><td class="s">{cur}</td>'
+                    f'<td class="s">{money(op["amount"]) if op["amount"] > 0 else ""}</td><td class="s">{money(op["amount"]) if op["amount"] < 0 else ""}</td>'
+                    f'<td class="s{" neg" if b < 0 else ""}">{money(b, "minus")}</td></tr>')
+        if k == len(ops) - 1 or ops[k + 1]['date'].month != op['date'].month:
+            month = [x for x in ops if x['date'].month == op['date'].month]
+            mi, me = totals_of(month)
+            rows.append(f'<tr class="sub"><td colspan="3">Итого за {MONTHS_NOM[op["date"].month - 1]} 2026</td><td class="s">{money(mi)}</td>'
+                        f'<td class="s">{money(me)}</td><td></td></tr>')
+    rows.append(f'<tr class="sub"><td colspan="3">Итого за период</td><td class="s">{money(inc)}</td><td class="s">{money(exp)}</td><td></td></tr>')
+    return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Выписка по счёту</title><style>
+@page {{ size: A4; margin: 16mm 11mm 16mm 11mm; }}
+body {{ font: 8.5pt Arial, sans-serif; color: #111; }}
+.bank {{ font-weight: bold; font-size: 11pt; }}
+h1 {{ font-size: 12.5pt; margin: 6pt 0 2pt; }}
+.meta {{ margin: 8pt 0 10pt; line-height: 1.35; }}
+table {{ width: 100%; border-collapse: collapse; }}
+thead th {{ text-align: left; font-weight: bold; border-bottom: 1px solid #444; padding: 4pt 3pt; vertical-align: bottom; }}
+td {{ padding: 3pt; vertical-align: top; border-bottom: .5px solid #ccc; }}
+td.d {{ width: 76pt; white-space: nowrap; }}
+td.s, th.s {{ text-align: right; white-space: nowrap; width: 62pt; }}
+td.neg {{ color: #a01010; }}
+tr.sub td {{ font-weight: bold; background: #f1f3f6; }}
+tr {{ page-break-inside: avoid; }}
+.tot {{ margin-top: 10pt; font-weight: bold; }}
+.end {{ color: #555; margin-top: 8pt; }}
+</style></head><body>
+<div class="bank">Другой банк</div>
+<h1>Выписка по счёту № {p["account"]}</h1>
+<div>Период: 01.07.2026 — 30.09.2026</div>
+<div class="meta">
+<div>Клиент: {p["fio"]}</div>
+<div>Паспорт: {p["passport"]}</div>
+<div>ИНН: {p["inn"]}</div>
+<div>Телефон: {p["phone"]} · E-mail: {p["email"]}</div>
+<div>Валюта счёта: российский рубль</div>
+<div>Входящий остаток на 01.07.2026: {money(CHROME_OPENING)}&nbsp;₽</div>
+</div>
+<table><thead><tr><th>Дата и время</th><th>Описание операции</th><th class="s">Сумма в валюте операции</th><th class="s">Приход, ₽</th><th class="s">Расход, ₽</th><th class="s">Остаток, ₽</th></tr></thead>
+<tbody>
+{chr(10).join(rows)}
+</tbody></table>
+<div class="tot">Исходящий остаток на 30.09.2026: {money(bal[-1], "minus")}&nbsp;₽</div>
+<p class="end">Выписка сформирована 01.10.2026 в 08:30. Документ сформирован автоматически и не требует подписи.</p>
+</body></html>'''
+
+
+def layout_chrome(render=True):
+    ops = chrome_ops()
+    bal = balances(ops, CHROME_OPENING)
+    assert min(bal) < 0, 'остаток должен уходить в минус'
+    path = OUT / 'layout-chrome-subtotals.pdf'
+    p = KRAVTSOVA
+    if render:
+        print_html(chrome_html(ops), path, header=f'Выписка по счёту ••5521 · {p["fio"]}')
+    with pymupdf.open(str(path)) as doc:
+        pages = doc.page_count
+    assert pages >= 3, f'ожидалось не меньше трёх страниц, получилось {pages}'
+    header_counts = dict(fio=1 + pages, passport=1, inn=1, phone=1, email=1, account=1)
+    return base_truth('layout-chrome-subtotals.pdf', 'Печать HTML в Chrome: дата и время в одной ячейке, сумма в валюте операции, приход, расход и остаток '
+                      'с уходом в минус, итоги по месяцам внутри таблицы, колонтитул с ФИО на каждой странице',
+                      ops, header_counts, statement=dict(periodFrom='2026-07-01', periodTo='2026-09-30', accountMask='••5521',
+                                                         openingBalance=CHROME_OPENING, closingBalance=bal[-1]),
+                      totals=dict(totalsMatch=True, balanceChain=True),
+                      pii=person_pii(p) + [dict(type='fio', value='Кравцовой О. Д.', tokens=['кравцов']),
+                                           dict(type='person_name', value='Кузнецов Пётр Ильич', tokens=['кузнецо']),
+                                           dict(type='person_name', value='Юрьева А.С.', tokens=['юрьев']),
+                                           dict(type='person_name', value='Маргарита Л.', tokens=['маргарит']), dict(type='phone', value='999 000-12-34'),
+                                           dict(type='passport', value='765432')],
+                      keep=['ООО «Кедр и партнёры»', 'CLOUD STORAGE SERVICE', 'HOTEL ALPINA', 'Продукты «Северный двор»', 'Кафе «Анна Пицца»'],
+                      recurring=[dict(kind='salary', direction='in', dayOfMonth=5, amount=61200, nextDate='2026-11-05'),
+                                 dict(kind='loan', direction='out', dayOfMonth=15, amount=-7500, nextDate='2026-10-15', titleIncludes='Погашение кредитной карты'),
+                                 dict(kind='subscription', direction='out', dayOfMonth=2, amount=-281, nextDate='2026-11-02', titleIncludes='CLOUD STORAGE SERVICE')])
+
+
+# ---------------------------------------------------------------------
+# Десять страниц: дата и время в одной ячейке, сумма со знаком, остаток, «Итого по странице» внизу каждой страницы
+# ---------------------------------------------------------------------
+
+TARASOV = dict(fio='Тарасов Илья Романович', short='Тарасов И. Р.', account='40817810800000007208', phone='+7 (961) 222-33-44',
+               postcode='344000', street='ул. Береговая, д. 21, кв. 9')
+TEN_OPENING = 18340.25
+
+
+def ten_pages_ops(n_buys):
+    o = Ops(1010)
+    for m, amt in ((7, 54800), (8, 54800), (9, 56300)):
+        o.add(D(2026, m, 5), 'Зачисление заработной платы ООО «Волна»', amt, 'income', 'income', 'ООО «Волна»', time='10:30')
+    for d in (D(2026, 7, 20), D(2026, 8, 20), D(2026, 9, 18)):
+        o.add(d, 'Аванс по заработной плате ООО «Волна»', 25000, 'income', 'income', 'ООО «Волна»', time='10:30')
+    for m in (7, 8, 9):
+        o.add(D(2026, m, 1), 'Перевод Соколовой Н. В. за квартиру', -30000, 'transfer', 'transfers', 'Перевод физлицу', pii={'person_name': 1}, time='09:00')
+        o.add(D(2026, m, 10), f'Оплата услуг связи {TARASOV["phone"]}', -600, 'payment', 'utilities', 'Оплата услуг связи', pii={'phone': 1}, time='07:15')
+        o.add(D(2026, m, 12), 'Онлайн-кинотеатр «Экран». Подписка', -299, 'card', 'subscriptions', 'Онлайн-кинотеатр «Экран»', mcc=4899, time='03:00')
+    for m, amt in ((7, 5840.15), (8, 5911.40), (9, 6020.80)):
+        o.add(D(2026, m, 18), 'Оплата ЖКУ ЕИРЦ лицевой счёт 7700112233', -amt, 'payment', 'utilities', 'ЖКУ ЕИРЦ лицевой счёт', pii={'account': 1}, time='20:40')
+    for d, amt in ((D(2026, 7, 6), 5000), (D(2026, 7, 23), 2000), (D(2026, 8, 30), 3500)):
+        o.add(d, 'Снятие наличных в банкомате', -amt, 'cash', 'cash', 'Снятие наличных', mcc=6011)
+    keys = ['groceries', 'minimarket', 'cafe', 'pizza', 'faith', 'pharmacy', 'taxi', 'fuel', 'shoes', 'cinema', 'books', 'diy', 'bakery', 'fitness', 'market']
+    fmts = ['Оплата товаров и услуг. {m}', 'Покупка. {m}', 'Оплата {m} MCC {mcc}']
+    for i in range(n_buys):
+        d = D(2026, 7, 1) + dt.timedelta(days=(i * 92) // n_buys)
+        # много мелких покупок: за три месяца траты не выходят за доходы
+        o.buy(d, keys[(i * 7) % len(keys)], round(o.rnd.uniform(70, 560), 2), desc_fmt=fmts[i % 3])
+    return o.sorted()
+
+
+def layout_ten_pages(target_pages=10):
+    path = OUT / 'layout-ten-pages.pdf'
+    p = TARASOV
+    n = 400
+    for _ in range(40):
+        ops = ten_pages_ops(n)
+        bal = balances(ops, TEN_OPENING)
+        inc, exp = totals_of(ops)
+        header = [('Другой банк', 'b', 11), ('Выписка по счёту', 'b', 12), f'Счёт № {p["account"]}', 'Период: 01.07.2026 — 30.09.2026',
+                  f'Владелец счёта: {p["fio"]}', f'Адрес регистрации: {p["postcode"]}, г. Ростов-на-Дону, {p["street"]}', f'Телефон: {p["phone"]}',
+                  f'Остаток на начало периода: {money(TEN_OPENING)}{NB}₽']
+        cols = [('Дата и время', 40, 128, 'left'), ('Описание операции', 132, 400, 'left'), ('Сумма, ₽', 405, 475, 'right'), ('Остаток, ₽', 480, 555, 'right')]
+
+        def page_total(page_ops):
+            pi, pe = totals_of(page_ops)
+            return f'Итого по странице: поступления {money(pi)}, списания {money(pe)}'
+
+        pages = table_pdf(path, header, cols, ops, lambda op, b: [f'{ddmmyyyy(op["date"])} {op["time"]}', op['desc'], money(op['amount'], 'both'), money(b, 'minus')],
+                          opening=TEN_OPENING, size=8.0, row_gap=4.0, page_total=page_total,
+                          totals=[f'Итого поступлений за период: {money(inc)}{NB}₽', f'Итого списаний за период: {money(exp)}{NB}₽',
+                                  f'Остаток на конец периода: {money(bal[-1], "minus")}{NB}₽'],
+                          end=['Выписка сформирована 01.10.2026'],
+                          page_footer=lambda i, k: f'{p["short"]} · счёт ••7208 · стр. {i} из {k}')
+        if pages == target_pages:
+            break
+        n += 12 if pages < target_pages else -5
+    assert pages == target_pages, f'страниц {pages}, нужно {target_pages}'
+    header_counts = dict(account=1, fio=1 + pages, address=1, phone=1)
+    return base_truth('layout-ten-pages.pdf', 'Десять страниц: дата и время в одной ячейке, сумма со знаком, остаток, «Итого по странице» внизу каждой страницы',
+                      ops, header_counts, statement=dict(periodFrom='2026-07-01', periodTo='2026-09-30', accountMask='••7208',
+                                                         openingBalance=TEN_OPENING, closingBalance=bal[-1]),
+                      totals=dict(totalsMatch=True, balanceChain=True),
+                      pii=person_pii(p) + [dict(type='person_name', value='Соколовой Н. В.', tokens=['соколов']), dict(type='account', value='7700112233')],
+                      keep=['ООО «Волна»', 'Онлайн-кинотеатр «Экран»', 'ЖКУ ЕИРЦ лицевой счёт', 'Кафе «Анна Пицца»', 'Кофейня «Вера и Надежда»'],
+                      recurring=[dict(kind='salary', direction='in', dayOfMonth=5, amount=55000, nextDate='2026-11-05'),
+                                 dict(kind='salary', direction='in', dayOfMonth=20, amount=25000, nextDate='2026-10-20'),
+                                 dict(kind='transfer', direction='out', dayOfMonth=1, amount=-30000, nextDate='2026-11-01'),
+                                 dict(kind='bill', direction='out', dayOfMonth=10, amount=-600, nextDate='2026-11-10', titleIncludes='услуг связи'),
+                                 dict(kind='subscription', direction='out', dayOfMonth=12, amount=-299, nextDate='2026-10-12'),
+                                 dict(kind='bill', direction='out', dayOfMonth=18, amount=-5900, nextDate='2026-10-18')])
+
+
+# ---------------------------------------------------------------------
+# CSV через «;»: переход через Новый год, новые операции сверху, дата и время в одной ячейке, сумма в валюте
+# операции, итоги по месяцам внутри таблицы, ПДн в строках над таблицей
+# ---------------------------------------------------------------------
+
+TIKHONOV = dict(fio='Тихонов Арсений Львович', short='ТИХОНОВ А.Л.', phone='+7 912 345-67-89')
+YEAR_END_OPENING = 4120.00
+
+
+def csv_semicolon():
+    o = Ops(404)
+    t = TIKHONOV
+    o.add(D(2026, 12, 15), 'Плата за обслуживание карты', -99, 'fee', 'finance', 'Комиссия банка', time='03:00:00')
+    o.add(D(2026, 12, 25), 'Зачисление заработной платы ООО «Кедр и партнёры»', 64000, 'income', 'income', 'ООО «Кедр и партнёры»', time='10:02:11')
+    o.add(D(2026, 12, 28), 'Премия по итогам года ООО «Кедр и партнёры»', 30000, 'income', 'income', 'ООО «Кедр и партнёры»', time='15:30:00')
+    o.add(D(2026, 12, 29), f'Перевод от {t["short"]} со вклада', 15000, 'transfer', 'income', 'Перевод между своими счетами', pii={'fio': 1}, time='09:14:27')
+    o.add(D(2026, 12, 30), 'Перевод по номеру телефона +7 922 111-00-99 Елена К.', -2500, 'transfer', 'transfers', 'Перевод физлицу',
+          pii={'phone': 1, 'person_name': 1}, time='20:05:51')
+    o.add(D(2026, 12, 30), 'Снятие наличных в банкомате', -10000, 'cash', 'cash', 'Снятие наличных', time='11:40:03')
+    o.add(D(2026, 12, 31), 'Оплата. Продукты «Северный двор». MCC 5411', -5340.60, 'card', 'groceries', 'Продукты «Северный двор»', mcc=5411, time='23:58:10')
+    o.add(D(2027, 1, 1), 'Оплата. Такси «Попутчик». MCC 4121', -890, 'card', 'transport', 'Такси «Попутчик»', mcc=4121, time='00:47:32')
+    o.add(D(2027, 1, 3), 'Оплата. HOTEL ALPINA, INNSBRUCK AUT. MCC 7011', -24768.00, 'card', 'entertainment', 'HOTEL ALPINA', mcc=7011, time='14:05:00',
+          extra=dict(cur=('-240,00', 'EUR')))
+    o.add(D(2027, 1, 4), 'Оплата. CLOUD STORAGE SERVICE, DUBLIN IRL. MCC 5818', -302.40, 'card', 'subscriptions', 'CLOUD STORAGE SERVICE', mcc=5818, time='04:12:09',
+          extra=dict(cur=('-2,99', 'USD')))
+    o.add(D(2027, 1, 10), 'Возврат покупки. Маркетплейс «Полка»', 1290, 'refund', 'other', 'Возврат: Маркетплейс «Полка»', mcc=5399, time='12:00:00')
+    keys = ['groceries', 'minimarket', 'cafe', 'pharmacy', 'taxi', 'fuel', 'cinema', 'books', 'bakery', 'market']
+    for i in range(26):
+        d = D(2026, 12, 15) + dt.timedelta(days=(i * 31) // 26)
+        name, mcc, cat, _ = MERCHANTS[keys[i % len(keys)]]
+        o.add(d, f'Оплата. {name}. MCC {mcc}', -round(o.rnd.uniform(150, 3800), 2), 'card', cat, name, mcc=mcc,
+              time=f'{o.rnd.randint(8, 22):02d}:{o.rnd.randint(0, 59):02d}:{o.rnd.randint(0, 59):02d}')
+    ops = o.sorted()
+    bal = balances(ops, YEAR_END_OPENING)
+    inc, exp = totals_of(ops)
+    num = lambda v: f'{v:.2f}'.replace('.', ',')
+    width = 7
+    pad = lambda cells: ';'.join(cells + [''] * (width - len(cells)))
+    lines = [pad(['Выписка по карте ••3388']), pad([f'Держатель карты: {t["fio"]}']), pad([f'Телефон: {t["phone"]}']),
+             pad(['Период: 15.12.2026 — 14.01.2027']), pad([f'Входящий остаток на 15.12.2026: {num(YEAR_END_OPENING)}']),
+             pad([f'Исходящий остаток на 14.01.2027: {num(bal[-1])}']), pad([]),
+             'Дата и время операции;Описание операции;Сумма в валюте операции;Валюта операции;Приход, RUB;Расход, RUB;Остаток, RUB']
+    body = []
+    for k, (op, b) in enumerate(zip(ops, bal)):
+        cur_amt, cur = op.get('cur') or (num(op['amount']), 'RUB')
+        body.append(';'.join([f'{ddmmyyyy(op["date"])} {op["time"]}', csv_q(op['desc'], ';'), cur_amt, cur,
+                              num(op['amount']) if op['amount'] > 0 else '', num(-op['amount']) if op['amount'] < 0 else '', num(b)]))
+        if k == len(ops) - 1 or ops[k + 1]['date'].month != op['date'].month:
+            mi, me = totals_of([x for x in ops if (x['date'].year, x['date'].month) == (op['date'].year, op['date'].month)])
+            body.append(pad([f'Итого за {MONTHS_NOM[op["date"].month - 1]} {op["date"].year}', '', '', '', num(mi), num(me)]))
+    # новые операции сверху: строки операций и итоги месяцев — в обратном порядке, итог месяца остаётся под своими строками
+    blocks, cur_block = [], []
+    for line in body:
+        cur_block.append(line)
+        if line.startswith('Итого за'):
+            blocks.append(cur_block)
+            cur_block = []
+    newest = []
+    for blk in reversed(blocks):
+        newest += list(reversed(blk[:-1])) + [blk[-1]]
+    lines += newest + [pad(['Итого за период', '', '', '', num(inc), num(exp)])]
+    (OUT / 'export-semicolon-year-end.csv').write_text('\ufeff' + '\r\n'.join(lines) + '\r\n', encoding='utf-8', newline='')
+    truth = base_truth('export-semicolon-year-end.csv', 'CSV через «;»: переход через Новый год, новые операции сверху, дата и время в одной ячейке, '
+                       'сумма в валюте операции, итоги по месяцам внутри таблицы', ops, dict(fio=1, phone=1),
+                       statement=dict(periodFrom='2026-12-15', periodTo='2027-01-14', openingBalance=YEAR_END_OPENING, closingBalance=bal[-1]),
+                       totals=dict(totalsMatch=True, balanceChain=True),
+                       pii=[dict(type='fio', value=t['fio'], tokens=['тихонов', 'львович']), dict(type='fio', value=t['short']), dict(type='phone', value=t['phone']),
+                            dict(type='phone', value='+7 922 111-00-99'), dict(type='person_name', value='Елена К.')],
+                       keep=['ООО «Кедр и партнёры»', 'HOTEL ALPINA', 'CLOUD STORAGE SERVICE', 'Продукты «Северный двор»'], recurring=[])
+    truth['today'] = '2027-01-15'
+    return truth
+
+
+# ---------------------------------------------------------------------
+# CSV через запятую: дата и время ISO, десятичная точка, кавычки, остаток уходит в минус, разметка и HTML-сущности
+# в описаниях, строки «Итого поступлений» и «Итого списаний»
+# ---------------------------------------------------------------------
+
+OVERDRAFT_OPENING = 2000.00
+
+
+def csv_comma():
+    o = Ops(505)
+    o.add(D(2026, 10, 1), 'Оплата. Продукты &quot;Северный двор&quot;', -1840.50, 'card', 'groceries', 'Продукты «Северный двор»', time='09:12:44')
+    o.add(D(2026, 10, 2), 'Перевод Соколовой Н. В. за квартиру', -25000, 'transfer', 'transfers', 'Перевод физлицу', pii={'person_name': 1}, time='08:00:00')
+    o.add(D(2026, 10, 2), 'Оплата <b>Книжный магазин «Переплёт»</b>', -1290, 'card', 'education', 'Книжный магазин «Переплёт»', time='19:31:05')
+    o.add(D(2026, 10, 3), 'Оплата. Кофейня «Ветка», г. Казань', -355, 'card', 'cafe', 'Кофейня «Ветка»', time='08:41:17')
+    o.add(D(2026, 10, 3), 'Комиссия за обслуживание счёта', -150, 'fee', 'finance', 'Комиссия банка', time='03:00:00')
+    o.add(D(2026, 10, 5), 'Зачисление заработной платы ООО &laquo;Волна&raquo;', 61200, 'income', 'income', 'ООО «Волна»', time='10:30:00')
+    o.add(D(2026, 10, 6), 'Оплата. Аптека «Зелёный лист» &amp; оптика', -718.40, 'card', 'health', 'Аптека «Зелёный лист»', time='13:22:40')
+    o.add(D(2026, 10, 7), 'Оплата. Такси «Попутчик», поездка 12,4 км', -412, 'card', 'transport', 'Такси «Попутчик»', time='22:10:05')
+    o.add(D(2026, 10, 8), 'Возврат покупки. Магазин обуви «Шаг»', 2990, 'refund', 'clothes', 'Возврат: Магазин обуви «Шаг»', time='15:00:00')
+    o.add(D(2026, 10, 9), 'Оплата. Маркетплейс «Полка», заказ 1234-5678-9012', -3270, 'card', 'other', 'Маркетплейс «Полка»', pii={'account': 1}, time='11:47:51')
+    o.add(D(2026, 10, 10), 'Оплата. АЗС «Дорожная»', -2600, 'card', 'auto', 'АЗС «Дорожная»', time='18:03:29')
+    ops = o.sorted()
+    bal = balances(ops, OVERDRAFT_OPENING)
+    assert min(bal) < 0, 'остаток должен уходить в минус'
+    inc, exp = totals_of(ops)
+    q = lambda s: '"' + str(s).replace('"', '""') + '"'
+    lines = [','.join(q(h) for h in ('Дата и время', 'Описание', 'Сумма', 'Валюта', 'Остаток'))]
+    for op, b in zip(ops, bal):
+        lines.append(','.join([q(f'{op["date"].isoformat()}T{op["time"]}'), q(op['desc']), q(f'{op["amount"]:.2f}'), q('RUB'), q(f'{b:.2f}')]))
+    lines.append(','.join([q('Итого поступлений'), q(''), q(f'{inc:.2f}'), q('RUB'), q('')]))
+    lines.append(','.join([q('Итого списаний'), q(''), q(f'{-exp:.2f}'), q('RUB'), q('')]))
+    (OUT / 'export-comma-overdraft.csv').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='')
+    return base_truth('export-comma-overdraft.csv', 'CSV через запятую: дата и время ISO, десятичная точка, кавычки, остаток уходит в минус, '
+                      'разметка и HTML-сущности в описаниях, строки «Итого поступлений» и «Итого списаний»', ops, {},
+                      statement=dict(periodFrom='2026-10-01', periodTo='2026-10-10'), totals=dict(totalsMatch=True, balanceChain=True),
+                      pii=[dict(type='person_name', value='Соколовой Н. В.', tokens=['соколов']), dict(type='account', value='1234-5678-9012')],
+                      keep=['ООО «Волна»', 'Книжный магазин «Переплёт»', 'Аптека «Зелёный лист»'], recurring=[])
+
+
+def negative_blank():
+    """Пустой PDF: одна страница без текста и изображений."""
+    p = Pdf()
+    p.new_page()
+    p.save(OUT / 'negative-blank.pdf')
+    return dict(file='negative-blank.pdf', title='Пустой PDF: страница без текста и изображений', expect=dict(ok=False, error='empty'), pii=[])
+
+
+# ---------------------------------------------------------------------
 # Пароль: тот же формат, что макет 1, файл защищён паролем 2468
 # ---------------------------------------------------------------------
 
@@ -1125,7 +1449,8 @@ def manifest_entry(t):
 def build_only(names):
     """Пересобрать только названные макеты (например, --only layout7): остальные файлы и записи манифеста не меняются."""
     builders = {'layout1': layout1, 'layout2': layout2, 'layout3': layout3, 'layout4': layout4, 'layout5': layout5,
-                'layout6': layout6, 'layout7': layout7, 'csv_cp1251': csv_cp1251}
+                'layout6': layout6, 'layout7': layout7, 'csv_cp1251': csv_cp1251, 'layout_chrome': layout_chrome,
+                'layout_ten_pages': layout_ten_pages, 'csv_semicolon': csv_semicolon, 'csv_comma': csv_comma, 'negative_blank': negative_blank}
     unknown = [n for n in names if n not in builders]
     if unknown:
         raise SystemExit(f'неизвестные макеты: {", ".join(unknown)}; есть: {", ".join(builders)}')
@@ -1139,8 +1464,10 @@ def build_only(names):
         if idx is not None:
             manifest[idx] = entry
         else:
-            last_layout = max([i for i, m in enumerate(manifest) if m['file'].startswith('layout-')], default=len(manifest) - 1)
-            manifest.insert(last_layout + 1, entry)
+            # новая запись — после последней того же вида (layout-, export-, negative-)
+            kind = entry['file'].split('-')[0] + '-'
+            last_same = max([i for i, m in enumerate(manifest) if m['file'].startswith(kind)], default=len(manifest) - 1)
+            manifest.insert(last_same + 1, entry)
         print(f'{entry["file"]:40} {(OUT / entry["file"]).stat().st_size:>8}')
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 
@@ -1168,7 +1495,8 @@ def main():
     truths.append(base_truth('story-other-bank.csv', 'Та же выписка в CSV: точка с запятой, MCC, маска карты, отклонённая операция',
                              c_ops, {}, statement=dict(periodFrom=c_ops[0]['date'].isoformat(), periodTo=c_ops[-1]['date'].isoformat()), totals={},
                              pii=[p for p in STORY_PII_EXTRA], keep=STORY_KEEP, recurring=STORY_RECURRING))
-    truths += [layout1(), layout2(), layout3(), layout4(), layout5(), layout6(), layout7(), csv_cp1251()]
+    truths += [layout1(), layout2(), layout3(), layout4(), layout5(), layout6(), layout7(), layout_chrome(render=use_chrome), layout_ten_pages(),
+               csv_cp1251(), csv_semicolon(), csv_comma()]
     ok, no, bad = encrypted()
     truths.append(ok)
     no['_name'] = 'encrypted-no-password'
@@ -1176,6 +1504,7 @@ def main():
     truths += [no, bad]
     for n in negatives():
         truths.append(n)
+    truths.append(negative_blank())
     for t in truths:
         write_truth(t)
     manifest = [
