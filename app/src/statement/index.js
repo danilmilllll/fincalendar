@@ -167,6 +167,7 @@ async function run(input, opts) {
   const { items, mode, newestFirst } = resolveDirections(t.rows);
   if (!items.length) throw new StatementError('empty');
   const { layout, features } = layoutCode(src.source, t, mode, newestFirst);
+  if (src.source === 'pdf' && src.pages.some((p) => p.rotation)) features.push('rotated');
   const ops = [];
   const info = [];
   progress(o, 'rows', { n: 0 });

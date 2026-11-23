@@ -21,12 +21,14 @@ export function headerRole(text) {
   if (!t || t.length > 60 || /\d{3,}/.test(t)) return null;
   if (/^(№|n|#|no)\.?\s*(п\/п|пп)?$/.test(t)) return 'num';
   if (/остат|баланс|сальдо|balance/.test(t)) return 'balance';
-  if (/(^|[\s(/])(приход|поступлени\S*|зачислени\S*|пополнени\S*|кредит|credit|income|deposits?)([\s,)/]|$)/.test(t) && !/кредитн/.test(t)) return 'income';
-  if (/(^|[\s(/])(расход|списани\S*|дебет|debit|withdrawals?|expenses?)([\s,)/]|$)/.test(t)) return 'expense';
-  if (/дата|^date\b|\bdate$/.test(t)) {
+  // «Дата списания», «Дата зачисления» — это даты, а не колонки денег: дату проверяем раньше прихода и расхода
+  const isDate = /(^|[^а-яё])дата([^а-яё]|$)|^date\b|\bdate$/.test(t) && !/сумм|amount/.test(t);
+  if (isDate) {
     if (/списани|проведени|обработк|исполнени|отражени|расчет|платеж|по сч|зачислени|поступлени|posting|processing|value/.test(t)) return 'postDate';
     return 'date';
   }
+  if (/(^|[\s(/])(приход|поступлени\S*|зачислени\S*|пополнени\S*|кредит|credit|income|deposits?)([\s,)/]|$)/.test(t) && !/кредитн/.test(t)) return 'income';
+  if (/(^|[\s(/])(расход|списани\S*|дебет|debit|withdrawals?|expenses?)([\s,)/]|$)/.test(t)) return 'expense';
   if (/^(время|time)( операции)?$/.test(t)) return 'time';
   if (/\bmcc\b|(?:^|[^а-яёa-z0-9])мсс(?![а-яёa-z0-9])|код категории|код тсп/.test(t)) return 'mcc';
   if (/сумм|amount|итого/.test(t)) {
@@ -187,6 +189,8 @@ function nearestTextColumn(zones, unit) {
 }
 
 const CURRENCY_WORD = /^(₽|руб\.?|rub|rur|usd|eur|cny|kzt|byn|gbp|chf|try|aed|\$|€)$/i;
+// похоже на деньги: копейки, группы разрядов или знак валюты («1 340,00», «−905,5», «2 000 ₽», «12.99 USD»)
+const MONEY_LIKE = /[.,]\d{1,2}(?:\s*(?:₽|руб\.?|rub|rur|[a-z]{3}))?\)?$|\d{1,3}(?:[   ']\d{3})+|₽|руб|rub|rur|usd|eur|\$|€/i;
 
 function unitKind(text) {
   const d = parseDateCell(text);
@@ -206,17 +210,41 @@ export function assignLine(line, columns) {
   const zones = zoneBounds(columns);
   const res = { dates: {}, time: null, amounts: {}, texts: {}, currencies: {} };
   const units = [];
-  for (const cell of line.cells) {
+  line.cells.forEach((cell, cellId) => {
     const k = unitKind(cell.text);
-    if (k.kind !== 'text') { units.push({ ...cell, ...k }); continue; }
+    if (k.kind !== 'text') { units.push({ ...cell, ...k, cellId }); return; }
     const inside = line.pieces.filter((p) => p.x0 >= cell.x0 - 0.01 && p.x1 <= cell.x1 + 0.01);
-    if (inside.length <= 1) { units.push({ ...cell, kind: 'text' }); continue; }
-    for (const p of inside) units.push({ ...p, ...unitKind(p.text) });
-  }
+    if (inside.length <= 1) { units.push({ ...cell, kind: 'text', cellId }); return; }
+    for (const p of inside) {
+      const k2 = unitKind(p.text);
+      // число внутри текстовой ячейки — сумма, только если записано как деньги (копейки, разряды, знак валюты):
+      // «MCC 4121», «+7 (921) …», «№ 12» остаются текстом описания
+      if (k2.kind === 'amount' && !MONEY_LIKE.test(p.text.trim())) { units.push({ ...p, kind: 'text', cellId }); continue; }
+      units.push({ ...p, ...k2, cellId });
+    }
+  });
   const pushText = (role, text) => { (res.texts[role] = res.texts[role] || []).push(text); };
+  // слова одной ячейки (PDF, где каждое слово или буква — отдельный фрагмент) остаются в колонке первого слова,
+  // пока между ними не начинается другая колонка шапки
+  const reach = 2 * (line.h || 8);
+  let prev = null;
+  const continues = (u) => prev && prev.cellId === u.cellId
+    && !zones.cols.some((c) => c !== prev.col && c.x0 > prev.x1 - 0.5 && c.x0 <= u.x0 + reach);
   for (const u of units) {
+    if (u.kind === 'text' && continues(u)) {
+      pushText(prev.role, u.text);
+      prev = { ...prev, x1: u.x1 };
+      continue;
+    }
     const cx = (u.x0 + u.x1) / 2;
-    const col = zoneOf(zones, cx);
+    let col = zoneOf(zones, cx);
+    // текст и номера внутри текста выровнены влево и переносятся вправо: шапка колонки часто уже самой колонки,
+    // поэтому хвост длинного описания («… договору ГПХ № 1400000123») не должен уходить в соседнюю колонку
+    // по центру фрагмента — решает его левый край, если он стоит в текстовой колонке
+    if (u.kind === 'text' || (u.kind === 'amount' && col && isTextRole(col.role))) {
+      const left = zoneOf(zones, u.x0 + 0.5);
+      if (left && isTextRole(left.role)) col = left;
+    }
     const role = col ? col.role : 'description';
     if (u.kind === 'date') {
       if (isDateRole(role) && role !== 'time') {
@@ -241,16 +269,10 @@ export function assignLine(line, columns) {
       continue;
     }
     // текст
-    if (isAmountRole(role)) {
-      if (CURRENCY_WORD.test(u.text.trim())) { res.currencies[role] = u.text.trim(); continue; }
-      pushText(nearestTextColumn(zones, u)?.role || 'description', u.text);
-      continue;
-    }
-    if (isDateRole(role)) {
-      pushText(nearestTextColumn(zones, u)?.role || 'description', u.text);
-      continue;
-    }
-    pushText(role, u.text);
+    if (isAmountRole(role) && CURRENCY_WORD.test(u.text.trim())) { res.currencies[role] = u.text.trim(); prev = null; continue; }
+    const target = isAmountRole(role) || isDateRole(role) ? (nearestTextColumn(zones, u)?.role || 'description') : role;
+    pushText(target, u.text);
+    prev = { cellId: u.cellId, col, role: target, x1: u.x1 };
   }
   return res;
 }

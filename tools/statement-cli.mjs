@@ -70,26 +70,52 @@ function strings(value, out = []) {
   return out;
 }
 
+const PATRONYMIC_END = /(ович|евич|ич|овн|евн|ичн)[а-я]{0,3}$/;
+const WORD_RE = /^[a-zа-я][a-zа-я-]*[a-zа-я]$/;
+
 /**
- * Утечки ПДн: значения из truth.pii (и их токены), найденные в результате.
- * Текст — без учёта регистра и «ё»; номера — по цифрам (≥ 6 цифр) в каждой строке результата.
+ * Формы значения ПДн для поиска в результате (pii-redaction-spec.md, раздел 10, И-1):
+ * значение целиком; цифры (номера от 6 цифр); последние 10 цифр телефона; имя ящика e-mail;
+ * у ФИО — основы фамилии и отчества от 5 букв (в любом падеже), части двойной фамилии и пары слов
+ * «Фамилия Имя», «Имя Отчество»; токены эталона. Имя отдельно не ищется — оно законно бывает в названиях
+ * магазинов («Кафе «Анна Пицца»»). → { text: [...], digit: [...] }
+ */
+export function piiForms(p) {
+  const value = String(p.value ?? '');
+  const v = normText(value);
+  const text = new Set();
+  const digit = new Set();
+  if (v.length >= 4) text.add(v);
+  const d = digits(value);
+  if (d.length >= 6) digit.add(d);
+  if (p.type === 'phone' && d.length >= 10) digit.add(d.slice(-10));
+  if (p.type === 'email' && v.includes('@')) { const local = v.split('@')[0]; if (local.length >= 3) text.add(local); }
+  if (p.type === 'fio' || p.type === 'person_name') {
+    const words = v.split(/[\s.,]+/).filter((w) => WORD_RE.test(w));
+    words.forEach((w, i) => {
+      if (PATRONYMIC_END.test(w)) { const s = w.slice(0, -2); if (s.length >= 5) text.add(s); return; }
+      if (words[i + 1] && PATRONYMIC_END.test(words[i + 1])) return; // имя перед отчеством отдельно не ищем
+      for (const part of new Set([w, ...w.split('-')])) { const s = part.slice(0, -1); if (s.length >= 5) text.add(s); }
+    });
+    for (let i = 0; i + 1 < words.length; i++) text.add(`${words[i]} ${words[i + 1]}`);
+  }
+  for (const tok of p.tokens || []) { const t = normText(tok); if (t.length >= 4) text.add(t); }
+  return { text: [...text], digit: [...digit] };
+}
+
+/**
+ * Утечки ПДн: формы значений из truth.pii (piiForms), найденные в результате.
+ * Каждая форма ищется в каждом строковом поле отдельно (без учёта регистра, «ё» и кавычек), номера —
+ * в «цифровой проекции» поля (только цифры этого поля), а не всей строки JSON.
  */
 export function findPiiLeaks(result, truth) {
-  const all = strings(result);
-  const text = normText(all.join(' \u0001 '));
-  const digitRuns = all.map(digits).filter((d) => d.length >= 6);
+  const fields = strings(result).map((s) => ({ text: normText(s), digits: digits(s) }));
   const leaks = [];
   for (const p of truth.pii || []) {
-    const v = normText(p.value);
-    if (v.length >= 4 && text.includes(v)) { leaks.push({ type: p.type, what: 'value' }); continue; }
-    const d = digits(p.value);
-    if (d.length >= 6 && digitRuns.some((r) => r.includes(d))) { leaks.push({ type: p.type, what: 'digits' }); continue; }
-    for (const tok of p.tokens || []) {
-      const t = normText(tok);
-      if (t.length < 3) continue;
-      const re = new RegExp(`(^|[^а-яa-z])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^а-яa-z])`);
-      if (re.test(text)) { leaks.push({ type: p.type, what: 'token' }); break; }
-    }
+    const forms = piiForms(p);
+    const byText = forms.text.find((f) => fields.some((x) => x.text.includes(f)));
+    if (byText) { leaks.push({ type: p.type, what: byText === normText(p.value) ? 'value' : 'form' }); continue; }
+    if (forms.digit.some((f) => fields.some((x) => x.digits.includes(f)))) leaks.push({ type: p.type, what: 'digits' });
   }
   return leaks;
 }

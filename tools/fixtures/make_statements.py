@@ -11,6 +11,7 @@
 Запуск из корня репозитория:
     python -X utf8 tools/fixtures/make_statements.py            # всё, главный пример печатается в Chrome
     python -X utf8 tools/fixtures/make_statements.py --no-chrome # без Chrome: главный PDF не пересобирается
+    python -X utf8 tools/fixtures/make_statements.py --only layout7  # только названные макеты, манифест дополняется
 
 Нужно: PyMuPDF (pymupdf), шрифты DejaVu (берутся из matplotlib), для главного примера — playwright и Chrome.
 Результат: app/samples/statements/*.pdf|*.csv|*.truth.json и manifest.json.
@@ -441,6 +442,50 @@ class Pdf:
         self.doc.close()
 
 
+class GlyphPdf(Pdf):
+    """Альбомные страницы, где каждый символ — отдельный фрагмент текста, а порядок фрагментов на странице
+    перемешан (так pdf.js не склеит их обратно в строки — как у генераторов отчётов, которые ставят каждую
+    букву отдельно). После сохранения страницы можно повернуть: rotations — градусы для каждой страницы."""
+    W, H = 842, 595
+
+    def __init__(self, seed, rotations=()):
+        super().__init__()
+        self.rnd = random.Random(seed)
+        self.glyphs = {}
+        self.rotations = list(rotations)
+
+    def new_page(self):
+        page = super().new_page()
+        self.glyphs[page.number] = []
+        return page
+
+    def text(self, x, y, s, size=8.5, font='r', align='left', color=(0, 0, 0)):
+        if not s:
+            return
+        w = self.width(s, size, font)
+        if align == 'right':
+            x -= w
+        elif align == 'center':
+            x -= w / 2
+        f = self.fonts[font]
+        for i, ch in enumerate(s):
+            if ch.strip():
+                self.glyphs[self.page.number].append((x + f.text_length(s[:i], fontsize=size), y, ch, size, font))
+
+    def save(self, path, **kw):
+        for pno, glyphs in self.glyphs.items():
+            page = self.doc[pno]
+            self.rnd.shuffle(glyphs)
+            tw = pymupdf.TextWriter(page.rect)
+            for x, y, ch, size, font in glyphs:
+                tw.append((x, y), ch, font=self.fonts[font], fontsize=size)
+            tw.write_text(page)
+        for pno, deg in enumerate(self.rotations):
+            if pno < self.doc.page_count and deg:
+                self.doc[pno].set_rotation(deg)
+        super().save(path, **kw)
+
+
 def header_lines(pdf, lines, y=48, size=8.5, gap=12.5):
     for item in lines:
         if isinstance(item, tuple):
@@ -453,15 +498,16 @@ def header_lines(pdf, lines, y=48, size=8.5, gap=12.5):
 
 
 def table_pdf(path, header, cols, ops, cell, *, opening=None, footer=None, totals=None, end=None, row_gap=4.5,
-              size=8.0, page_footer=None, desc_col=None, metadata=None, encrypt=None):
+              size=8.0, page_footer=None, desc_col=None, metadata=None, encrypt=None, pdf=None):
     """Таблица с переносом описаний, повтором шапки на каждой странице и колонтитулом.
-    cols: [(заголовок, x0, x1, выравнивание)]; cell(op, balance) → список значений колонок."""
-    pdf = Pdf()
+    cols: [(заголовок, x0, x1, выравнивание)]; cell(op, balance) → список значений колонок.
+    pdf — свой «писатель» страниц (например, GlyphPdf); по умолчанию обычный Pdf."""
+    pdf = pdf or Pdf()
     pdf.new_page()
     y = header_lines(pdf, header)
     bal = balances(ops, opening or 0)
     line_h = size * 1.25
-    bottom = Pdf.H - 60
+    bottom = pdf.H - 60
     pages = []
 
     def draw_head(y0):
@@ -470,7 +516,7 @@ def table_pdf(path, header, cols, ops, cell, *, opening=None, footer=None, total
             for k, t in enumerate(parts):
                 pdf.text(x1 if al == 'right' else x0, y0 + k * line_h, t, size=size, font='b', align=al)
         h = (max(len(c[0].split('\n')) for c in cols) - 1) * line_h
-        pdf.page.draw_line((40, y0 + h + 4), (Pdf.W - 40, y0 + h + 4), width=0.6)
+        pdf.page.draw_line((40, y0 + h + 4), (pdf.W - 40, y0 + h + 4), width=0.6)
         return y0 + h + line_h + 6
 
     y = draw_head(y + 6)
@@ -509,7 +555,7 @@ def table_pdf(path, header, cols, ops, cell, *, opening=None, footer=None, total
         for i in range(len(pages)):
             pdf.page = pdf.doc.load_page(i)
             pdf.used = set()
-            pdf.text(Pdf.W / 2, Pdf.H - 28, page_footer(i + 1, len(pages)), size=7, align='center', color=(0.35, 0.35, 0.35))
+            pdf.text(pdf.W / 2, pdf.H - 28, page_footer(i + 1, len(pages)), size=7, align='center', color=(0.35, 0.35, 0.35))
     save_kw = {}
     if encrypt:
         save_kw = dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=encrypt, owner_pw=encrypt + '-owner', permissions=int(pymupdf.PDF_PERM_PRINT | pymupdf.PDF_PERM_COPY))
@@ -843,6 +889,86 @@ def layout6():
 
 
 # ---------------------------------------------------------------------
+# Макет 7: альбомная выписка, сохранённая повёрнутой (страницы в разные стороны), каждый символ — отдельный
+# фрагмент в перемешанном порядке, «Дата операции / Дата списания», узкая подпись над широкой колонкой
+# описания (хвосты описаний заходят за середину между подписями), категория банка, итоги в конце
+# ---------------------------------------------------------------------
+
+LUKINA = dict(fio='Лукина Таисия Марковна', short='Лукина Т.М.', latin='LUKINA TAISIIA', birth='19.06.1992', phone='+7 (912) 404-55-66',
+              email='t.lukina@example.net', account='40817810300000005209', card_masked='2202 20** **** 6633')
+
+
+def layout7():
+    o = Ops(99)
+    emp = 'ООО «Горизонт-Логистик»'
+    for d, desc, amt in ((D(2026, 8, 10), 'Заработная плата за июль', 46300), (D(2026, 8, 25), 'Аванс за август', 20000),
+                         (D(2026, 9, 10), 'Заработная плата за август', 46300), (D(2026, 9, 25), 'Аванс за сентябрь', 20000)):
+        o.add(d, f'{desc}. {emp}', amt, 'income', 'income', emp, bankcat='Зарплата', time='11:20')
+    for d, amt in ((D(2026, 8, 18), 9500), (D(2026, 9, 18), 11000)):
+        o.add(d, 'Зачисление по договору ГПХ № 2400000456 от ООО «Ясная линия» за вёрстку макетов', amt, 'income', 'income', 'ООО «Ясная линия»',
+              bankcat='Пополнения', pii={'account': 1}, time='15:05')
+    for d in (D(2026, 8, 5), D(2026, 9, 5)):
+        o.add(d, 'Оплата услуг: домашний интернет и ТВ, лицевой счёт 550012345678', -890, 'payment', 'utilities', 'домашний интернет и ТВ',
+              bankcat='Связь и интернет', pii={'account': 1}, time='09:10')
+    for d in (D(2026, 8, 14), D(2026, 9, 14)):
+        o.add(d, 'Погашение кредита по договору № 3300/2026-ПК', -6870, 'payment', 'finance', 'Платёж по кредиту', bankcat='Кредиты', pii={'account': 1}, time='10:00')
+    for d in (D(2026, 8, 31), D(2026, 9, 30)):
+        o.add(d, 'Плата за обслуживание карты', -99, 'fee', 'finance', 'Комиссия банка', bankcat='Комиссии', time='23:00')
+    o.add(D(2026, 8, 3), 'Перевод по номеру телефона +7 (912) 345-67-89 Ирина К.', -2000, 'transfer', 'transfers', 'Перевод физлицу', bankcat='Переводы',
+          pii={'phone': 1, 'person_name': 1})
+    o.add(D(2026, 9, 21), 'Перевод от Соколов Артём Игоревич', 3500, 'transfer', 'income', 'Перевод от физлица', bankcat='Переводы', pii={'person_name': 1})
+    o.add(D(2026, 9, 15), f'Перевод с карты на карту ****6633 {LUKINA["short"]}', -15000, 'transfer', 'transfers', 'Перевод между своими счетами',
+          bankcat='Переводы', pii={'card': 1, 'fio': 1})
+    o.add(D(2026, 8, 12), 'Снятие наличных в банкомате 00987654 ЕКАТЕРИНБУРГ', -3000, 'cash', 'cash', 'Снятие наличных', mcc=6011, bankcat='Наличные')
+    o.add(D(2026, 8, 27), 'Возврат покупки. Магазин обуви «Шаг». MCC 5661', 2490, 'refund', 'clothes', 'Возврат: Магазин обуви «Шаг»', mcc=5661, bankcat='Возвраты')
+    plan = [(D(2026, 8, 1), 'groceries', 1870.4), (D(2026, 8, 2), 'cafe', 455), (D(2026, 8, 6), 'pharmacy', 760), (D(2026, 8, 8), 'groceries', 2315),
+            (D(2026, 8, 11), 'shoes', 2490), (D(2026, 8, 15), 'taxi', 530), (D(2026, 8, 16), 'groceries', 1640.9), (D(2026, 8, 20), 'fuel', 2800),
+            (D(2026, 8, 22), 'cinema', 900), (D(2026, 8, 23), 'groceries', 2088), (D(2026, 8, 29), 'market', 3150), (D(2026, 9, 1), 'books', 1180),
+            (D(2026, 9, 3), 'groceries', 1962.3), (D(2026, 9, 6), 'cafe', 610), (D(2026, 9, 9), 'pharmacy', 342.5), (D(2026, 9, 12), 'groceries', 2540),
+            (D(2026, 9, 17), 'taxi', 465), (D(2026, 9, 19), 'groceries', 1499), (D(2026, 9, 24), 'market', 1275), (D(2026, 9, 26), 'cafe', 380)]
+    for d, k, a in plan:
+        o.buy(d, k, a, desc_fmt='Оплата товаров и услуг. {m} ЕКАТЕРИНБУРГ RUS. MCC {mcc}')
+    ops = o.sorted()
+    for op in ops:
+        op['post'] = op['date'] + dt.timedelta(days=1 if op['date'].weekday() < 4 else 3)
+    opening = 18500.00
+    bal = balances(ops, opening)
+    inc, exp = totals_of(ops)
+    p = LUKINA
+    header = [('Другой банк', 'b', 11), ('Выписка по счёту', 'b', 12), f'Клиент: {p["fio"]}', f'Дата рождения: {p["birth"]}',
+              f'Телефон: {p["phone"]}   E-mail: {p["email"]}', f'Счёт: {p["account"]}   Карта: {p["card_masked"]} {p["latin"]}',
+              'Период: с 01.08.2026 по 30.09.2026', f'Остаток на начало периода: {money(opening)}{NB}₽']
+    cols = [('Дата\nоперации', 40, 98, 'left'), ('Дата\nсписания', 104, 162, 'left'), ('Описание операции', 170, 540, 'left'),
+            ('Категория', 556, 640, 'left'), ('Сумма, ₽', 650, 728, 'right'), ('Остаток, ₽', 736, 802, 'right')]
+    pages = table_pdf(OUT / 'layout-rotated-glyphs.pdf', header, cols, ops,
+                      lambda op, b: [ddmmyyyy(op['date']), ddmmyyyy(op['post']), op['desc'], op['bankcat'], money(op['amount'], 'minus'), money(b)],
+                      opening=opening, size=8.0, row_gap=5,
+                      totals=[f'Итого поступлений: {money(inc)}{NB}₽', f'Итого списаний: {money(exp)}{NB}₽', f'Остаток на конец периода: {money(bal[-1])}{NB}₽'],
+                      end=['Выписка сформирована 01.10.2026'], page_footer=lambda i, n: f'Страница {i} из {n}',
+                      pdf=GlyphPdf(87, rotations=(90, 270, 90, 270)))
+    assert pages >= 2, 'макет должен занимать несколько страниц'
+    header_counts = dict(fio=2, birth_date=1, phone=1, email=1, account=1, card=1)
+    return base_truth('layout-rotated-glyphs.pdf',
+                      'Альбомная выписка, сохранённая повёрнутой; каждый символ — отдельный фрагмент в перемешанном порядке; дата операции и дата списания; '
+                      'узкая подпись над широкой колонкой описания',
+                      ops, header_counts, statement=dict(periodFrom='2026-08-01', periodTo='2026-09-30', accountMask='••5209', openingBalance=opening, closingBalance=bal[-1]),
+                      totals=dict(totalsMatch=True, balanceChain=True),
+                      pii=[dict(type='fio', value=p['fio'], tokens=['лукин', 'марковн']), dict(type='fio', value=p['short']), dict(type='fio', value=p['latin'], tokens=['lukin']),
+                           dict(type='birth_date', value=p['birth']), dict(type='phone', value=p['phone']), dict(type='email', value=p['email']),
+                           dict(type='account', value=p['account']), dict(type='card', value=p['card_masked']),
+                           dict(type='person_name', value='Ирина К.'), dict(type='phone', value='+7 (912) 345-67-89'),
+                           dict(type='person_name', value='Соколов Артём Игоревич', tokens=['соколов', 'игоревич']),
+                           dict(type='account', value='2400000456'), dict(type='account', value='550012345678'), dict(type='account', value='3300/2026-ПК')],
+                      keep=['ООО «Горизонт-Логистик»', 'ООО «Ясная линия»', 'Продукты «Северный двор»', 'Магазин обуви «Шаг»', 'Кинотеатр «Октава»'],
+                      recurring=[dict(kind='salary', direction='in', dayOfMonth=10, amount=46300, nextDate='2026-11-10'),
+                                 dict(kind='salary', direction='in', dayOfMonth=25, amount=20000, nextDate='2026-10-25'),
+                                 dict(kind='side_income', direction='in', dayOfMonth=18, amount=10250, nextDate='2026-10-18', titleIncludes='Ясная линия'),
+                                 dict(kind='bill', direction='out', dayOfMonth=5, amount=-890, nextDate='2026-11-05'),
+                                 dict(kind='loan', direction='out', dayOfMonth=14, amount=-6870, nextDate='2026-10-14'),
+                                 dict(kind='fee', direction='out', amount=-99)])
+
+
+# ---------------------------------------------------------------------
 # CSV в Windows-1251, запятая, кавычки, приход и расход, итоговая строка
 # ---------------------------------------------------------------------
 
@@ -989,8 +1115,38 @@ def write_truth(t):
     (OUT / f'{name}.truth.json').write_text(json.dumps(t, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 
 
+def manifest_entry(t):
+    return dict(file=t['file'], title=t.get('title', t['file']), description='Тестовый пример для проверки разбора.', inApp=False)
+
+
+def build_only(names):
+    """Пересобрать только названные макеты (например, --only layout7): остальные файлы и записи манифеста не меняются."""
+    builders = {'layout1': layout1, 'layout2': layout2, 'layout3': layout3, 'layout4': layout4, 'layout5': layout5,
+                'layout6': layout6, 'layout7': layout7, 'csv_cp1251': csv_cp1251}
+    unknown = [n for n in names if n not in builders]
+    if unknown:
+        raise SystemExit(f'неизвестные макеты: {", ".join(unknown)}; есть: {", ".join(builders)}')
+    path = OUT / 'manifest.json'
+    manifest = json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+    for n in names:
+        t = builders[n]()
+        write_truth(t)
+        entry = manifest_entry(t)
+        idx = next((i for i, m in enumerate(manifest) if m['file'] == entry['file']), None)
+        if idx is not None:
+            manifest[idx] = entry
+        else:
+            last_layout = max([i for i, m in enumerate(manifest) if m['file'].startswith('layout-')], default=len(manifest) - 1)
+            manifest.insert(last_layout + 1, entry)
+        print(f'{entry["file"]:40} {(OUT / entry["file"]).stat().st_size:>8}')
+    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    if '--only' in sys.argv:
+        build_only(sys.argv[sys.argv.index('--only') + 1].split(','))
+        return
     use_chrome = '--no-chrome' not in sys.argv
     truths = []
     s_ops = story_ops('pdf')
@@ -1009,7 +1165,7 @@ def main():
     truths.append(base_truth('story-other-bank.csv', 'Та же выписка в CSV: точка с запятой, MCC, маска карты, отклонённая операция',
                              c_ops, {}, statement=dict(periodFrom=c_ops[0]['date'].isoformat(), periodTo=c_ops[-1]['date'].isoformat()), totals={},
                              pii=[p for p in STORY_PII_EXTRA], keep=STORY_KEEP, recurring=STORY_RECURRING))
-    truths += [layout1(), layout2(), layout3(), layout4(), layout5(), layout6(), csv_cp1251()]
+    truths += [layout1(), layout2(), layout3(), layout4(), layout5(), layout6(), layout7(), csv_cp1251()]
     ok, no, bad = encrypted()
     truths.append(ok)
     no['_name'] = 'encrypted-no-password'
@@ -1025,7 +1181,7 @@ def main():
     ]
     for t in truths:
         if t['file'] not in [m['file'] for m in manifest]:
-            manifest.append(dict(file=t['file'], title=t.get('title', t['file']), description='Тестовый пример для проверки разбора.', inApp=False))
+            manifest.append(manifest_entry(t))
     (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
     for f in sorted(OUT.iterdir()):
         print(f'{f.name:40} {f.stat().st_size:>8}')

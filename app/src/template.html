@@ -5,8 +5,9 @@
 <meta http-equiv="Content-Security-Policy" content="@CSP@">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0B2380">
 <meta name="description" content="{{app.subtitle}}">
-<title>{{app.title}}&nbsp;— демо v2</title>
+<title>{{app.title}}</title>
 <!-- Собрано app/build.mjs из app/src/*, app/copy.md, data/*.json и app/vendor/*. Не править вручную — правьте исходники и запустите «npm run build». -->
 <script>window.__fcEvents = window.__fcEvents || [];</script>
 <style>
@@ -17,18 +18,17 @@
 <body>
 <div class="scene" aria-hidden="true"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div></div>
 <main class="stage">
-  <aside class="intro" id="panel" aria-label="{{about.title}}">
+  <aside class="intro" id="panel" aria-label="{{panel.title}}">
     <div class="intro-in" id="panelIn"></div>
     <section class="apipanel glass" id="apiPanel" hidden aria-labelledby="apiPanelT"></section>
   </aside>
-  <div class="device">
+  <div class="device" id="device">
     <div class="app" id="app">
       <header class="hdr" id="hdr" data-view="month">
-        <button class="ib glass" type="button" data-act="prev" aria-label="{{aria.prev}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-        <div class="ttl"><small id="hdrSmall">{{hdr.year_small}}</small><strong id="hdrTitle">Октябрь</strong></div>
+        <div class="hdr-l"><button class="ib glass" type="button" data-act="prev" id="hdrPrev" aria-label="{{aria.prev}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button></div>
+        <div class="ttl-w" id="hdrTtl"><div class="ttl"><small>{{hdr.year_small}}</small><strong>{{app.title}}</strong></div></div>
         <div class="hdr-r">
-          <button class="ib glass" type="button" data-act="next" aria-label="{{aria.next}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-          <button class="ib glass" type="button" data-act="settings" aria-label="{{aria.settings}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+          <button class="ib glass" type="button" data-act="next" id="hdrNext" aria-label="{{aria.next}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
           <button class="ib glass only-m" type="button" data-act="about" aria-label="{{aria.info}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
         </div>
       </header>
@@ -36,17 +36,20 @@
       <nav class="tabbar" id="tabbar" aria-label="{{aria.tabs}}">
         <div class="seg glass" id="seg" data-v="month" aria-disabled="true">
           <span class="blob" id="blob" aria-hidden="true"></span>
-          <button type="button" data-act="view" data-v="month" aria-pressed="true" aria-disabled="true">{{tab.month}}</button>
-          <button type="button" data-act="view" data-v="year" aria-pressed="false" aria-disabled="true">{{tab.year}}</button>
-          <button type="button" data-act="view" data-v="offers" aria-pressed="false" aria-disabled="true">{{tab.offers}}</button>
+          <button type="button" data-act="view" data-v="month" aria-current="page" aria-disabled="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2"/></svg><span>{{nav.calendar}}</span></button>
+          <button type="button" data-act="view" data-v="spend" aria-disabled="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V11M10 20V5M15 20v-7M20 20V9M3 20.5h18"/></svg><span>{{nav.spend}}</span></button>
+          <button type="button" data-act="view" data-v="offers" aria-disabled="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1.4 1.4 0 0 1 0 2l-6.2 6.2a1.4 1.4 0 0 1-2 0z"/><circle cx="8.3" cy="8.3" r="1.6"/></svg><span>{{nav.offers}}</span></button>
+          <button type="button" data-act="view" data-v="accounts" aria-disabled="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2.6"/><path d="M2.5 10h19M6.5 15h4"/></svg><span>{{nav.accounts}}</span></button>
         </div>
-        <button class="fab glass" type="button" data-act="add-open" data-from="fab" aria-label="{{aria.fab}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </nav>
       <div class="wrap" id="wrap" inert><div class="sheet glass" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shTitle"></div></div>
+      <div class="onb" id="onb" hidden></div>
+      <div class="dropzone" id="dropzone" hidden aria-hidden="true"><span>{{import.drop}}</span></div>
       <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
     </div>
   </div>
 </main>
+<input type="file" id="fileIn" class="vh" tabindex="-1" aria-hidden="true">
 <script type="application/json" id="bank-api">@BANK_API@</script>
 <script type="application/json" id="calendar-2026">@CALENDAR@</script>
 <script type="application/json" id="copy-ru">@COPY@</script>

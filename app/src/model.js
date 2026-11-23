@@ -1,4 +1,5 @@
 import { spendingByCategory, refundsTotal, categorize, explainCategory, isOwnTransfer, foldForMatch } from './categories.js';
+import { LABELS } from './statement/classify.js';
 
 // =====================================================================
 // Финкалендарь — модель демо (чистые функции: без DOM, без глобального состояния).
@@ -870,7 +871,8 @@ function freeze(offer, opts = {}) {
  * Возвращает {fc, needs, groups:[{id, trigger, date, need, offers}], byId}.
  */
 export function offers(state, fc = forecast(state)) {
-  const needs = findNeeds(state, fc);
+  // «Мои выписки» без остатка: прогноз не построен — и потребностей нет (4.1.1)
+  const needs = fc.noBalance ? [] : findNeeds(state, fc);
   const groups = [];
   // прогноз только по данным банка — для правила «выписка только уменьшает лимит» (И-4)
   let aux = {};
@@ -1032,9 +1034,14 @@ export function scoringSignals(state) {
 // ---------------------------------------------------------------------
 // Аудит правила «кредит — аккуратно» по журналу событий (метрика H3, docs/analytics/metrics.md, п. 5.6)
 // ---------------------------------------------------------------------
-/** Параметры события offer_shown (9.13) — одни и те же в интерфейсе и в тестах. */
-export function shownPayload(offer, screen) {
-  return { offer_id: offer.id, kind: offer.kind, trigger: offer.trigger, screen, group: offer.group, cost_rub: offer.kind === 'credit' ? offer.cost_rub : 0, amount: offer.amount || 0 };
+/**
+ * Параметры события offer_shown (9.13) — одни и те же в интерфейсе и в тестах.
+ * basis (v3, И-4): 'bank_statement', если прогноз учитывает выписку другого банка, иначе 'bank'.
+ */
+export function shownPayload(offer, screen, basis) {
+  const p = { offer_id: offer.id, kind: offer.kind, trigger: offer.trigger, screen, group: offer.group, cost_rub: offer.kind === 'credit' ? offer.cost_rub : 0, amount: offer.amount || 0 };
+  if (basis || offer.basis) p.basis = offer.basis || basis;
+  return p;
 }
 /**
  * Ожидается пустой массив. Принятый, отклонённый или отменённый кредит снимается с экрана (9.2.3).
@@ -1052,6 +1059,17 @@ export function auditCareful(events, opts = {}) {
       if (e.name === 'data_deleted' && e.what === 'all') consent = false;
       if (e.name === 'offer_shown' && (e.kind === 'credit' || e.kind === 'partner') && !consent) problems.push([e.offer_id, 'предложение банка без согласия']);
     }
+  }
+  // v3 (metrics.md, 5.6): после «Персональные предложения банка — выкл.» кредитных показов нет, пока согласие не дано снова;
+  // в режиме «Мои выписки» нет ни кредитных, ни партнёрских показов
+  let optedOut = false, statements = false;
+  for (const e of events) {
+    if (e.name === 'offer_optout' && (e.kind === 'credit' || e.kind === 'all')) optedOut = true;
+    if (e.name === 'consent_changed' && e.consent === 'offers' && e.value === true) optedOut = false;
+    if (e.name === 'data_source_switch') statements = e.source === 'statements';
+    if (e.name !== 'offer_shown') continue;
+    if (optedOut && e.kind === 'credit') problems.push([e.offer_id, 'кредит после отключения предложений']);
+    if (statements && (e.kind === 'credit' || e.kind === 'partner')) problems.push([e.offer_id, 'предложение банка в режиме «Мои выписки»']);
   }
   const shown = events.filter((e) => e.name === 'offer_shown');
   for (const c of shown.filter((e) => e.kind === 'credit')) {
@@ -1162,4 +1180,525 @@ export function yearRows(state, fc = forecast(state)) {
     rows.push(row);
   }
   return rows;
+}
+
+// =====================================================================
+// v3: режим «Мои выписки», счета из выписок других банков, вывод блока 1, траты по категориям,
+// регулярные операции, хранение на устройстве и проверка журнала (docs/ux/mvp-v3-spec.md, разделы 4–7)
+// =====================================================================
+/** Короткий буквенный код строки (FNV-1a → a–z): идентификаторы без цифр счёта — их нельзя писать в журнал (7.4). */
+export function codeOf(str) {
+  let h = 0x811c9dc5;
+  const s = String(str == null ? '' : str);
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  let out = '';
+  for (let i = 0; i < 6; i++) { out += String.fromCharCode(97 + (h % 26)); h = Math.floor(h / 26); }
+  return out;
+}
+
+/**
+ * Контекст режима «Мои выписки» (4.10): «сегодня» — дата устройства, горизонт — 60 дней (Д-3), данных банка нет.
+ * Вне года производственного календаря выходные — суббота и воскресенье, праздники не учитываются (isOffDay).
+ */
+export function buildStatementsContext(calendarJson, today) {
+  const cal = makeCalendar(calendarJson);
+  return {
+    cal, asOf: today, horizonEnd: addDays(today, RULES.statementsHorizon), statementsMode: true,
+    gross: 0, ndfl: calendarJson.example?.ndfl_rate ?? 0.13, advanceDay: null, salaryDay: null, balance: 0,
+    saveAccount: { id: null, balance: 0, rate: 0 }, preapproved: {}, transactions: [], txCount: 0, firstTxDate: today,
+    recurring: [], history: null, planned: { bills: [], incomes: [] }, travel: null,
+  };
+}
+
+const DAILY_TYPES = new Set(['card', 'payment', 'transfer', 'cash', 'fee']);
+/** Поступления, которые не доход: кешбэк и проценты (подписи модуля разбора). */
+const NOT_INCOME = new Set([LABELS.cashback, LABELS.interest].map(foldForMatch));
+const isActiveRec = (r) => r.on !== false && r.status !== 'hidden';
+/** Регулярные операции выписок, которые учитываются в календаре: включены в отчёте и не скрыты. */
+export const activeRecurring = (state, accountId) => (state.stRec || []).filter((r) => isActiveRec(r) && (!accountId || r.accountId === accountId));
+
+/**
+ * Даты повторов регулярной операции выписки после after (не включая) по to: тот же день месяца (медиана модуля разбора),
+ * без переноса на рабочий день (4.7.7); первый повтор — не раньше чем через 20 дней после последнего, как nextDate модуля.
+ */
+export function recurringDates(r, after, to) {
+  const out = [];
+  if (!r || !r.lastDate) return out;
+  if (r.period === 'week') {
+    let d = r.lastDate;
+    for (let i = 0; i < 400; i++) { d = addDays(d, 7); if (d > to) break; if (d > after) out.push(d); }
+    return out;
+  }
+  const day = r.dayOfMonth || +r.lastDate.slice(8, 10);
+  for (let k = 1; k < 120; k++) {
+    const { y, m } = monthParts(shiftMonth(monthKey(r.lastDate), k));
+    const d = ymd(y, m, Math.min(day, daysInMonth(y, m)));
+    if (d > to) break;
+    if (diffDays(r.lastDate, d) < 20) continue;
+    if (d > after) out.push(d);
+  }
+  return out;
+}
+
+/** События счёта из выписки в [from, to]: только после конца выписки; в «Мои выписки» поступления — выплаты (4.10). */
+export function accountEvents(state, acc, from, to) {
+  const prev = addDays(from, -1);
+  const after = prev > acc.periodTo ? prev : acc.periodTo;
+  const payout = isStatementsMode(state);
+  const out = [];
+  for (const r of activeRecurring(state, acc.id)) {
+    for (const date of recurringDates(r, after, to)) {
+      out.push({
+        id: `${r.id}:${date}`, date, amount: r.amount, src: 'st_rec', dir: r.amount > 0 ? 'in' : 'out', recurringId: r.id,
+        accountId: acc.id, mask: acc.mask, kind: r.kind, type: r.type, category: r.category, status: r.status, payout: payout && r.amount > 0,
+      });
+    }
+  }
+  return out.sort(byDate);
+}
+
+/**
+ * Обычные траты счёта в день (Д-2): среднее за последние 90 дней выписки — покупки, наличные, переводы людям и комиссии
+ * за вычетом возвратов, без регулярных операций, переводов между своими счетами и повторов операций банка.
+ */
+export function accountDaily(state, acc) {
+  const to = acc.periodTo;
+  const from0 = addDays(to, -(RULES.historyDays - 1));
+  const from = acc.periodFrom > from0 ? acc.periodFrom : from0;
+  const days = diffDays(from, to) + 1;
+  if (!(days > 0)) return 0;
+  const rec = new Set(activeRecurring(state, acc.id).flatMap((r) => r.operationIds || []));
+  let sum = 0;
+  for (const o of state.stOps || []) {
+    if (o.accountId !== acc.id || o.date < from || o.date > to || o.ownTransfer || o.duplicateOf || rec.has(o.id)) continue;
+    if (o.amount < 0 && DAILY_TYPES.has(o.type)) sum -= o.amount;
+    else if (o.amount > 0 && o.type === 'refund') sum -= o.amount;
+  }
+  return Math.max(0, sum) / days;
+}
+
+/**
+ * Остаток счёта из выписки на дату: конечный остаток выписки; после конца выписки — поток доводится до даты тем же правилом,
+ * что и прогноз (estimated: true, «≈» в блоке 1). Без остатка в выписке: в демо — от нуля на «сегодня», в «Мои выписки» — null.
+ */
+export function accountBalanceAt(state, acc, date) {
+  if (acc.closing == null) return { value: isStatementsMode(state) ? null : 0, estimated: false, unknown: true };
+  let v = acc.closing;
+  if (date <= acc.periodTo) {
+    for (const o of state.stOps || []) if (o.accountId === acc.id && o.date > date && o.date <= acc.periodTo) v -= o.amount;
+    return { value: Math.round(v * 100) / 100, estimated: false };
+  }
+  for (const e of accountEvents(state, acc, addDays(acc.periodTo, 1), date)) v += e.amount;
+  v -= accountDaily(state, acc) * diffDays(acc.periodTo, date);
+  return { value: Math.round(v * 100) / 100, estimated: true };
+}
+
+/** Состояние «только данные банка» — для правила «выписка может только уменьшить кредит» (5.2, И-4). */
+export const bankOnly = (state) => ({ ...state, accounts: [], stOps: [], stRec: [] });
+
+/** Средний день трат для лимита трат и листа дня (C-30): карта банка — за 90 дней; «Мои выписки» — по выпискам. */
+export function avgDaily(state) {
+  if (isStatementsMode(state)) {
+    const s = settingsOf(state);
+    return s.daily != null ? s.daily : (state.accounts || []).reduce((a, acc) => a + accountDaily(state, acc), 0);
+  }
+  if (!isApi(state)) return settingsOf(state).manualDaily;
+  return state.ctx.history ? state.ctx.history.base : 0;
+}
+
+/**
+ * События выписок для сетки за месяц (до «сегодня»): регулярные операции, поступления (без кешбэка и процентов)
+ * и списания от 5 000 ₽. Переводы между своими счетами и повторы операций банка не показываются (4.5.1).
+ */
+export function statementHistoryEvents(state, month) {
+  const accs = new Map((state.accounts || []).map((a) => [a.id, a]));
+  if (!accs.size) return [];
+  const recOf = new Map();
+  for (const r of activeRecurring(state)) for (const id of r.operationIds || []) recOf.set(id, r.id);
+  const out = [];
+  for (const o of state.stOps || []) {
+    if (monthKey(o.date) !== month || o.date > state.ctx.asOf || o.ownTransfer || o.duplicateOf || !accs.has(o.accountId)) continue;
+    const rid = recOf.get(o.id) || null;
+    const income = o.amount > 0 && o.type !== 'refund' && !NOT_INCOME.has(foldForMatch(o.counterparty));
+    if (!rid && !income && !(o.amount <= -RULES.paymentChar)) continue;
+    out.push({ id: o.id, date: o.date, amount: o.amount, dir: o.amount > 0 ? 'in' : 'out', hist: true, src: 'st_hist', recurringId: rid, accountId: o.accountId, mask: accs.get(o.accountId).mask, category: o.category, type: o.type, counterparty: o.counterparty });
+  }
+  return out;
+}
+
+const histMemo = new WeakMap();
+/**
+ * История трат по выпискам для характера дня в «Мои выписки» (4.10): покупки и наличные по дням за последние 90 дней
+ * выписок, медианы по дням недели. История короче 4 недель — null: подписей трат нет (day.char.no_history).
+ */
+export function statementHistory(state) {
+  if (histMemo.has(state)) return histMemo.get(state);
+  const accs = state.accounts || [];
+  let res = null;
+  if (accs.length) {
+    const last = accs.reduce((m, a) => (a.periodTo > m ? a.periodTo : m), accs[0].periodTo);
+    const first = accs.reduce((m, a) => (a.periodFrom < m ? a.periodFrom : m), accs[0].periodFrom);
+    const to = last < state.ctx.asOf ? last : state.ctx.asOf;
+    if (diffDays(first, to) + 1 >= RULES.historyMinDays) {
+      const from0 = addDays(to, -(RULES.historyDays - 1));
+      const from = first > from0 ? first : from0;
+      const rec = new Set(activeRecurring(state).flatMap((r) => r.operationIds || []));
+      const sums = new Map(datesBetween(from, to).map((d) => [d, 0]));
+      for (const o of state.stOps || []) {
+        if (!sums.has(o.date) || o.ownTransfer || o.duplicateOf || rec.has(o.id) || !(o.amount < 0) || (o.type !== 'card' && o.type !== 'cash')) continue;
+        sums.set(o.date, sums.get(o.date) - o.amount);
+      }
+      const days = [...sums].map(([date, amount]) => ({ date, amount, wd: weekday(date), half: 'after_salary' }));
+      const byWeekday = Array.from({ length: 7 }, (_, w) => median(days.filter((x) => x.wd === w).map((x) => x.amount)));
+      // без пар «день недели × половина месяца»: дат аванса и зарплаты в выписках нет — только день недели
+      res = { from, to, days, base: mean(days.map((x) => x.amount)), byWeekday, byPair: {}, avgMedian: mean(byWeekday), schedule: { advanceDay: 25, salaryDay: 10 }, statements: true };
+    }
+  }
+  histMemo.set(state, res);
+  return res;
+}
+
+/**
+ * Вывод блока 1 «хватит ли до зарплаты» (4.1.1, Д-1). P1 — ближайшая выплата после «сегодня», P2 — следующая за ней;
+ * окно — с завтрашнего дня до дня перед P2 (без P2 — до конца горизонта). Серия дней с минусом заканчивается выплатой,
+ * после которой остаток не меньше нуля (как у потребности gap).
+ * → { state: 'short' | 'ok', key: 'short' | 'short_nopay' | 'now_negative' | 'ok' | 'ok_days', date, deficit, payday, payout, days }
+ */
+export function verdict(fc) {
+  const pays = [];
+  for (const d of fc.days) {
+    const p = d.events.filter(isPayoutEv).sort((a, b) => b.amount - a.amount)[0];
+    if (p) pays.push({ date: d.date, src: p.src });
+  }
+  const series = negativeSeries(fc);
+  if (fc.opening < 0) {
+    const s = series[0] && series[0].start === fc.from ? series[0] : null;
+    const after = s ? s.after : fc.days[0] || null;
+    const deficit = Math.round(-Math.min(fc.opening, s ? s.min.balance : 0));
+    return { state: 'short', key: after ? 'now_negative' : 'short_nopay', date: fc.asOf, deficit, payday: after ? after.date : null, payout: after ? payoutOn(after) : null };
+  }
+  const p2 = pays[1] || null;
+  const end = p2 ? addDays(p2.date, -1) : fc.to;
+  const s = series.find((x) => x.start <= end);
+  if (s) return { state: 'short', key: s.after ? 'short' : 'short_nopay', date: s.start, end: s.end, deficit: Math.round(-s.min.balance), payday: s.after ? s.after.date : null, payout: s.after ? payoutOn(s.after) : null };
+  const p = p2 || pays[0];
+  if (!p) return { state: 'ok', key: 'ok_days', days: fc.days.length };
+  return { state: 'ok', key: 'ok', payday: p.date, payout: p.src };
+}
+
+// ---------------------------------------------------------------------
+// v3: траты по категориям (4.1.4, 4.5) — модуль категорий app/src/categories.js, правила клиента — state.rules
+// ---------------------------------------------------------------------
+const opsMemo = new WeakMap();
+/** Операции для «Трат» до «сегодня»: карта банка (демо) и выписки; source — 'bank' | 'statement', у выписки — mask. */
+export function spendOps(state) {
+  if (opsMemo.has(state)) return opsMemo.get(state);
+  const out = [];
+  if (bankMode(state)) for (const t of state.ctx.transactions) if (t.date <= state.ctx.asOf) out.push({ ...t, source: 'bank' });
+  const accs = new Map((state.accounts || []).map((a) => [a.id, a]));
+  for (const o of state.stOps || []) if (accs.has(o.accountId) && o.date <= state.ctx.asOf) out.push({ ...o, source: 'statement', mask: accs.get(o.accountId).mask });
+  out.sort(byDate);
+  opsMemo.set(state, out);
+  return out;
+}
+/** Первая дата данных для «Трат»: раньше неё сравнивать не с чем (cat.compare.none). */
+function dataFrom(state) {
+  let d = bankMode(state) && state.ctx.transactions.length ? state.ctx.firstTxDate : null;
+  for (const a of state.accounts || []) if (!d || a.periodFrom < d) d = a.periodFrom;
+  return d;
+}
+
+/**
+ * Откуда категория операции для листа операции и события category_changed (4.5.3, 7.2):
+ * 'mcc', 'type', 'bank', 'text', 'default', 'rule' (правило «для всех») или 'user' (правка этой операции).
+ * У операций выписки категорию модуль разбора определил по описанию: «данные банка» для них — это 'text' (или 'default').
+ */
+export function categoryInfo(op, rules) {
+  const list = Array.isArray(rules) ? rules : [];
+  const r = explainCategory(op, list);
+  let source = r.source;
+  if (source === 'rule') {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (explainCategory(op, [list[i]]).source === 'rule') { source = list[i].match && list[i].match.id != null ? 'user' : 'rule'; break; }
+    }
+  } else if (op.source === 'statement' && source === 'bank') source = r.id === 'other' ? 'default' : 'text';
+  return { id: r.id, source };
+}
+const isSpendOp = (o) => !o.duplicateOf && !isOwnTransfer(o) && (o.amount < 0 || o.type === 'refund');
+
+/**
+ * Траты месяца (4.1.4, 4.5.1): текущий месяц — с 1-го по «сегодня» против тех же чисел прошлого месяца
+ * (в коротком месяце — по последнее число), прошедший — целиком против предыдущего; первый месяц данных — без сравнения.
+ * → { month, future, current, from, to, total, prevTotal, delta, compare: less|more|same|none, cats, refunds, otherDefault, count }
+ */
+export function spendView(state, month) {
+  const asOf = state.ctx.asOf, cur = monthKey(asOf);
+  if (month > cur) return { month, future: true, current: false, cats: [], total: 0, count: 0 };
+  const rules = state.rules || [];
+  const ops = spendOps(state);
+  const isCur = month === cur;
+  const { y, m } = monthParts(month);
+  const from = ymd(y, m, 1), to = isCur ? asOf : ymd(y, m, daysInMonth(y, m));
+  const pm = monthParts(shiftMonth(month, -1)), pdim = daysInMonth(pm.y, pm.m);
+  const pFrom = ymd(pm.y, pm.m, 1), pTo = isCur ? ymd(pm.y, pm.m, Math.min(+asOf.slice(8, 10), pdim)) : ymd(pm.y, pm.m, pdim);
+  const curOps = ops.filter((o) => o.date >= from && o.date <= to);
+  const prevOps = ops.filter((o) => o.date >= pFrom && o.date <= pTo);
+  const cats = spendingByCategory(curOps, rules);
+  const prevCats = new Map(spendingByCategory(prevOps, rules).map((c) => [c.id, c.amount]));
+  const total = Math.round(cats.reduce((s, c) => s + c.amount, 0) * 100) / 100;
+  const prevTotal = Math.round([...prevCats.values()].reduce((s, v) => s + v, 0) * 100) / 100;
+  const df = dataFrom(state);
+  const comparable = !!df && df <= pFrom && prevTotal > 0;
+  const delta = total - prevTotal;
+  const compare = !comparable ? 'none' : Math.abs(delta) < RULES.sameShare * prevTotal ? 'same' : delta < 0 ? 'less' : 'more';
+  const list = cats.map((c) => {
+    const p = prevCats.get(c.id) || 0;
+    const pct = comparable && p > 0 ? Math.round(((c.amount - p) / p) * 100) : null;
+    return { ...c, prev: p, deltaPct: pct != null && Math.abs(pct) >= RULES.catDeltaMin ? pct : null };
+  });
+  const spending = curOps.filter(isSpendOp);
+  const otherDefault = spending.filter((o) => o.amount < 0 && categoryInfo(o, rules).source === 'default').length;
+  return {
+    month, future: false, current: isCur, from, to, prevFrom: pFrom, prevTo: pTo, total, prevTotal, delta, compare,
+    cats: list, refunds: refundsTotal(curOps, rules), otherDefault, count: spending.filter((o) => o.amount < 0).length,
+  };
+}
+
+/** Операции категории за месяц (лист категории, 4.5.3): траты и возвраты, новые сверху. id — код категории или 'default'. */
+export function categoryOps(state, month, catId) {
+  const v = spendView(state, month);
+  if (v.future) return [];
+  const rules = state.rules || [];
+  return spendOps(state).filter((o) => o.date >= v.from && o.date <= v.to && isSpendOp(o) && (catId === 'default' ? o.amount < 0 && categoryInfo(o, rules).source === 'default' : categorize(o, rules) === catId))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+const GENERIC_NAMES = new Set(Object.values(LABELS).map(foldForMatch));
+/** Можно ли запомнить правило «для всех операций» (4.5.3): не для переводов людям, своих счетов, наличных и операций без названия. */
+export function ruleAllowed(op) {
+  if (!op || !op.counterparty || op.type === 'transfer' || op.type === 'cash' || isOwnTransfer(op)) return false;
+  return !GENERIC_NAMES.has(foldForMatch(op.counterparty));
+}
+/** Сколько трат перенесёт правило «для всех» (кнопка «Перенести N операций…»): тот же контрагент после foldForMatch. */
+export function ruleScope(state, op) {
+  const f = foldForMatch(op.counterparty);
+  return spendOps(state).filter((o) => foldForMatch(o.counterparty) === f && isSpendOp(o)).length;
+}
+/** Правка категории (4.5.3, Д-15): «для всех» — { match: { counterparty } }, одна операция — { match: { id } }. */
+export function withCategoryRule(state, op, category, scope) {
+  const all = scope === 'all';
+  const f = foldForMatch(op.counterparty);
+  const same = (r) => r && r.match && typeof r.match === 'object' && (all
+    ? r.match.id == null && r.match.counterparty != null && foldForMatch(r.match.counterparty) === f
+    : r.match.id === op.id);
+  const match = all ? { counterparty: op.counterparty } : { id: op.id };
+  return { ...state, rules: [...(state.rules || []).filter((r) => !same(r)), { match, category }] };
+}
+
+// ---------------------------------------------------------------------
+// v3: регулярные операции (4.5.4) и лист «Проверьте платежи» (4.5.5)
+// ---------------------------------------------------------------------
+/** Регулярные операции: поступления и платежи банка и выписок; скрытые — отдельно. */
+export function regularView(state) {
+  const incomes = [], payments = [], hidden = [];
+  const ctx = state.ctx;
+  if (bankMode(state)) {
+    const s = settingsOf(state);
+    const next = payouts(ctx, addDays(ctx.asOf, 1), addDays(ctx.asOf, 62), s);
+    for (const kind of ['advance', 'salary']) {
+      const p = next.find((x) => x.kind === kind);
+      if (p) incomes.push({ id: kind, source: 'bank', kind, day: kind === 'advance' ? s.advanceDay : s.salaryDay, amount: p.amount, status: 'confirmed' });
+    }
+    for (const r of ctx.recurring) {
+      const st = state.recurringStatus[r.id];
+      const row = { id: r.id, source: 'bank', kind: 'bill', day: r.day, amount: -r.amount, status: st, confidence: r.confidence, period: r.interval === 'semiannual' ? 'semi' : 'month' };
+      (st === 'hidden' ? hidden : payments).push(row);
+    }
+  }
+  const accs = new Map((state.accounts || []).map((a) => [a.id, a]));
+  for (const r of state.stRec || []) {
+    if (r.on === false || !accs.has(r.accountId)) continue;
+    const row = { id: r.id, source: 'statement', kind: r.kind, title: r.name || r.title, day: r.dayOfMonth, period: r.period, amount: r.amount, status: r.status, confidence: r.confidence, mask: accs.get(r.accountId).mask };
+    if (r.status === 'hidden') hidden.push(row); else (r.amount > 0 ? incomes : payments).push(row);
+  }
+  payments.sort((a, b) => (a.day || 0) - (b.day || 0));
+  return { incomes, payments, hidden };
+}
+/** Найденные регулярные платежи, которые клиент ещё не подтвердил и не скрыл (банк и выписки, 4.1.2). */
+export function foundList(state) {
+  const out = [];
+  if (bankMode(state)) for (const r of state.ctx.recurring) if (state.recurringStatus[r.id] === 'found') out.push({ source: 'bank', id: r.id, rec: r });
+  const accs = new Map((state.accounts || []).map((a) => [a.id, a]));
+  for (const r of activeRecurring(state)) if (r.status === 'found' && accs.has(r.accountId)) out.push({ source: 'statement', id: r.id, rec: r, mask: accs.get(r.accountId).mask });
+  return out;
+}
+/** Подтвердить или скрыть регулярный платёж: банка — recurringStatus, выписки — status в stRec. */
+export function setRecurringStatus(state, source, id, status) {
+  if (source === 'statement') return { ...state, stRec: (state.stRec || []).map((r) => (r.id === id ? { ...r, status } : r)) };
+  return { ...state, recurringStatus: { ...state.recurringStatus, [id]: status } };
+}
+
+// ---------------------------------------------------------------------
+// v3: добавление и удаление выписок (4.7.5–4.7.9, 4.8)
+// ---------------------------------------------------------------------
+/** Идентификатор счёта выписки — буквенный код маски (в журнал и интерфейс цифры счёта не попадают). */
+export function statementAccountId(statement) {
+  const s = statement || {};
+  return `st-${codeOf(s.accountMask || `${s.periodFrom}|${s.periodTo}|${s.layout}`)}`;
+}
+/** Идентификатор регулярной операции выписки в календаре (один и тот же при повторном импорте того же счёта). */
+export const recurringIdFor = (accountId, candidate) => `${candidate.id}-${accountId.slice(3)}`;
+const opKey = (o) => `${o.date}|${Math.round(o.amount * 100)}|${foldForMatch(o.counterparty)}`;
+
+/**
+ * План добавления результата разбора (4.7.9): какие операции новые. Повторный импорт того же счёта добавляет только
+ * новые операции; повторы операций банка (duplicateOf) хранятся с отметкой, но в траты и поступления не входят.
+ * → { accountId, fresh, idMap, repeated, total, added, dup, already, newOnly }
+ */
+export function planImport(state, result) {
+  const accountId = statementAccountId(result && result.statement);
+  const have = new Map();
+  for (const o of state.stOps || []) {
+    if (o.accountId !== accountId) continue;
+    const k = opKey(o);
+    if (!have.has(k)) have.set(k, []);
+    have.get(k).push(o.id);
+  }
+  const fresh = [], idMap = {};
+  let repeated = 0;
+  for (const o of (result && result.operations) || []) {
+    const ids = have.get(opKey(o));
+    if (ids && ids.length) { idMap[o.id] = ids.shift(); repeated++; continue; }
+    idMap[o.id] = o.id;
+    fresh.push(o);
+  }
+  const added = fresh.filter((o) => !o.duplicateOf).length;
+  const total = ((result && result.operations) || []).length;
+  return { accountId, fresh, idMap, repeated, total, added, dup: total - repeated - added, already: added === 0, newOnly: repeated > 0 && added > 0 };
+}
+
+/**
+ * Добавить разобранную выписку: счёт, новые операции и регулярные кандидаты (4.7.7). opts.on — { id: true/false }
+ * (переключатели «Новое в календаре»; по умолчанию — уверенность от 0,65, Д-14), opts.imported — дата импорта.
+ * В состояние попадают только поля результата разбора без персональных данных.
+ */
+export function addStatement(state, result, opts = {}) {
+  const plan = opts.plan || planImport(state, result);
+  const st = (result && result.statement) || {};
+  const id = plan.accountId;
+  const prev = (state.accounts || []).find((a) => a.id === id) || null;
+  const later = !prev || (st.periodTo || '') >= prev.periodTo;
+  const ops = plan.fresh.map((o) => ({
+    id: o.id, accountId: id, date: o.date, amount: o.amount, type: o.type, category: o.category, mcc: o.mcc ?? null,
+    counterparty: o.counterparty, confidence: o.confidence, ...(o.ownTransfer ? { ownTransfer: true } : {}), ...(o.duplicateOf ? { duplicateOf: o.duplicateOf } : {}),
+  }));
+  let closing = st.closingBalance ?? null;
+  if (prev && !later) closing = prev.closing;
+  else if (prev && closing == null && prev.closing != null) closing = Math.round((prev.closing + ops.filter((o) => o.date > prev.periodTo).reduce((s, o) => s + o.amount, 0)) * 100) / 100;
+  const stOps = [...(state.stOps || []), ...ops].sort(byDate);
+  const red = (result && result.redaction) || {};
+  const ch = (result && result.checks) || {};
+  const acc = {
+    id, mask: st.accountMask || (prev && prev.mask) || null,
+    periodFrom: prev && prev.periodFrom < st.periodFrom ? prev.periodFrom : st.periodFrom,
+    periodTo: prev && prev.periodTo > st.periodTo ? prev.periodTo : st.periodTo,
+    closing, layout: st.layout || null, imported: opts.imported || state.ctx.asOf, imports: (prev ? prev.imports || 1 : 0) + 1,
+    removed: (red.removed || []).map((r) => ({ type: r.type, count: r.count })), removedTotal: red.total || 0,
+    checks: { rowsParsed: ch.rowsParsed || 0, rowsSkipped: ch.rowsSkipped || 0, totalsMatch: ch.totalsMatch ?? null, balanceChain: ch.balanceChain ?? null, duplicates: ch.duplicates || 0 },
+    ops: stOps.filter((o) => o.accountId === id).length,
+  };
+  const recs = [...(state.stRec || [])];
+  for (const c of (result && result.recurring) || []) {
+    const rid = recurringIdFor(id, c);
+    const forced = opts.on && Object.prototype.hasOwnProperty.call(opts.on, rid) ? !!opts.on[rid] : null;
+    const opIds = (c.operationIds || []).map((x) => plan.idMap[x] || x);
+    const fields = {
+      id: rid, accountId: id, kind: c.kind, direction: c.direction, title: c.title, category: c.category, type: c.type,
+      amount: c.amount, amountMin: c.amountMin, amountMax: c.amountMax, period: c.period, dayOfMonth: c.dayOfMonth,
+      occurrences: c.occurrences, dates: c.dates, firstDate: c.firstDate, lastDate: c.lastDate, nextDate: c.nextDate, confidence: c.confidence,
+    };
+    const i = recs.findIndex((r) => r.id === rid);
+    if (i >= 0) {
+      const old = recs[i];
+      recs[i] = { ...old, ...(c.lastDate >= old.lastDate ? fields : {}), operationIds: [...new Set([...(old.operationIds || []), ...opIds])], on: forced != null ? forced : old.on };
+    } else recs.push({ ...fields, operationIds: opIds, on: forced != null ? forced : c.confidence >= RULES.recurringOn, status: 'found' });
+  }
+  return { ...state, accounts: [...(state.accounts || []).filter((a) => a.id !== id), acc], stOps, stRec: recs };
+}
+
+/** Удалить одну выписку (счёт): операции, регулярные события из неё и перенос её платежей (4.8). */
+export function removeStatement(state, accountId) {
+  const recIds = new Set((state.stRec || []).filter((r) => r.accountId === accountId).map((r) => r.id));
+  return {
+    ...state,
+    accounts: (state.accounts || []).filter((a) => a.id !== accountId),
+    stOps: (state.stOps || []).filter((o) => o.accountId !== accountId),
+    stRec: (state.stRec || []).filter((r) => r.accountId !== accountId),
+    products: (state.products || []).filter((p) => !(p.recurringId && recIds.has(p.recurringId))),
+  };
+}
+/** Удалить все выписки. */
+export const removeAllStatements = (state) => (state.accounts || []).reduce((s, a) => removeStatement(s, a.id), state);
+
+// ---------------------------------------------------------------------
+// v3: записи на устройстве (docs/analytics/data-protection.md, §3) — только в режиме «Мои выписки»
+// ---------------------------------------------------------------------
+/** Ключи localStorage. Все начинаются с «fc»: «Удалить всё» удаляет их одним проходом. */
+export const STORE_KEYS = Object.freeze({
+  settings: 'fc.settings', theme: 'fc-theme', consents: 'fc.consents', statements: 'fc.statements',
+  operations: 'fc.operations', rules: 'fc.rules', recurring: 'fc.recurring',
+});
+const pick = (o, keys) => { const out = {}; for (const k of keys) if (o[k] !== undefined) out[k] = o[k]; return out; };
+const ACC_FIELDS = ['id', 'mask', 'periodFrom', 'periodTo', 'closing', 'layout', 'imported', 'imports', 'removed', 'removedTotal', 'checks', 'ops'];
+const OP_FIELDS = ['id', 'accountId', 'date', 'amount', 'type', 'category', 'mcc', 'counterparty', 'confidence', 'ownTransfer', 'duplicateOf'];
+const REC_FIELDS = ['id', 'accountId', 'kind', 'direction', 'title', 'category', 'type', 'amount', 'amountMin', 'amountMax', 'period', 'dayOfMonth',
+  'occurrences', 'dates', 'firstDate', 'lastDate', 'nextDate', 'confidence', 'operationIds', 'on', 'status', 'name'];
+/** Записи режима «Мои выписки» для хранилища: { ключ: значение } — только поля белого списка, без файла и шапки выписки. */
+export function storedRecords(state) {
+  return {
+    [STORE_KEYS.statements]: (state.accounts || []).map((a) => pick(a, ACC_FIELDS)),
+    [STORE_KEYS.operations]: (state.stOps || []).map((o) => pick(o, OP_FIELDS)),
+    [STORE_KEYS.recurring]: (state.stRec || []).map((r) => pick(r, REC_FIELDS)),
+    [STORE_KEYS.rules]: (state.rules || []).map((r) => ({ match: r.match, category: r.category })),
+  };
+}
+/**
+ * Восстановить «Мои выписки» из хранилища: операции старше 13 месяцев от «сегодня» удаляются (§3);
+ * счёт без операций и его регулярные события — тоже. Неверные записи пропускаются.
+ */
+export function restoreRecords(state, data, today) {
+  const arr = (k) => (Array.isArray(data && data[k]) ? data[k] : []);
+  const limit = addMonths(today, -13);
+  const okDate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const stOps = arr(STORE_KEYS.operations).filter((o) => o && okDate(o.date) && o.date >= limit && typeof o.amount === 'number' && typeof o.accountId === 'string').map((o) => pick(o, OP_FIELDS)).sort(byDate);
+  const withOps = new Set(stOps.map((o) => o.accountId));
+  const accounts = arr(STORE_KEYS.statements).filter((a) => a && withOps.has(a.id) && okDate(a.periodFrom) && okDate(a.periodTo)).map((a) => {
+    const own = stOps.filter((o) => o.accountId === a.id);
+    return { ...pick(a, ACC_FIELDS), periodFrom: a.periodFrom < own[0].date ? own[0].date : a.periodFrom, ops: own.length };
+  });
+  const ids = new Set(accounts.map((a) => a.id));
+  const stRec = arr(STORE_KEYS.recurring).filter((r) => r && ids.has(r.accountId) && okDate(r.lastDate)).map((r) => pick(r, REC_FIELDS));
+  const rules = arr(STORE_KEYS.rules).filter((r) => r && r.match != null && typeof r.category === 'string').map((r) => ({ match: r.match, category: r.category }));
+  return { ...state, accounts, stOps: stOps.filter((o) => ids.has(o.accountId)), stRec, rules };
+}
+
+// ---------------------------------------------------------------------
+// v3: проверка журнала событий на персональные данные (метрика H9, docs/analytics/metrics.md, п. 5.6)
+// ---------------------------------------------------------------------
+const EVENT_CODE = /^[a-z0-9_:.,\-]{0,64}$/;
+/** Только коды, числа меньше миллиарда, даты и флаги; без 10+ цифр подряд. Ожидается пустой массив [[событие, параметр]]. */
+export function auditEvents(events) {
+  const problems = [];
+  for (const e of events || []) {
+    for (const [key, value] of Object.entries(e)) {
+      if (key === 'ts') continue;
+      for (const v of [].concat(value)) {
+        const ok = v == null || typeof v === 'boolean'
+          || (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e9)
+          || (typeof v === 'string' && EVENT_CODE.test(v) && !/\d(?:[-.:,_]?\d){9,}/.test(v));
+        if (!ok) problems.push([e.name, key]);
+      }
+    }
+  }
+  return problems;
 }

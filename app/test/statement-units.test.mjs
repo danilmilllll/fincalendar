@@ -5,7 +5,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseAmount, findDates, amountMatches, parseDateCell, supportsLookbehind, lazyRe } from '../src/statement/text.js';
+import { parseAmount, signedValue, findDates, amountMatches, parseDateCell, supportsLookbehind, lazyRe } from '../src/statement/text.js';
+import { headerRole, assignLine } from '../src/statement/columns.js';
+import { orientItems } from '../src/statement/pdf.js';
+import { buildLines } from '../src/statement/lines.js';
 import { createRedactor, maskLast4, luhnOk, inn12Ok, hasOrganization, orgRe, PII_TYPES, PII_LABELS } from '../src/statement/pii.js';
 import { findRecurring } from '../src/statement/recurring.js';
 import { findDuplicates } from '../src/statement/reconcile.js';
@@ -34,6 +37,100 @@ test('Суммы: пробелы и неразрывные пробелы, за�
   assert.equal(parseAmount('2.99 USD').currency, 'USD');
   assert.equal(parseAmount('абв'), null);
   assert.equal(parseAmount(''), null);
+});
+
+test('Суммы: узкий пробел, минус «–», RUB и «руб.», знак в конце; даты дд.мм.гг и ISO со временем', () => {
+  const v = (s) => signedValue(parseAmount(s));
+  assert.equal(v('12 345,67'), 12345.67, 'узкий неразрывный пробел между разрядами');
+  assert.equal(v('–2 300,00'), -2300, 'минус — короткое тире');
+  assert.equal(v('1 340,00 RUB'), 1340);
+  assert.equal(parseAmount('1 340,00 RUB').currency, 'RUB');
+  assert.equal(v('-905,50 руб.'), -905.5);
+  assert.equal(parseAmount('-905,50 руб.').currency, 'RUB');
+  assert.equal(v('450,00-'), -450, 'минус после суммы');
+  assert.equal(v('+20000.00'), 20000);
+  assert.equal(findDates('11.10.26')[0].iso, '2026-10-11');
+  assert.deepEqual(findDates('2026-10-11 14:35').map((d) => [d.iso, d.time]), [['2026-10-11', '14:35']]);
+  assert.equal(parseDateCell('11.10.2026 14:35:12').time, '14:35');
+});
+
+test('Шапка: «Дата списания» и «Дата зачисления» — даты, «Сумма списания» — колонка расхода', () => {
+  assert.equal(headerRole('Дата операции'), 'date');
+  assert.equal(headerRole('Дата списания'), 'postDate');
+  assert.equal(headerRole('Дата зачисления'), 'postDate');
+  assert.equal(headerRole('Дата и время операции'), 'date');
+  assert.equal(headerRole('Сумма списания'), 'expense');
+  assert.equal(headerRole('Поступление'), 'income');
+  assert.equal(headerRole('Кредит'), 'income');
+  assert.equal(headerRole('Дебет'), 'expense');
+  assert.equal(headerRole('Сумма в валюте операции'), 'amountOp');
+  assert.equal(headerRole('Остаток на дату'), 'balance');
+});
+
+test('Колонки: слова одного описания не уходят в соседнюю колонку, номер внутри текста — не сумма', () => {
+  // шапка уже колонки: «Описание операции» 170–255, «Категория» с 556, «Сумма» справа до 728
+  const columns = [
+    { role: 'date', x0: 40, x1: 75, text: 'Дата' },
+    { role: 'description', x0: 170, x1: 255, text: 'Описание операции' },
+    { role: 'category', x0: 556, x1: 600, text: 'Категория' },
+    { role: 'amount', x0: 690, x1: 728, text: 'Сумма, ₽' },
+  ];
+  const words = [['Оплата', 170, 196], ['товаров', 199, 230], ['и', 233, 237], ['услуг.', 240, 263], ['Такси', 266, 288], ['«Попутчик»', 291, 335],
+    ['ЕКАТЕРИНБУРГ', 338, 400], ['RUS.', 403, 421], ['MCC', 424, 442], ['4121', 445, 463]];
+  const piece = ([text, x0, x1]) => ({ text, x0, x1 });
+  const desc = words.map(piece);
+  const line = {
+    h: 8,
+    cells: [{ text: '15.08.2026', x0: 40, x1: 86 }, { text: words.map((w) => w[0]).join(' '), x0: 170, x1: 463 }, { text: 'Такси', x0: 556, x1: 578 }, { text: '−530,00', x0: 694, x1: 728 }],
+    pieces: [{ text: '15.08.2026', x0: 40, x1: 86 }, ...desc, { text: 'Такси', x0: 556, x1: 578 }, { text: '−530,00', x0: 694, x1: 728 }],
+  };
+  const a = assignLine(line, columns);
+  assert.equal(a.texts.description.join(' '), 'Оплата товаров и услуг. Такси «Попутчик» ЕКАТЕРИНБУРГ RUS. MCC 4121');
+  assert.deepEqual(a.texts.category, ['Такси']);
+  assert.deepEqual(a.amounts.amount.map((x) => x.value * x.sign), [-530]);
+  assert.equal(a.dates.date.iso, '2026-08-15');
+  // описание под колонками дат без своей колонки: «+7 (921)» и «4121» остаются текстом, а не суммами
+  const two = [{ role: 'date', x0: 40, x1: 85, text: 'Дата операции' }, { role: 'postDate', x0: 110, x1: 152, text: 'Дата списания' }, { role: 'amount', x0: 330, x1: 400, text: 'Сумма' }];
+  const tail = [['Перевод', 40, 72], ['по', 75, 84], ['номеру', 87, 115], ['телефона', 118, 152], ['+7', 155, 165], ['(921)', 168, 189], ['300-40-50', 192, 230]].map(piece);
+  const a2 = assignLine({ h: 8, cells: [{ text: tail.map((p) => p.text).join(' '), x0: 40, x1: 230 }], pieces: tail }, two);
+  assert.deepEqual(a2.amounts, {});
+  assert.match(a2.texts.description.join(' '), /телефона \+7 \(921\) 300-40-50/);
+});
+
+test('PDF, сохранённый повёрнутым: строки снова идут слева направо, водяной знак пропускается', () => {
+  // страница 595×842, текст повёрнут на 90° по часовой стрелке (идёт сверху вниз, верх букв смотрит вправо):
+  // матрица [0, s, s, 0, x, y] в координатах экрана; строка выше по смыслу стоит правее
+  const s = 8;
+  const item = (str, x, y, w) => ({ str, m: [0, s, s, 0, x, y], sx: s, sy: s, w });
+  const raw = [
+    item('Дата', 500, 40, 18), item('Описание', 500, 110, 36), item('Сумма', 500, 400, 24),
+    item('01.09.2026', 485, 40, 44), item('Кофейня', 485, 110, 34), item('−410,00', 485, 400, 30),
+    { str: 'ОБРАЗЕЦ', m: [5.6, -5.6, 5.6, 5.6, 200, 600], sx: 8, sy: 8, w: 40 }, // диагональный водяной знак
+  ];
+  const o = orientItems(raw, 595, 842);
+  assert.equal(o.rotation, 90);
+  assert.equal(o.width, 842);
+  assert.equal(o.height, 595);
+  assert.equal(o.items.length, 6, 'водяной знак пропущен');
+  const lines = buildLines({ number: 1, width: o.width, height: o.height, items: o.items });
+  assert.deepEqual(lines.map((l) => l.text), ['Дата Описание Сумма', '01.09.2026 Кофейня −410,00']);
+  // обычная страница не меняется
+  const flat = orientItems([{ str: 'Дата', m: [s, 0, 0, -s, 40, 100], sx: s, sy: s, w: 18 }], 595, 842);
+  assert.equal(flat.rotation, 0);
+  assert.deepEqual(flat.items[0], { str: 'Дата', x0: 40, x1: 58, y: 100, h: s });
+});
+
+test('Глифы, выведенные не по порядку: символ из промежутка склеенного фрагмента встаёт на своё место', () => {
+  // так pdf.js отдаёт «10.10.2026», если второй «.» записан в потоке отдельно: «0 1» с пробелом на его месте
+  const it = (str, x0, x1) => ({ str, x0, x1, y: 438.5, h: 8 });
+  const page = { number: 1, items: [
+    it('1', 40, 45.09), it('0 1', 45.09, 57.8), it('.', 50.18, 52.71), it('0', 57.8, 62.89), it('.', 62.89, 65.42),
+    it('2026', 65.42, 85.78), it('Книжный', 124, 160), it('-4513,46', 433, 469),
+  ] };
+  assert.deepEqual(buildLines(page).map((l) => l.cells.map((c) => c.text)), [['10.10.2026', 'Книжный', '-4513,46']]);
+  // обычные фрагменты с пробелами не перекрываются — текст не меняется
+  const plain = { number: 1, items: [it('Оплата. Кафе', 124, 180), it('1 309,18', 505, 540)] };
+  assert.deepEqual(buildLines(plain)[0].cells.map((c) => c.text), ['Оплата. Кафе', '1 309,18']);
 });
 
 test('Даты: дд.мм.гггг, ISO, «11 октября 2026», с временем; сумма в тексте не путается с датой', () => {

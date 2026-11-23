@@ -1519,6 +1519,16 @@
 | `import.err.read.text` | Приложение банка не передало файл. Поделитесь им ещё раз или выберите его вручную. |
 | `import.err.already.title` | Эта выписка уже в календаре |
 | `import.err.already.text` | Все операции из файла уже есть, новых не нашли. |
+| `import.err.damaged.title` | Файл повреждён |
+| `import.err.damaged.text` | Похоже, он сохранён не полностью. Скачайте выписку в приложении банка ещё раз. |
+| `import.err.currency.title` | Пока только счета в рублях |
+| `import.err.currency.text` | Это выписка по счёту в другой валюте. Сформируйте выписку по рублёвому счёту. |
+| `import.err.engine.title` | Этот браузер не разбирает выписки |
+| `import.err.engine.text` | Обновите браузер или системный WebView и попробуйте ещё раз — остальное работает. |
+| `import.err.internal.title` | Не получилось разобрать файл |
+| `import.err.internal.text` | Сформируйте выписку ещё раз или загрузите её в CSV. |
+
+Уточнения кода `not_supported` от модуля разбора (`reason`: `damaged`, `currency`, `engine`, `internal`) показываются своими текстами — `import.err.<reason>.*`; в событии `statement_import_error` остаются `code` модуля и `reason`.
 
 Кнопки ошибок — `import.btn.other`, `import.btn.how`, `import.btn.sample`, `import.btn.pick`, `common.close` (какие где — `docs/ux/mvp-v3-spec.md`, 4.7.8). После любой ошибки байты файла удаляются из памяти.
 

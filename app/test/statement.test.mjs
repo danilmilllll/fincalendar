@@ -72,6 +72,21 @@ test('Инвариант: ни одной ПДн из эталона в резу
   }
 });
 
+test('Проверка инварианта сама ловит утечки: падеж фамилии, номер в другой записи, имя ящика; имя в названии магазина — не утечка', () => {
+  const truth = { pii: [
+    { type: 'fio', value: 'Зорина Вера Тихоновна' }, { type: 'phone', value: '+7 (999) 000-12-34' },
+    { type: 'email', value: 'vera.zorina@example.org' }, { type: 'person_name', value: 'Анна С.' }, { type: 'account', value: '40817810000000004417' },
+  ] };
+  const leaks = (s) => findPiiLeaks({ operations: [{ counterparty: s }] }, truth).map((x) => x.type);
+  assert.deepEqual(leaks('Перевод от Зориной'), ['fio'], 'фамилия в другом падеже');
+  assert.deepEqual(leaks('Вере Тихоновне'), ['fio'], 'отчество в другом падеже');
+  assert.deepEqual(leaks('тел. 8 999 000 12 34'), ['phone'], 'последние 10 цифр телефона');
+  assert.deepEqual(leaks('vera.zorina'), ['email'], 'имя ящика без домена');
+  assert.deepEqual(leaks('счёт 4081 7810 0000 0000 4417'), ['account'], 'номер группами');
+  assert.deepEqual(leaks('Кафе «Анна Пицца»'), [], 'имя в названии магазина');
+  assert.deepEqual(leaks('Перевод физлицу'), []);
+});
+
 test('Форма результата по контракту (contracts.md, раздел 3)', async () => {
   for (const truth of TRUTHS) {
     const r = await resultOf(truth);

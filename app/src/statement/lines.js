@@ -1,6 +1,7 @@
 // =====================================================================
 // Импорт выписок: фрагменты текста PDF → строки и ячейки по координатам.
-// Строка — фрагменты с близкой базовой линией (допуск от кегля), внутри строки — сортировка по x.
+// Строка — фрагменты с близкой базовой линией (допуск от кегля), внутри строки — сортировка по x;
+// глиф, выведенный не по порядку и попавший внутрь склеенного фрагмента, ставится на своё место.
 // «Кусок» (piece) — фрагменты, стоящие вплотную; «ячейка» (cell) — куски с промежутком меньше кегля.
 // =====================================================================
 
@@ -39,6 +40,39 @@ function joinRun(run, h) {
   return cleanText(text);
 }
 
+// pdf.js склеивает идущие подряд в потоке глифы в один фрагмент и на месте небольшого промежутка
+// ставит пробел. Если программа, создавшая PDF, выводит глифы не по порядку, глиф из этого промежутка
+// приходит отдельным фрагментом и оказывается внутри склеенного: «0 1» и «.» вместо «0.1».
+// Такой глиф ставим на место ближайшего к нему пробела. В обычных выписках фрагменты строки
+// не перекрываются, и шаг ничего не меняет.
+function fillGaps(items, h) {
+  const used = new Set();
+  for (const a of items) {
+    if (!a.text.includes(' ')) continue;
+    const inner = items.filter((b) => b !== a && !used.has(b) && !b.text.includes(' ')
+      && b.x0 > a.x0 + 0.05 * h && b.x1 <= a.x1 + 0.1 * h && b.x1 - b.x0 <= 0.7 * h);
+    if (!inner.length) continue;
+    const chars = [...a.text];
+    const cw = (a.x1 - a.x0) / chars.length;
+    const free = new Set(chars.flatMap((c, i) => (c === ' ' ? [i] : [])));
+    for (const b of inner) {
+      const mid = (b.x0 + b.x1) / 2;
+      let best = -1;
+      let bestD = Math.max(1.5 * cw, 0.6 * h);
+      for (const i of free) {
+        const d = Math.abs(a.x0 + (i + 0.5) * cw - mid);
+        if (d <= bestD) { bestD = d; best = i; }
+      }
+      if (best < 0) continue;
+      chars[best] = b.text;
+      free.delete(best);
+      used.add(b);
+    }
+    a.text = chars.join('');
+  }
+  return used.size ? items.filter((b) => !used.has(b)) : items;
+}
+
 function group(items, maxGap, h) {
   const out = [];
   let run = [];
@@ -74,8 +108,8 @@ export function buildLines(page) {
     }
   }
   return raw.map((line) => {
-    const items = line.items.sort((a, b) => a.x0 - b.x0);
     const h = line.h;
+    const items = fillGaps(line.items.sort((a, b) => a.x0 - b.x0), h);
     const pieces = group(items, 0.25 * h, h);
     const cells = group(items, 0.9 * h, h);
     return {

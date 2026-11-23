@@ -30,6 +30,54 @@ function mul(a, b) {
   ];
 }
 
+// Направления строки текста на экране (y вниз): 0° — слева направо, 90° — сверху вниз (страница повёрнута
+// по часовой стрелке), 180° — вверх ногами, 270° — снизу вверх.
+const DIRECTIONS = Object.freeze({ 0: [1, 0], 90: [0, 1], 180: [-1, 0], 270: [0, -1] });
+const TILT = 0.17; // ≈ 10°: строка, наклонённая сильнее, — водяной знак или подпись сбоку
+
+/** Направление базовой линии фрагмента, если оно близко к одному из четырёх: 0, 90, 180, 270 или null. */
+function cardinalOf(dx, dy) {
+  for (const [deg, [ux, uy]] of Object.entries(DIRECTIONS)) {
+    if (dx * ux + dy * uy > 0 && Math.abs(dx * uy - dy * ux) <= TILT) return Number(deg);
+  }
+  return null;
+}
+
+/**
+ * Фрагменты страницы → строки «как читает человек». Основное направление — то, в котором больше всего
+ * символов: если страницу повернули при сохранении (весь текст идёт сверху вниз или вверх ногами),
+ * координаты поворачиваются так, чтобы строки снова шли слева направо; фрагменты другого направления
+ * (водяные знаки, подписи вдоль поля) пропускаются.
+ */
+export function orientItems(raw, width, height) {
+  const counts = new Map();
+  for (const r of raw) {
+    const deg = cardinalOf(r.m[0] / r.sx, r.m[1] / r.sx);
+    if (deg != null) counts.set(deg, (counts.get(deg) || 0) + r.str.length);
+  }
+  let dom = 0;
+  let best = 0;
+  for (const [deg, n] of counts) if (n > best || (n === best && deg === 0)) { best = n; dom = deg; }
+  const [ux, uy] = DIRECTIONS[dom];
+  // поворот: x' — вдоль строки, y' — от строки к следующей строке; затем сдвиг в положительные координаты
+  const rot = (x, y) => [x * ux + y * uy, y * ux - x * uy];
+  const corners = [rot(0, 0), rot(width, 0), rot(0, height), rot(width, height)];
+  const minX = Math.min(...corners.map((c) => c[0]));
+  const minY = Math.min(...corners.map((c) => c[1]));
+  const items = [];
+  for (const r of raw) {
+    const [a, b, c, d, e, f] = r.m;
+    const dx = a / r.sx;
+    const dy = b / r.sx;
+    if (dx * ux + dy * uy <= 0 || Math.abs(dx * uy - dy * ux) > TILT) continue; // другое направление
+    if (Math.abs((c * ux + d * uy) / r.sy) > TILT) continue; // наклонённые или перекошенные буквы
+    const [x, y] = rot(e, f);
+    items.push({ str: r.str, x0: x - minX, x1: x - minX + r.w, y: y - minY, h: r.sy });
+  }
+  const turned = dom === 90 || dom === 270;
+  return { items, rotation: dom, width: turned ? height : width, height: turned ? width : height };
+}
+
 /** Похоже ли на PDF: сигнатура «%PDF-» в первых 1024 байтах. */
 export function looksLikePdf(bytes) {
   const n = Math.min(bytes.length, 1024);
@@ -40,9 +88,10 @@ export function looksLikePdf(bytes) {
 }
 
 /**
- * PDF → { pages: [{ number, width, height, items: [{ str, x0, x1, y, h }] }], images }.
+ * PDF → { pages: [{ number, width, height, items: [{ str, x0, x1, y, h }], rotation? }], images }.
  * Координаты — как на экране при масштабе 1: x вправо, y вниз, y — базовая линия строки, h — кегль.
- * Повёрнутый текст (водяные знаки, вертикальные подписи) пропускается.
+ * Страница, сохранённая повёрнутой, приводится к строкам слева направо (rotation — на сколько градусов
+ * был повёрнут текст); текст другого направления (водяные знаки, вертикальные подписи) пропускается.
  */
 export async function extractPdfText(bytes, opts) {
   const pdfjs = opts && opts.pdfjs;
@@ -74,19 +123,21 @@ export async function extractPdfText(bytes, opts) {
         continue;
       }
       const vp = page.getViewport({ scale: 1 });
-      const out = { number: p, width: vp.width, height: vp.height, items: [] };
+      let out = { number: p, width: vp.width, height: vp.height, items: [] };
       try {
         const tc = await page.getTextContent({ includeMarkedContent: false });
+        const raw = [];
         for (const it of tc.items) {
           if (!it || typeof it.str !== 'string' || !it.str.trim() || !Array.isArray(it.transform)) continue;
           const m = mul(vp.transform, it.transform);
           const sx = Math.hypot(m[0], m[1]);
           const sy = Math.hypot(m[2], m[3]);
           if (!(sx > 0) || !(sy > 0)) continue;
-          if (Math.abs(m[1]) > sx * 0.17 || Math.abs(m[2]) > sy * 0.17) continue; // не горизонтально
-          const w = Math.abs(Number(it.width) || 0);
-          out.items.push({ str: it.str, x0: m[4], x1: m[4] + w, y: m[5], h: sy });
+          raw.push({ str: it.str, m, sx, sy, w: Math.abs(Number(it.width) || 0) });
         }
+        const o = orientItems(raw, vp.width, vp.height);
+        out = { number: p, width: o.width, height: o.height, items: o.items };
+        if (o.rotation) out.rotation = o.rotation;
         if (!out.items.length && opts && opts.countImages) {
           const ops = await page.getOperatorList();
           const IMG = new Set([pdfjs.OPS && pdfjs.OPS.paintImageXObject, pdfjs.OPS && pdfjs.OPS.paintInlineImageXObject, pdfjs.OPS && pdfjs.OPS.paintJpegXObject].filter((x) => x != null));

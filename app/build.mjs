@@ -4,7 +4,8 @@
 //
 // Что встраивается (docs/tech/contracts.md, разделы 1–2; подробно — docs/tech/app.md):
 //   app/src/*.js            ES-модули: model.js, categories.js, app/src/statement/**, bridge.js и всё, что они
-//                           импортируют, затем app.js; склейка в порядке зависимостей, каждый модуль — в своей области видимости;
+//                           импортируют, затем app.js (интерфейс MVP v3); склейка в порядке зависимостей,
+//                           каждый модуль — в своей области видимости;
 //   app/src/template.html   разметка, {{ключ}} — тексты из app/copy.md;
 //   app/src/styles.css      стили; перед ними — @font-face Manrope из app/vendor/fonts (data:, woff2);
 //   data/*.json             ответ API банка и производственный календарь — <script type="application/json">;
@@ -334,7 +335,7 @@ export function readSamples(dir, warn = () => {}) {
 // ---------------------------------------------------------------------
 const PLACEHOLDERS = ['@CSP@', '/*@FONTS@*/', '/*@CSS@*/', '@BANK_API@', '@CALENDAR@', '@COPY@', '<!--@VENDOR@-->', '/*@SCRIPT@*/'];
 // ключи текстов, которые интерфейс выбирает строковыми литералами (тернарный оператор и т. п.)
-const KEY_PREFIX = /'((?:app|load|common|sheet|hdr|tab|month|cal|found|manual|day|offer|offers|savings|why|year|add|settings|about|api|score|panel|try|toast|err|aria)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)'/g;
+const KEY_PREFIX = /'((?:app|load|common|sheet|hdr|tab|nav|month|cal|found|manual|day|offer|offers|savings|why|year|add|settings|about|api|score|panel|try|toast|err|aria|cat|acc|mode|import|mydata|consent|onb)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)'/g;
 
 /** Собирает app/index.html в памяти: { html, summary, warnings }. */
 export function build({ root = ROOT } = {}) {
