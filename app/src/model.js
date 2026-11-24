@@ -1143,7 +1143,8 @@ export function auditCareful(events, opts = {}) {
   const problems = [];
   // v3 (5.2, И-1; metrics.md, H10): без действующего согласия на предложения нет ни кредитных, ни партнёрских показов
   if (opts.requireConsent) {
-    let consent = false;
+    // initialConsent — согласие, данное до начала журнала (клиент с согласием прежней версии)
+    let consent = opts.initialConsent === true;
     for (const e of events) {
       if (e.name === 'consent_changed' && e.consent === 'offers') consent = e.value === true;
       if (e.name === 'data_deleted' && e.what === 'all') consent = false;
@@ -1214,7 +1215,8 @@ export function monthEvents(state, month, fc = forecast(state)) {
 export function dayInfo(state, date, fc, events) {
   const { ctx } = state;
   const future = date > ctx.asOf;
-  const balance = future ? balanceOn(fc, date) : date === ctx.asOf ? fc.opening : null;
+  // остаток неизвестен («Мои выписки» без остатка) — прогноза нет: ни остатка дня, ни подписи «не хватит»
+  const balance = fc.noBalance ? null : future ? balanceOn(fc, date) : date === ctx.asOf ? fc.opening : null;
   const evs = events.filter((e) => e.date === date);
   // регулярное поступление из выписки (подработка) — тоже «доход» в сетке (4.7.7)
   const stIn = (e) => (e.src === 'st_rec' || e.src === 'st_hist') && e.amount > 0 && !!e.recurringId;

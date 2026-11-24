@@ -17,7 +17,8 @@
   4. проверка APK: пакет, версия, minSdk/targetSdk, ни одного разрешения, allowBackup=false,
      usesCleartextTraffic=false, наружу открыта только главная activity; подпись (apksigner) и отпечаток
      демо-ключа; выравнивание (zipalign); в архиве только код, ресурсы и assets/www/index.html, размер;
-     assets/www/index.html совпадает с app/index.html; мост FinNative в коде.
+     assets/www/index.html совпадает с app/index.html; мост FinNative в коде; странице уходит только
+     имя statement.pdf или statement.csv; адресов для внешнего браузера в коде нет.
 
 Инструменты ищутся по порядку: ключи --java-home/--sdk-dir → android/.toolchain/android-toolchain.json
 (пишет setup_toolchain.py) → переменные JAVA_HOME и ANDROID_HOME → стандартные папки установки.
@@ -279,6 +280,10 @@ def verify_apk(apk: pathlib.Path, sdk: pathlib.Path, env: dict, debug: bool, exp
                          (b"openBankApps", "метод openBankApps"), (b"FinNative", "имя объекта FinNative"),
                          (b"appassets.androidplatform.net", "адрес страницы оболочки")]:
         checks.ok(needle in dex, f"в коде приложения (classes.dex): {what}")
+    checks.ok(b"statement.pdf" in dex and b"statement.csv" in dex,
+              "в коде приложения: странице передаётся только имя statement.pdf или statement.csv, не исходное имя файла")
+    checks.ok(b"android.intent.category.BROWSABLE" not in dex,
+              "в коде приложения нет передачи адресов внешнему браузеру (CATEGORY_BROWSABLE)")
 
     # Пакет и manifest
     code, badging = capture([str(aapt2), "dump", "badging", str(apk)], env)

@@ -29,7 +29,9 @@ import java.util.Set;
  * Приём файла выписки: из «Поделиться» (ACTION_SEND), «Открыть с помощью» (ACTION_VIEW) и системного
  * выбора файла (ACTION_OPEN_DOCUMENT). Читаются только адреса content:// через ContentResolver — разрешение
  * на доступ к памяти телефона не нужно; размер ограничен {@link #MAX_BYTES}; тип проверяется по содержимому.
- * Содержимое файла и его имя не записываются в журнал и на диск.
+ * Исходное имя файла нужно только, чтобы узнать формат, и дальше этого класса не уходит: оно часто содержит
+ * ФИО, а веб-часть получает имя {@link #NAME_PDF} или {@link #NAME_CSV}. Содержимое файла и его имя
+ * не записываются в журнал и на диск.
  */
 final class IncomingFiles {
 
@@ -45,13 +47,16 @@ final class IncomingFiles {
     static final String MIME_PDF = "application/pdf";
     static final String MIME_CSV = "text/csv";
 
+    /** Имя файла для веб-части — только формат (docs/security/android-security.md, C-5). */
+    static final String NAME_PDF = "statement.pdf";
+    static final String NAME_CSV = "statement.csv";
+
     private static final Set<String> CSV_TYPES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "text/csv", "text/comma-separated-values", "application/csv", "text/x-csv",
             "text/x-comma-separated-values")));
     /** Типы, по которым нельзя судить о содержимом: решение принимается по имени и сигнатуре файла. */
     private static final Set<String> GENERIC_TYPES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "", "*/*", "application/octet-stream", "application/binary", "application/unknown")));
-    private static final int NAME_LIMIT = 120;
 
     private IncomingFiles() {
     }
@@ -69,26 +74,24 @@ final class IncomingFiles {
         }
     }
 
-    /** Прочитанный файл или код ошибки (too_large, not_supported, read_failed, empty). */
+    /** Прочитанный файл (байты и тип по содержимому, без исходного имени) или код ошибки. */
     static final class Result {
         final byte[] bytes;
-        final String name;
         final String mime;
         final String error;
 
-        private Result(byte[] bytes, String name, String mime, String error) {
+        private Result(byte[] bytes, String mime, String error) {
             this.bytes = bytes;
-            this.name = name;
             this.mime = mime;
             this.error = error;
         }
 
-        static Result ok(byte[] bytes, String name, String mime) {
-            return new Result(bytes, name, mime, null);
+        static Result ok(byte[] bytes, String mime) {
+            return new Result(bytes, mime, null);
         }
 
         static Result fail(String error) {
-            return new Result(null, null, null, error);
+            return new Result(null, null, error);
         }
 
         boolean isOk() {
@@ -141,7 +144,7 @@ final class IncomingFiles {
     }
 
     /** Читает файл целиком в память; вызывается в фоновом потоке. */
-    static Result read(ContentResolver resolver, Source source, String fallbackName) {
+    static Result read(ContentResolver resolver, Source source) {
         if (source.text != null) {
             byte[] bytes = source.text.getBytes(StandardCharsets.UTF_8);
             if (bytes.length == 0) {
@@ -150,13 +153,14 @@ final class IncomingFiles {
             if (bytes.length > MAX_BYTES) {
                 return Result.fail(ERROR_TOO_LARGE);
             }
-            return Result.ok(bytes, displayName(null, "csv", fallbackName), MIME_CSV);
+            return Result.ok(bytes, MIME_CSV);
         }
         Uri uri = source.uri;
         if (!isContentUri(uri)) {
             // file:// и другие схемы не принимаются: так чужое приложение не подсунет путь к файлам Финкалендаря
             return Result.fail(ERROR_NOT_SUPPORTED);
         }
+        // Имя — только для определения формата по расширению, когда тип файла общий (octet-stream)
         String name = null;
         long size = -1L;
         try (Cursor cursor = resolver.query(uri,
@@ -210,8 +214,12 @@ final class IncomingFiles {
         } else if (!"csv".equals(kind) || !looksLikeText(bytes)) {
             return Result.fail(ERROR_NOT_SUPPORTED);
         }
-        String mime = "pdf".equals(kind) ? MIME_PDF : MIME_CSV;
-        return Result.ok(bytes, displayName(name, kind, fallbackName), mime);
+        return Result.ok(bytes, "pdf".equals(kind) ? MIME_PDF : MIME_CSV);
+    }
+
+    /** Имя для веб-части по типу содержимого: statement.pdf или statement.csv, без исходного имени файла. */
+    static String nameFor(String mime) {
+        return MIME_PDF.equals(mime) ? NAME_PDF : NAME_CSV;
     }
 
     /** Intent системного выбора файла для поля &lt;input type="file" accept="..."&gt;. */
@@ -355,39 +363,6 @@ final class IncomingFiles {
             }
         }
         return true;
-    }
-
-    /**
-     * Имя для показа клиенту: без пути и служебных символов, не длиннее 120 знаков, с правильным расширением.
-     * Веб-часть показывает его на экране импорта и не сохраняет.
-     */
-    static String displayName(String raw, String kind, String fallback) {
-        String base = raw == null ? "" : raw;
-        int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
-        if (slash >= 0) {
-            base = base.substring(slash + 1);
-        }
-        StringBuilder sb = new StringBuilder(base.length());
-        for (int i = 0; i < base.length(); i++) {
-            char c = base.charAt(i);
-            if (c < 0x20 || c == 0x7f || "<>:\"|?*".indexOf(c) >= 0) {
-                sb.append(' ');
-            } else {
-                sb.append(c);
-            }
-        }
-        String clean = sb.toString().replaceAll("\\s+", " ").trim();
-        if (clean.isEmpty()) {
-            clean = fallback;
-        }
-        String ext = "." + kind;
-        if (!clean.toLowerCase(Locale.ROOT).endsWith(ext)) {
-            clean = clean + ext;
-        }
-        if (clean.length() > NAME_LIMIT) {
-            clean = clean.substring(0, NAME_LIMIT - ext.length()).trim() + ext;
-        }
-        return clean;
     }
 
     static int messageFor(String code) {

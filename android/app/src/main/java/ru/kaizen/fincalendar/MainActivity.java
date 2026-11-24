@@ -47,11 +47,12 @@ import java.util.concurrent.Executors;
  *
  * <ul>
  *   <li>страница открывается с https://appassets.androidplatform.net/index.html, файлы отдаёт {@link AppAssetServer};
- *       чужие адреса не загружаются, разрешения INTERNET у приложения нет;</li>
+ *       чужие адреса не загружаются и не передаются ни внешнему браузеру, ни другим приложениям,
+ *       разрешения INTERNET у приложения нет;</li>
  *   <li>мост {@link NativeBridge} (window.FinNative): platform(), version(), openBankApps();</li>
  *   <li>выписка через «Поделиться» или «Открыть с помощью» читается в память ({@link IncomingFiles}),
- *       веб-часть получает её метаданные в window.FinApp.onSharedFile и один раз забирает байты
- *       по адресу /__shared__/&lt;id&gt;;</li>
+ *       веб-часть получает её метаданные в window.FinApp.onSharedFile (имя — только statement.pdf или
+ *       statement.csv) и один раз забирает байты по адресу /__shared__/&lt;id&gt;;</li>
  *   <li>выбор файла в поле &lt;input type="file"&gt; — системный ACTION_OPEN_DOCUMENT;</li>
  *   <li>кнопка «Назад» — сначала веб-части (FinApp.onBack), затем по истории WebView.</li>
  * </ul>
@@ -286,15 +287,10 @@ public final class MainActivity extends Activity {
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            Uri url = request.getUrl();
-            if (AppAssetServer.isOwnUrl(url)) {
-                return false;
-            }
-            // Чужой адрес в WebView не открывается; ссылку https по нажатию клиента открывает браузер
-            if (request.isForMainFrame() && request.hasGesture() && "https".equalsIgnoreCase(url.getScheme())) {
-                openInBrowser(url);
-            }
-            return true;
+            // Свой адрес открывается в WebView. Чужой не открывается нигде: ни в WebView, ни во внешнем браузере
+            // и других приложениях — у них есть сеть, а данные можно унести в самом адресе. Внешних ссылок
+            // в веб-части нет: условия продуктов банка показываются внутри приложения (docs/security/android-security.md, A-4)
+            return !AppAssetServer.isOwnUrl(request.getUrl());
         }
 
         @Override
@@ -418,9 +414,8 @@ public final class MainActivity extends Activity {
         if (source == null) {
             return;
         }
-        final String fallbackName = getString(R.string.statement_default_name);
         io.execute(() -> {
-            IncomingFiles.Result result = IncomingFiles.read(getContentResolver(), source, fallbackName);
+            IncomingFiles.Result result = IncomingFiles.read(getContentResolver(), source);
             ui.post(() -> onIncomingFile(result));
         });
     }
@@ -437,7 +432,8 @@ public final class MainActivity extends Activity {
         JSONObject meta = new JSONObject();
         try {
             meta.put("id", id);
-            meta.put("name", result.name);
+            // Только формат (statement.pdf или statement.csv): исходное имя файла часто содержит ФИО
+            meta.put("name", IncomingFiles.nameFor(result.mime));
             meta.put("mime", result.mime);
             meta.put("size", result.bytes.length);
         } catch (JSONException e) {
@@ -531,17 +527,6 @@ public final class MainActivity extends Activity {
 
     private void openStorePage(String packageName) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Uri.encode(packageName)));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            startActivity(intent);
-        } catch (ActivityNotFoundException e) {
-            toast(R.string.error_open_link);
-        }
-    }
-
-    private void openInBrowser(Uri url) {
-        Intent intent = new Intent(Intent.ACTION_VIEW, url);
-        intent.addCategory(Intent.CATEGORY_BROWSABLE);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(intent);

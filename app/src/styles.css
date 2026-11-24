@@ -264,7 +264,7 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .chip{display:inline-block;font-size:12px;font-weight:800;padding:3px 9px;border-radius:999px;white-space:nowrap;line-height:1.3}
 .chip.bad{background:rgba(255,154,168,.22);color:var(--bad)}
 .chip.ok{background:rgba(142,240,196,.18);color:var(--good)}
-.chip.na{background:rgba(255,255,255,.1);color:var(--muted)}
+.chip.na{background:rgba(255,255,255,.1);color:var(--text)}
 .chip.ac{background:rgba(127,227,255,.18);color:var(--accent)}
 .chip.wr{background:rgba(255,195,122,.2);color:var(--warn)}
 .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -531,6 +531,80 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 /* перетаскивание файла на рамку телефона (ПК) */
 .dropzone{position:absolute;inset:8px;z-index:30;border-radius:40px;border:2px dashed var(--accent);background:rgba(4,13,56,.78);display:grid;place-items:center;pointer-events:none;font-size:18px;font-weight:800;text-align:center;padding:24px}
 .dropzone[hidden]{display:none}
+
+/* сценарии «что будет, если…» (docs/ux/scenarios.md): карточка дня выплаты, «Планирую покупку», лист условий.
+   Варианты — строки равного веса: кредитная строка не выделяется ярче бесплатных, предупреждения — шрифтом строки. */
+.whatif{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;margin:0 14px 6px;padding:0 4px 0 12px;border-radius:16px;background:rgba(255,195,122,.14);border:1px solid rgba(255,195,122,.45);font-size:12px;font-weight:700;color:var(--warn);line-height:1.35}
+.whatif[hidden]{display:none}
+.whatif .lnk{font-size:12px;color:var(--text)}
+.pin{display:flex;align-items:center;gap:8px;margin-top:8px;padding:2px 2px 2px 12px;border-radius:16px;background:rgba(127,227,255,.12);border:1px solid rgba(127,227,255,.35)}
+.pin p{flex:1;min-width:0;margin:0!important;font-size:13px!important;font-weight:700}
+.pin .x{background:none}
+.need.scn h3{font-size:17px}
+/* варианты равного веса: кнопки одной высоты, даже если подпись одной из них в две строки (сценарии, 3.1) */
+.vgroup .vrow .acts .btn.full{min-height:58px}
+.paybar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:rgba(255,255,255,.16);margin:10px 0 4px}
+.paybar i{display:block;height:100%;background:var(--accent-2);transition:width .2s}
+.paybar-l{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:var(--muted);line-height:1.35}
+.paybar-l span:first-child{color:var(--accent)}
+.mline.ic,.vd.ic{display:flex;gap:8px;align-items:flex-start}
+.mline.ic svg,.vd.ic svg{flex:none;width:18px;height:18px;margin-top:1px}
+.mline.ic svg{color:var(--accent)}
+.vrow .vd.warn{color:var(--warn);font-weight:700}
+.vrow .vd.strong{color:var(--text);font-weight:700;font-size:14px}
+.vrow .vd+.vd{margin-top:4px}
+.vrow .vd.lg{color:var(--text)}
+.rng{margin:10px 0 2px}
+.rng .lbl{display:block;margin-bottom:2px}
+.rng input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:44px;margin:0;background:transparent;cursor:pointer;border-radius:12px}
+.rng input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:rgba(255,255,255,.28)}
+.rng input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:24px;height:24px;margin-top:-9px;border-radius:50%;background:#fff;border:2px solid var(--accent-2);box-shadow:0 2px 8px rgba(0,0,0,.3)}
+.rng input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:rgba(255,255,255,.28)}
+.rng input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:2px solid var(--accent-2)}
+/* фокус ползунка — кольцо вокруг бегунка: рамка вокруг всего поля перечёркивала бы подпись отметки под ним */
+.rng input[type=range]:focus-visible{outline:none}
+.rng input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--bg-b),0 0 0 5px var(--accent)}
+.rng input[type=range]:focus-visible::-moz-range-thumb{box-shadow:0 0 0 2px var(--bg-b),0 0 0 5px var(--accent)}
+.rng-mark{position:relative;height:20px;margin-top:-10px}
+.rng-mark i{position:absolute;top:0;width:2px;height:7px;margin-left:-1px;border-radius:1px;background:var(--accent)}
+.rng-mark span{position:absolute;top:6px;font-size:12px;font-weight:700;color:var(--accent);white-space:nowrap;line-height:1.2}
+.rub-in{position:relative}
+.rub-in input{padding-right:40px!important}
+.rub-in span{position:absolute;right:14px;top:50%;transform:translateY(-50%);color:var(--muted);font-weight:700;pointer-events:none}
+.rub-f{max-width:240px;margin:12px 0 6px}
+.sh-head.back{justify-content:flex-start}
+.sh-head.back .x{background:rgba(255,255,255,.12)}
+.buy-form{margin-top:6px}
+.buy-form .switch{border-top:1px solid var(--line)}
+.buy-form .btn.pri{margin-top:14px}
+.buy-sum{display:flex;align-items:center;justify-content:space-between;gap:10px;border-radius:18px;padding:2px 8px 2px 14px;margin:6px 0 12px;background:var(--inset);border:1px solid rgba(255,255,255,.18)}
+.buy-sum p{margin:0!important;font-size:14px!important;font-weight:700}
+.ans{display:flex;align-items:center;gap:10px;font-size:17px!important;font-weight:700;line-height:1.35!important;margin:4px 0 6px!important;outline:none}
+.adot{flex:none;width:12px;height:12px;border-radius:50%}
+.adot.good{background:var(--good)}
+.adot.warn{background:var(--warn)}
+.adot.bad{background:var(--bad)}
+.iterms{display:grid;gap:6px;margin:8px 0 6px}
+.iterms button{display:grid;gap:2px;min-height:48px;border-radius:16px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);padding:8px 12px;text-align:left;font-size:13px;font-weight:700;line-height:1.4}
+.iterms button[aria-checked="true"]{background:rgba(127,227,255,.2);border-color:var(--accent)}
+.iterms button.off{color:var(--muted);border-style:dashed}
+.iterms small{font-size:12px;font-weight:600;color:var(--muted)}
+.lbl.mt{margin-top:10px}
+.mtab{width:100%;border-collapse:collapse;margin:6px 0 8px;font-size:13px;line-height:1.35;font-variant-numeric:tabular-nums}
+.mtab th,.mtab td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.mtab th[scope="row"],.mtab thead th:first-child{text-align:left;white-space:normal;font-weight:700}
+.mtab thead th{font-size:12px;color:var(--muted);font-weight:700}
+.mtab tr.low th,.mtab tr.low td{font-weight:800}
+.mtab tbody tr:last-child th,.mtab tbody tr:last-child td{border-bottom:0}
+.sheet .tl{font-size:14px;line-height:1.5;margin:0 0 8px}
+.plate .tl-b{margin:0 0 4px!important;font-size:15px!important;font-weight:800;color:var(--text)!important}
+.plate .psk{color:var(--text);font-weight:700}
+.legal-b{margin:4px 0 8px}
+.acts.col{flex-direction:column}
+.acts.col .btn{width:100%}
+/* фокус на заголовке или строке ответа ставит сам интерфейс (лист открылся, расчёт готов): экранный чтец его
+   читает, рамка вокруг текста не нужна; у кнопок, полей и строк вариантов рамка фокуса остаётся */
+:is(h2,h3,p)[tabindex="-1"]:focus{outline:none}
 
 .toast{position:absolute;left:50%;top:16px;z-index:40;transform:translate(-50%,-30px);opacity:0;padding:12px 18px;border-radius:24px;font-size:13px;font-weight:700;width:max-content;max-width:88%;text-align:center;line-height:1.4;transition:all .4s cubic-bezier(.34,1.56,.64,1);pointer-events:none;background:linear-gradient(150deg,var(--sheet-a),var(--sheet-b))}
 .toast.show{opacity:1;transform:translate(-50%,0)}

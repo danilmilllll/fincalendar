@@ -195,6 +195,10 @@ test('«Мои выписки»: «сегодня» — дата устройс�
   assert.equal(M.forecast(empty).noBalance, true);
   const csv = M.addStatement(M.initialState(sctx), storyCsv);
   assert.equal(M.forecast(csv).noBalance, true, 'в CSV примера нет остатка');
+  const fcCsv = M.forecast(csv);
+  const evCsv = M.monthEvents(csv, '2026-11', fcCsv);
+  const daysCsv = fcCsv.days.filter((d) => d.date.startsWith('2026-11')).map((d) => M.dayInfo(csv, d.date, fcCsv, evCsv));
+  assert.ok(daysCsv.length && daysCsv.every((d) => d.balance === null && d.char.key !== 'short'), 'без остатка нет ни остатка дня, ни «не хватит»');
   const withBal = { ...csv, settings: { balance: 30000 } };
   const fc = M.forecast(withBal);
   assert.equal(fc.noBalance, false);

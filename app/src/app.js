@@ -12,7 +12,7 @@ import {
 import {
   SCENARIO_RULES, payoutScenarioInput, payoutSavingsScenario, payoutSavingsAmount, purchaseScenarioInput, purchaseScenario,
   scenarioGuard, scenarioGuardStore, recordScenario, scenarioStatus, scenarioShownEvents, scenarioOnScreen, scenarioAction,
-  scenarioEvent, productLink, auditScenarioEvents, depositInterest,
+  scenarioEvent, productLink, auditScenarioEvents, depositInterest, DEMO_SAVINGS,
 } from './scenarios.js';
 import { CATEGORIES, categoryById, categorize, foldForMatch, isOwnTransfer } from './categories.js';
 import { importStatement, LOW_CONFIDENCE } from './statement/index.js';
@@ -295,7 +295,12 @@ function statementsState() {
   }
   return st;
 }
-const MS = { api: initialState(ctx, { offersConsent: null }), statements: statementsState() };
+// ?offers=v1 — только для проверок: демо-клиент с согласием на предложения первой версии, без сценариев в тексте
+const OFFERS_V1 = QS.get('offers') === 'v1';
+const MS = { api: initialState(ctx, OFFERS_V1 ? { offersConsent: true, offersConsentVersion: 1 } : { offersConsent: null }), statements: statementsState() };
+if (OFFERS_V1) CONSENT.offers = { value: true, version: 1, date: ctx.asOf };
+// проверка «кредит аккуратно»: согласие версии 1 дано до начала сеанса, поэтому в журнале его события нет
+const CAREFUL = { requireConsent: true, initialConsent: OFFERS_V1 };
 let MODE = SETTINGS.mode === 'statements' ? 'statements' : 'api';
 let S = MS[MODE];
 let O = null;
@@ -569,9 +574,10 @@ function savePayAria(e) {
 function dayAria(info) {
   const d = info.date, w = WD[weekday(d)];
   const ev = alts('aria.day.events');
-  const parts = info.events.filter((e) => e.amount !== 0 || e.src === 'inst_pay').map((e) => {
+  const parts = info.events.filter((e) => e.amount !== 0 || infoEv(e)).map((e) => {
     if (e.src === 'save_pay') return savePayAria(e);
     if (e.src === 'inst_pay') return t('aria.day.inst_pay', { name_lc: nameOf(e.billId).lc, amount: num(e.info) });
+    if (infoEv(e)) return fill(ev[1], { name_lc: evName(e).toLowerCase(), amount: num(e.info) });
     if (e.dir === 'in' || e.amount > 0) return fill(ev[0], { payout: PAY[e.src] ? payw(e.src).nom : evName(e).toLowerCase(), amount: num(e.amount) });
     if (isFoundEv(e)) return fill(ev[2], { name_lc: evName(e).toLowerCase(), amount: num(e.amount) });
     return fill(ev[1], { name_lc: evName(e).toLowerCase(), amount: num(e.amount) });
@@ -682,11 +688,17 @@ function calendarHtml(mk, events) {
 // ---------------------------------------------------------------------
 // Блок 3 — выбранный день (4.1.3): нажатие на день меняет этот блок, лист не открывается
 // ---------------------------------------------------------------------
+/** Событие-напоминание без движения денег: платёж рассрочки (сумма — справочно) и взнос плана, который держит деньги на карте. */
+const infoEv = (e) => e.src === 'inst_pay' || (e.src === 'plan_save' && e.amount === 0);
+const dayEvs = (info) => info.events.filter((e) => (e.amount !== 0 || infoEv(e)) && evName(e));
 function evRowHtml(e) {
   const chip = e.mask ? ` <span class="chip na">${te('day.event.statement', { mask: e.mask })}</span>` : '';
-  const amt = e.src === 'inst_pay' ? `<span class="a mut">${rub(e.info)}</span>` : `<span class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</span>`;
+  const amt = infoEv(e) ? `<span class="a mut">${rub(e.info)}</span>` : `<span class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</span>`;
   return `<div class="ev-r"><span class="t">${esc(evName(e))}${chip}</span>${amt}</div>`;
 }
+/** Тихая ссылка «Сколько можно отложить» в дне выплаты, пока карточка дня выплаты на главном (дизайн сценариев, 3.4). */
+const payLinkOn = (date) => !!(PD && PD.show && !isStatements() && date === PD.payout.date);
+const payLinkHtml = (fk) => `<button class="lnk" type="button" data-act="scn-goto" data-fk="${fk}">${te('scn.payday.day_link')}</button>`;
 function dayBlockHtml(date, events) {
   const info = dayInfo(S, date, O.fc, events);
   const key = info.char.key, today = asOf();
@@ -700,11 +712,12 @@ function dayBlockHtml(date, events) {
     html += `<p class="bal${neg ? ' neg' : ''}">${te('day.inline.balance', { balance: sgn(info.balance) })}</p>`;
     if (neg) html += `<button class="lnk" type="button" data-act="show-gap" data-date="${date}" data-fk="day-gap">${te('day.inline.short_link')}</button>`;
   }
-  const evs = info.events.filter((e) => (e.amount !== 0 || e.src === 'inst_pay') && evName(e));
+  const evs = dayEvs(info);
   if (evs.length) {
     html += `<div class="evs">${evs.slice(0, 3).map(evRowHtml).join('')}</div>`;
     if (evs.length > 3) html += `<p class="sub">${te('day.inline.more_events', { n: evs.length - 3 })}</p>`;
   } else html += `<p class="sub">${te('day.inline.empty')}</p>`;
+  if (payLinkOn(date)) html += `<div>${payLinkHtml('day-pay')}</div>`;
   html += `<div class="acts"><button class="btn sec" type="button" data-act="day-sheet" data-date="${date}" data-fk="day-more">${te('day.inline.more')}</button></div>`;
   return html;
 }
@@ -1111,6 +1124,19 @@ function saveTermsLines(lines, rate, cls = 'vd') {
   const keys = ['scenario.save.rate', 'scenario.save.accrual.daily', 'scenario.save.accrual.min', 'scenario.save.withdraw'];
   return keys.filter((k) => (lines || []).includes(k)).map((k) => `<p${cls ? ` class="${cls}"` : ''}>${te(k, { rate: pctOf(rate) })}</p>`).join('');
 }
+/**
+ * Доход на накопительном счёте в листах копилки и «Отложить из отпускных» — с теми же оговорками, что в сценариях
+ * (СЦ-8; дизайн сценариев, 7): ставка до НДФЛ и может измениться, правило начисления, снятие. Правило и снятие —
+ * из условий счёта в данных банка, иначе — условия демо (DEMO_SAVINGS, условно).
+ */
+function savingsLegalHtml() {
+  const a = S.ctx.saveAccount || {};
+  const accrual = a.accrual === 'monthly_min' || a.accrual === 'daily' ? a.accrual : DEMO_SAVINGS.accrual;
+  const anytime = a.withdraw_anytime != null ? !!a.withdraw_anytime : DEMO_SAVINGS.withdrawAnytime;
+  const lines = ['scenario.save.rate', accrual === 'monthly_min' ? 'scenario.save.accrual.min' : 'scenario.save.accrual.daily'];
+  if (anytime && accrual === 'daily') lines.push('scenario.save.withdraw');
+  return `<div class="legal-b">${saveTermsLines(lines, a.rate || 0, 'tl')}</div>`;
+}
 
 // --- день выплаты (4.4–4.7) ---
 function payBarHtml(a) {
@@ -1171,7 +1197,7 @@ function paydayHtml() {
   if (save.product) h += `${payBarHtml(a)}<p class="sub">${te('scn.payday.bar_rest', { date: fdate(sc.lowest.until) })}</p>`;
   const up = sc.upcomingLow ? sc.upcomingLow.payment : (sc.upcoming || [])[0];
   if (up) h += `<p class="mline ic">${ICON.cal}<span>${te('scenario.save.upcoming', { date: fdate(up.date), amount: num(up.amount) })}${sc.upcomingLow ? ` ${te('scn.payday.upcoming_counted')}` : ''}</span></p>`;
-  h += `<div role="group" aria-label="${esc(t('scn.aria.variants'))}">${payRowSave(sc, save, a)}`;
+  h += `<div class="vgroup" role="group" aria-label="${esc(t('scn.aria.variants'))}">${payRowSave(sc, save, a)}`;
   h += `<div class="vrow">${chipNa('offers.chip.advice')}<h4>${te('scenario.keep')}</h4><p class="vd">${te('scenario.keep.effect', { date: fdate(keep.lowest.until), amount: sgn(keep.lowest.balance) })}</p>
 <div class="acts"><button class="btn sec full" type="button" data-act="scn-keep" data-fk="scn-keep">${te('scn.keep.btn')}</button></div></div></div>`;
   h += `<p class="mline">${te('scenario.note.calc')}</p>`;
@@ -1255,6 +1281,12 @@ function scnPin() {
   render({ keepScroll: true });
   toast(t('scn.toast.pinned', { amount: num(UI.pin.amount), date: fdate(UI.pin.until) }));
 }
+function scnUnpin() {
+  if (!UI.pin) return;
+  UI.pin = null;
+  render({ keepScroll: true, focus: 'verdict' });
+}
+/** «Сколько можно отложить» в дне выплаты: к карточке — первому разделу блока 6. */
 function scnGoto() {
   closeSheets();
   if (UI.view !== 'month') setView('month');
@@ -1265,6 +1297,32 @@ function scnGoto() {
     el.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
     focusHeading(el);
   });
+}
+/** После правки плана или покупки из листа дня: прогноз, вывод блока 1 и сам лист — заново. */
+function decisionChanged(reason, msg) {
+  changed(reason);
+  persist();
+  render({ keepScroll: true });
+  if (SHEETS.length) refreshSheet();
+  toast(msg);
+}
+/** Взнос плана «Копить к дате» в день выплаты: перевод делает клиент сам, автопереводов нет (СЦ-4). Только данные банка. */
+function planTransfer(planId, date) {
+  const p = savePlansOf(S).find((x) => x.id === planId);
+  if (!p || !p.product || isStatements() || date !== asOf()) return;
+  if (transfersOf(S).some((x) => x.planId === p.id && x.date === date)) return;
+  setS(withTransfer(S, { id: `plan:${p.id}:${date}`, date, amount: p.per, planId: p.id }));
+  decisionChanged('scenario_plan', t('scn.toast.saved', { amount: num(p.per) }));
+}
+function planDelete(planId) {
+  if (!savePlansOf(S).some((x) => x.id === planId)) return;
+  setS(withoutSavePlan(S, planId));
+  decisionChanged('scenario_plan', t('scn.toast.plan_deleted'));
+}
+function purchaseDelete(id) {
+  if (!purchasesOf(S).some((x) => x.id === id)) return;
+  setS(withoutPurchase(S, id));
+  decisionChanged('scenario_purchase', t('scn.toast.purchase_deleted'));
 }
 
 // --- «Как посчитали» (4.5) и «Почему я это вижу» ---
@@ -1329,6 +1387,13 @@ function buyFormHtml(B) {
 ${sw('buy-regular', B.regular, 'b-reg', te('scn.buy.regular'), te('scn.buy.regular_hint'))}
 ${sv > 0 ? sw('buy-savings', B.useSavings, 'b-sav', te('scn.buy.use_savings', { amount: num(sv) }), '') : ''}
 <button class="btn pri full" type="submit" id="bGo" data-fk="b-go"${buyReady(B) ? '' : ' disabled'}>${te('scn.buy.calc')}</button></form>`;
+}
+/** «Изменить»: снова форма с теми же суммой, датой и переключателями; расчёт — заново по «Посчитать». */
+function buyEdit() {
+  const B = BUY;
+  if (!B || !B.sc) return;
+  Object.assign(B, { sc: null, inp: null, credit: null, term: null, why: false, err: {} });
+  paintSheet({ focus: true });
 }
 function buyInput() {
   if (!BUY) return;
@@ -1506,7 +1571,7 @@ function buyResultHtml(B) {
   h += `<p class="ans" id="bAns" tabindex="-1"><i class="adot ${ans[1]}" aria-hidden="true"></i><span>${te(ans[0], ans[2])}</span></p>`;
   // «обычно остаётся» — одной строкой; если на экране кредитная строка, то же число уже в ней (6.4, п. 3)
   if (!credit) h += `<p class="sub">${sc.typicalFree != null ? te('scn.buy.typical', { typical: num(sc.typicalFree) }) : te('scn.buy.typical_none')}</p>`;
-  h += `<div role="group" aria-label="${esc(t('scn.aria.variants'))}">${free.map((v) => buyRowHtml(B, v)).join('')}${credit ? creditRowHtml(B, credit) : ''}</div>`;
+  h += `<div class="vgroup" role="group" aria-label="${esc(t('scn.aria.variants'))}">${free.map((v) => buyRowHtml(B, v)).join('')}${credit ? creditRowHtml(B, credit) : ''}</div>`;
   h += creditFootHtml(B, credit, other);
   h += `<p class="mline">${te('scenario.note.calc')}</p>`;
   h += `<div class="links"><button class="lnk" type="button" data-act="scn-calc" data-v="purchase" data-fk="b-calc">${te('scn.calc.link')}</button><button class="lnk" type="button" data-act="scn-why" data-v="purchase" aria-expanded="${B.why}" aria-controls="scnWhyBuy" data-fk="b-why">${te('scenario.why.title')}</button></div>`;
@@ -1827,10 +1892,16 @@ function itemHtml(o, cls, screen = 'offers') {
   }
   queueShown(o, screen);
   const sc = ` data-screen="${screen}"`;
+  const credit = o.kind === 'credit';
+  // рядом с кредитом — «Пока не решать», а не «Не сейчас» (дизайн сценариев, Р-17)
   const acts = isAdvice(o)
     ? btn(cls, 'offer-apply', o, esc(acceptLabel(o)), sc)
-    : btn(o.kind === 'credit' || o.kind === 'partner' ? 'sec' : cls, 'offer-open', o, esc(acceptLabel(o)), sc) + (free ? '' : btn('sec', 'offer-decline', o, te('common.not_now'), sc));
-  return `<div class="vrow"><div class="tags">${chipHtml(o)}</div><h4>${esc(offerTitle(o))}</h4><p class="vd">${esc(text)}</p><p class="vd ${free ? 'free' : 'cost'}">${esc(cost)}</p><div class="acts${free ? '' : ' pair'}">${acts}</div></div>`;
+    : btn(credit || o.kind === 'partner' ? 'sec' : cls, 'offer-open', o, esc(acceptLabel(o)), sc) + (free ? '' : btn('sec', 'offer-decline', o, te(credit ? DECLINE[o.type] : 'common.not_now'), sc));
+  // кредит: ПСК раньше ставки, срок получения денег по лимиту, решение после заявки и предупреждения (Р-14)
+  const costHtml = credit
+    ? `${pskLine([pctOf(o.rate), pctOf(o.rate)])}<p class="vd cost">${esc(cost)}</p>${creditLegal(o.type === 'limit' ? { hours: waitHours(o.limit) } : {})}`
+    : `<p class="vd ${free ? 'free' : 'cost'}">${esc(cost)}</p>`;
+  return `<div class="vrow${credit ? ' credit' : ''}"><div class="tags">${chipHtml(o)}</div><h4>${esc(offerTitle(o))}</h4><p class="vd">${esc(text)}</p>${costHtml}<div class="acts${free ? '' : ' pair'}">${acts}</div></div>`;
 }
 /** Почему «Отложить из отпускных» не предлагается: по прогнозу до следующей выплаты (C-10). */
 function incomeSaveNone(g) {
@@ -1854,6 +1925,7 @@ function offersHtml() {
     const pri = items.find((o) => o.status === 'new' && o.kind !== 'credit' && o.kind !== 'partner');
     feed += `<section class="card glass group" id="${gid(g.id)}" data-group="${esc(g.id)}" data-trigger="${g.trigger}" tabindex="-1"><h3>${esc(head)}</h3>${ctxTxt ? `<p class="ctx">${esc(ctxTxt)}</p>` : ''}`;
     feed += items.map((o) => itemHtml(o, o === pri ? 'pri' : 'sec')).join('');
+    if (items.some((o) => o.kind === 'credit' && o.status === 'new')) feed += `<p class="mline">${te('scenario.note.calc')}</p>`;
     if (bare) feed += `<p class="mline">${esc(noFreeText(g.need))}</p>`;
     if (g.trigger === 'income' && g.noIncomeSave) feed += `<p class="mline">${esc(incomeSaveNone(g))}</p>`;
     const why = items.find((o) => o.status === 'new');
@@ -1888,10 +1960,10 @@ function accountRows() {
 function accountsHtml() {
   let html = `<section class="card glass"><h3>${te('mode.title')}</h3>${modeSegHtml('acc')}<p class="sub" style="margin-top:8px">${esc(modeHint())}</p></section>`;
   if (!isStatements()) {
-    const s = settingsOf(S);
+    // остатки с учётом переводов на накопительный счёт из сценариев (docs/ux/scenarios.md, 4.7)
     html += `<section class="card glass"><h3>${te('acc.bank.title')}</h3>
-<div class="arow"><span class="t">${te('acc.bank.card')}</span><span class="a">${te('acc.bank.balance', { balance: sgn(s.balance) })}</span></div>
-<div class="arow"><span class="t">${te('acc.bank.savings')}<small>${te('acc.bank.rate', { save_rate: pctOf(ctx.saveAccount.rate) })}</small></span><span class="a">${te('acc.bank.balance', { balance: sgn(ctx.saveAccount.balance) })}</span></div>
+<div class="arow"><span class="t">${te('acc.bank.card')}</span><span class="a">${te('acc.bank.balance', { balance: sgn(cardBalance(S)) })}</span></div>
+<div class="arow"><span class="t">${te('acc.bank.savings')}<small>${te('acc.bank.rate', { save_rate: pctOf(ctx.saveAccount.rate) })}</small></span><span class="a">${te('acc.bank.balance', { balance: sgn(savingsBalance(S)) })}</span></div>
 <p class="src"><i aria-hidden="true"></i>${te('acc.bank.source', { as_of: fdate(ctx.asOf) })}</p></section>`;
   }
   html += `<section class="card glass"><h3>${te(isStatements() ? 'acc.other.title_statements' : 'acc.other.title')}</h3>${accountRows()}</section>`;
@@ -1929,7 +2001,7 @@ function paintSheet({ focus = false, keepScroll = false } = {}) {
   wrap.classList.toggle('full', top.full);
   wrap.inert = false;
   wrap.classList.add('open');
-  for (const id of ['hdr', 'scroll', 'tabbar']) $(id).inert = true;
+  for (const id of ['hdr', 'whatif', 'scroll', 'tabbar']) $(id).inert = true;
   if (fk) {
     const el = sheet.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
     if (el) { el.focus({ preventScroll: true }); return; }
@@ -1945,7 +2017,7 @@ function hideSheetLayer() {
   const wrap = $('wrap');
   wrap.classList.remove('open', 'full');
   wrap.inert = true;
-  for (const id of ['hdr', 'scroll', 'tabbar']) $(id).inert = false;
+  for (const id of ['hdr', 'whatif', 'scroll', 'tabbar']) $(id).inert = false;
   setTimeout(() => { if (!SHEETS.length) $('sheet').innerHTML = ''; }, 300);
 }
 /** Вернуть фокус: на ту же кнопку, а если её перерисовали — на кнопку с тем же data-fk; иначе — на заголовок листа или экрана. */
@@ -2102,7 +2174,11 @@ function offerSheetHtml(o, screen) {
     html += `<div class="lbl" style="margin-top:12px" id="termLbl">${te('offer.inst.sheet.term_label')}</div><div class="terms" role="radiogroup" aria-labelledby="termLbl">${o.options.map((m) => `<button type="button" role="radio" aria-checked="${m === cur}" tabindex="${m === cur ? 0 : -1}" data-act="term" data-id="${esc(o.id)}" data-months="${m}" data-fk="term|${m}" aria-label="${esc(t('aria.term', { months: m }))}">${te('offer.inst.sheet.term_option', { months: m })}</button>`).join('')}</div>`;
   }
   const free = o.kind !== 'credit';
-  html += `<div class="plate"><div class="lbl">${te('sheet.cost.label')}</div><div class="val${free ? ' pos' : ''}">${esc(P.cost)}</div><p>${esc(P.note)}</p></div>`;
+  // у кредита ПСК — раньше ставки (она в пояснении к стоимости) и шрифтом не мельче; дальше — срок, решение, предупреждения
+  const psk = free ? '' : pskLine([pctOf(o.rate), pctOf(o.rate)], 'p', 'psk');
+  html += `<div class="plate"><div class="lbl">${te('sheet.cost.label')}</div><div class="val${free ? ' pos' : ''}">${esc(P.cost)}</div>${psk}<p>${esc(P.note)}</p></div>`;
+  if (!free) html += `<div class="legal-b">${creditLegal(o.type === 'limit' ? { hours: waitHours(o.limit) } : {}, 'tl')}</div>`;
+  if ((o.type === 'savings' || o.type === 'income_savings') && S.ctx.saveAccount && S.ctx.saveAccount.rate > 0) html += savingsLegalHtml();
   if (o.kind === 'credit') {
     // «Без кредита» — бесплатные варианты той же потребности, посчитанные по тому же прогнозу (4.3)
     const g = O.groups.find((x) => x.id === o.group);
@@ -2134,21 +2210,29 @@ function offerSheet(o, screen, opener) {
 // ---------------------------------------------------------------------
 // Согласие на персональные предложения банка (5.2, И-1): один раз, в момент нехватки или крупного платежа
 // ---------------------------------------------------------------------
+/**
+ * Согласие на предложения банка. «Показывать предложения» записывает версию текста 2 — в нём есть сценарии (9.4):
+ * клиенту с согласием версии 1 продукты банка в сценариях появятся только после нового согласия.
+ */
 function setOffersConsent(value, where) {
   const prev = MS.api.offersConsent;
-  MS.api = { ...MS.api, offersConsent: value };
+  const prevVersion = Number(MS.api.offersConsentVersion || 1);
+  const version = value ? OFFERS_CONSENT_VERSION : prevVersion;
+  MS.api = { ...MS.api, offersConsent: value, offersConsentVersion: version };
   if (MODE === 'api') S = MS.api;
-  CONSENT.offers = { value, date: ctx.asOf };
-  if (prev !== value) track('consent_changed', { consent: 'offers', value, where });
+  CONSENT.offers = { value, version, date: ctx.asOf };
+  if (prev !== value || (value && prevVersion < version)) track('consent_changed', { consent: 'offers', value, where });
   if (prev === true && value === false) track('offer_optout', { kind: 'all' });
   recompute();
+  // открыт расчёт покупки — тот же расчёт заново: продукты банка в нём появились или ушли
+  if (BUY && BUY.sc) buyRefresh();
 }
 function consentOffersSheet(where, opener) {
   if (MODE !== 'api' || sheetOpen('consent')) return;
   UI.consentAsked = true;
   track('consent_prompt_shown', { consent: 'offers', where });
   let answered = false;
-  openSheet('consent', () => `${sheetHead(te('consent.offers.title'))}<p>${te('consent.offers.text')}</p>
+  openSheet('consent', () => `${sheetHead(te('consent.offers.title'))}<p>${te('consent.offers.text')}</p><p>${te('consent.offers.scenarios')}</p>
 <div class="shield"><div class="sh-t">${ICON.shield}<span>${te('consent.offers.data')}</span></div></div>
 <p class="sub">${te('consent.offers.optional')}</p><p class="sub">${te('consent.offers.revoke')}</p>
 <div class="sacts"><button class="btn sec" type="button" data-act="offers-consent" data-v="1" data-where="${where}">${te('consent.offers.accept')}</button><button class="btn sec" type="button" data-act="offers-consent" data-v="0" data-where="${where}">${te('consent.offers.decline')}</button></div>`, opener, {
@@ -2266,14 +2350,24 @@ function daySheetHtml(date) {
   if (tg && tg.card) html += `<div class="acts" style="margin:0 0 12px"><button class="btn pri" type="button" data-act="show-gap" data-date="${date}" data-fk="sh-gap">${te(tg.card.variants.length ? 'day.short.btn' : 'day.short.btn_more')}</button></div>`;
   else if (tg && !isStatements()) html += `<div class="acts" style="margin:0 0 12px"><button class="btn pri" type="button" data-act="goto-offers"${tg.need ? ` data-group="${esc(tg.need.id)}"` : ''}>${te('day.short.btn_offers')}</button></div>`;
   html += adv;
-  const evs = info.events.filter((e) => (e.amount !== 0 || e.src === 'inst_pay') && evName(e));
+  const evs = dayEvs(info);
+  const planDel = new Set(); // «Удалить план» — один раз на план в листе дня
   if (evs.length) {
     html += `<section class="card glass rows">${evs.map((e) => {
-      const del = e.src === 'manual' ? `<button class="del" type="button" data-act="manual-delete" data-id="${esc(e.manualId)}">${te('day.delete')}</button>` : '';
-      const amt = e.src === 'inst_pay' ? `<div class="a mut">${rub(e.info)}</div>` : `<div class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</div>`;
-      return `<div class="row"><div class="t"><div>${esc(evName(e))}</div><small>${esc(evKind(e))}</small>${del}</div>${amt}</div>`;
+      let del = '';
+      if (e.src === 'manual') del = `<button class="del" type="button" data-act="manual-delete" data-id="${esc(e.manualId)}">${te('day.delete')}</button>`;
+      // решения сценариев: покупку и план клиент удаляет здесь же; взнос плана в день выплаты — перевод кнопкой (6.6, 6.7)
+      else if (e.purchaseId) del = `<button class="del" type="button" data-act="purchase-delete" data-id="${esc(e.purchaseId)}" data-fk="pdel|${esc(e.purchaseId)}">${te('scn.purchase.delete')}</button>`;
+      else if (e.planId && e.src !== 'save_transfer' && !planDel.has(e.planId)) {
+        planDel.add(e.planId);
+        del = `<button class="del" type="button" data-act="plan-delete" data-plan="${esc(e.planId)}" data-fk="pldel|${esc(e.planId)}">${te('scn.plan.delete')}</button>`;
+      }
+      const go = e.src === 'plan_save' && e.due && date === asOf() ? `<div class="acts"><button class="btn sec full" type="button" data-act="plan-transfer" data-plan="${esc(e.planId)}" data-date="${date}" data-fk="pltr|${esc(e.planId)}">${te('scn.plan.transfer', { per: num(e.info) })}</button></div>` : '';
+      const amt = infoEv(e) ? `<div class="a mut">${rub(e.info)}</div>` : `<div class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</div>`;
+      return `<div class="row"><div class="t"><div>${esc(evName(e))}</div><small>${esc(evKind(e))}</small>${del}</div>${amt}</div>${go}`;
     }).join('')}</section>`;
   } else html += `<p class="empty">${te('day.empty')}</p>`;
+  if (payLinkOn(date)) html += `<div style="margin:-4px 0 12px">${payLinkHtml('sh-pay')}</div>`;
   // день «много трат»: мягкий кешбэк партнёра, без кредита — только демо-клиенту с согласием (4.2, 5.2)
   if (key === 'busy' && bankOffersAllowed(S)) {
     const busy = O.groups.find((g) => g.trigger === 'busy_day');
@@ -2284,7 +2378,9 @@ function daySheetHtml(date) {
 <div class="acts${o.status === 'accepted' ? '' : ' pair'}">${o.status === 'accepted' ? `<span class="chip ok">${te('offers.status.accepted')}</span>` : `${btn('sec', 'offer-open', o, esc(acceptLabel(o)), ' data-screen="day"')}${btn('sec', 'offer-decline', o, te('common.not_now'), ' data-screen="day"')}`}</div></section>`;
     }
   }
-  html += `<div class="acts"><button class="btn sec full" type="button" data-act="add-open" data-from="day" data-day="${+date.slice(8, 10)}" data-fk="day-add">${te('day.add', { d: +date.slice(8, 10) })}</button></div>`;
+  // «Планирую покупку» в листе будущего дня: дата подставляется сама (дизайн сценариев, 6.1)
+  const buy = date > asOf() && !O.fc.noBalance ? `<button class="btn sec full" type="button" data-act="buy-open" data-from="day" data-date="${date}" data-fk="day-buy">${te('purchase.open')}</button>` : '';
+  html += `<div class="acts col">${buy}<button class="btn sec full" type="button" data-act="add-open" data-from="day" data-day="${+date.slice(8, 10)}" data-fk="day-add">${te('day.add', { d: +date.slice(8, 10) })}</button></div>`;
   return html;
 }
 function daySheet(date, opener) {
@@ -2350,11 +2446,11 @@ ${li('<span class="sw-box minus">17</span>', te('cal.legend.minus'))}${li('<span
 function eventsSheet(opener) {
   const mk = UI.month;
   openSheet('events', () => {
-    const rows = monthEvents(S, mk, O.fc).filter(shownEvent).filter((e) => (e.amount !== 0 || e.src === 'inst_pay') && evName(e));
+    const rows = monthEvents(S, mk, O.fc).filter(shownEvent).filter((e) => (e.amount !== 0 || infoEv(e)) && evName(e));
     let html = sheetHead(te('month.list.title', { month_gen: monOf(mk).gen }));
     if (!rows.length) return `${html}<p class="empty">${te('day.inline.empty')}</p>`;
     return `${html}<section class="card glass rows">${rows.map((e) => {
-      const amt = e.src === 'inst_pay' ? `<div class="a mut">${rub(e.info)}</div>` : `<div class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</div>`;
+      const amt = infoEv(e) ? `<div class="a mut">${rub(e.info)}</div>` : `<div class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</div>`;
       const note = evNote(e);
       return `<div class="row"><div class="d"><b>${+e.date.slice(8, 10)}</b><small>${esc(WD[weekday(e.date)].short)}</small></div><div class="t"><div>${esc(evName(e))}</div>${note ? `<small>${esc(note)}</small>` : ''}</div>${amt}</div>`;
     }).join('')}</section>`;
@@ -2759,6 +2855,7 @@ function setStep(step, focus = true) { if (!IMP) return; IMP.step = step; paintI
 function importClosed(reason) {
   const I = IMP;
   IMP = null;
+  flushQueuedShared();
   if (!I || reason === 'added') { onbAfterImport(); return; }
   const via = I.file ? I.file.via : null;
   if (I.step === 'consent' || I.step === 'get') {
@@ -2819,7 +2916,7 @@ function consentHtml() {
 <p class="own">${te('import.consent.own')}</p>`;
   if (f) html += fileBox(f);
   html += `<p class="legal">${te('import.consent.legal')}</p>
-<div class="sacts"><button class="btn pri" type="button" data-act="imp-consent" data-fk="imp-consent">${te(accept)}</button><button class="btn sec" type="button" data-act="imp-decline">${te('import.consent.decline')}</button></div>
+<div class="sacts col"><button class="btn pri" type="button" data-act="imp-consent" data-fk="imp-consent">${te(accept)}</button><button class="btn sec" type="button" data-act="imp-decline">${te('import.consent.decline')}</button></div>
 <div class="links" style="padding:0"><button class="lnk" type="button" data-act="mydata" data-fk="imp-more">${te('import.consent.more')}</button>${!NATIVE && !f ? `<button class="lnk" type="button" data-act="imp-how" aria-expanded="${IMP.how}" data-fk="imp-how">${te('import.btn.how')}</button>` : ''}</div>`;
   if (IMP.how && !f) html += stepsList();
   if (!f) html += sampleLink();
@@ -3241,9 +3338,17 @@ function onSharedFile(f) {
   if (UI.loading || ONB.active) { UI.pendingShared = f; return; }
   if (!IMP) openImport('share', document.activeElement);
   if (!IMP) { UI.pendingShared = f; return; }
-  if (IMP.step === 'progress') return;
+  // идёт разбор другой выписки: новый файл ждёт, пока клиент закроет лист импорта, и не теряется (copy.md, 24)
+  if (IMP.step === 'progress' || UI.queuedShared) { UI.queuedShared = f; toast(t('toast.share.queued')); return; }
   if (IMP.step === 'report') { track('statement_import_cancel', { stage: 'report' }); IMP.result = null; }
   gotFile(f, 'share');
+}
+/** Лист импорта закрыт: файл из «Поделиться», пришедший во время разбора, — в новый лист импорта. */
+function flushQueuedShared() {
+  const f = UI.queuedShared;
+  if (!f) return;
+  UI.queuedShared = null;
+  setTimeout(() => { if (!IMP && !UI.loading) onSharedFile(f); else UI.queuedShared = f; }, 0);
 }
 function onSharedError(code) {
   if (UI.loading) return;
@@ -3301,9 +3406,12 @@ function mydataHtml() {
   if (demo) {
     const on = MS.api.offersConsent === true;
     html += `<button class="switch" type="button" role="switch" aria-checked="${on}" data-act="offers-toggle" data-fk="offers-toggle" aria-label="${esc(t('aria.offers_toggle'))}"><span class="st">${te('mydata.consent.offers.label')}<small>${te(on ? 'mydata.consent.offers.on' : 'mydata.consent.offers.off')}</small></span><span class="knob" aria-hidden="true"></span></button>`;
+    // согласие версии 1 — без сценариев в тексте: продукты банка в расчётах появятся после нового согласия (9.4)
+    if (on && Number(MS.api.offersConsentVersion || 1) < OFFERS_CONSENT_VERSION) html += `<div class="md-row"><p class="mut">${te('consent.offers.update')}</p><button class="btn sec" type="button" data-act="scn-consent" data-fk="md-consent-upd">${te('consent.offers.update_btn')}</button></div>`;
   }
   html += `<p class="mut">${te('mydata.consent.credit')}</p></section>`;
   if (demo) html += `<section class="md-sec score">${scoreHtml('data')}</section>`;
+  html += scnDataHtml();
   // удаление: одна кнопка и лист подтверждения
   const all = allStatements();
   const rules = (S.rules || []).length;
@@ -3390,6 +3498,8 @@ function resetRules() {
 }
 /** «Удалить всё»: все записи «fc*» на устройстве; приложение открывается как при первом запуске (в обоих режимах). */
 function deleteAll() {
+  UI.queuedShared = null;
+  UI.pendingShared = null;
   closeSheets('deleted');
   store.wipe();
   track('data_deleted', { what: 'all' });
@@ -3401,8 +3511,12 @@ function deleteAll() {
   MS.statements = statementsState();
   MODE = 'api';
   S = MS.api;
+  // сценарии: решения, паузы, «Не показывать», планы, покупки и переводы — заново; «клиент с запасом» выключен
+  G = scenarioGuard(null);
+  BUY = null;
+  scnLogged.clear();
   recompute();
-  Object.assign(UI, { view: 'month', month: curMonth(), sel: null, terms: {}, consentAsked: false, regOpen: false });
+  Object.assign(UI, { view: 'month', month: curMonth(), sel: null, terms: {}, consentAsked: false, regOpen: false, reserve: false, scnAmount: null, scnKey: null, pin: null, lastLink: null });
   gapWarned.clear();
   applyTheme('system', false);
   toast(t('toast.deleted.all'));
@@ -3429,7 +3543,7 @@ function toggleOffers(btn) {
 // Первый запуск (4.9): приветствие и две подсказки; отметка «подсказки показаны» — в fc.settings
 // ---------------------------------------------------------------------
 const ONB = { active: false, step: 0, afterImport: false, pendingTip: 0, done: null };
-function onbInert(on) { for (const id of ['hdr', 'scroll', 'tabbar']) $(id).inert = on || SHEETS.length > 0; }
+function onbInert(on) { for (const id of ['hdr', 'whatif', 'scroll', 'tabbar']) $(id).inert = on || SHEETS.length > 0; }
 function onbStart() {
   closeSheets();
   ONB.active = true;
@@ -3536,7 +3650,7 @@ function onbAfterImport() {
 function buildPanel() {
   $('panelIn').innerHTML = `<h1>${te('panel.title')}</h1><p>${te('panel.p1')}</p><p id="pP2"></p>
 <section class="pblock glass"><h2>${te('panel.mode.label')}</h2><div id="pMode"></div>
-<div class="prow" id="pApiRow"><button class="btn sec" type="button" id="apiBtn" data-act="api-toggle" aria-expanded="false" aria-controls="apiPanel">${te('panel.api_btn')}</button></div></section>
+<div class="prow" id="pApiRow"><button class="btn sec" type="button" id="apiBtn" data-act="api-toggle" aria-expanded="false" aria-controls="apiPanel">${te('panel.api_btn')}</button></div><div id="pWhatif"></div></section>
 <section class="pblock glass score" id="pScore"></section>
 <h2>${te('panel.try.title')}</h2><ul class="try" id="pTry"></ul>
 <section class="pblock glass counter" id="pCounter"><h2>${te('panel.counter.title')}</h2><div id="pCounterIn"></div>
@@ -3553,6 +3667,8 @@ function renderPanel() {
   $('pP2').textContent = demo ? t('panel.p2', { gross: num(ctx.gross), as_of_full: fullDate(ctx.asOf) }) : t('about.text_statements', { today: fullDate(TODAY) });
   $('pMode').innerHTML = modeSegHtml('panel');
   $('pApiRow').hidden = !demo;
+  // «Показать клиента с запасом» — только демо-клиент (docs/ux/scenarios.md, 11.6)
+  $('pWhatif').innerHTML = demo ? whatifSwitch('panel') : '';
   if (!demo && UI.apiOpen) toggleApi(false);
   $('pScore').innerHTML = scoreHtml('panel');
   $('pTry').innerHTML = tryItems().map((x) => `<li class="glass">${esc(x)}</li>`).join('');
@@ -3583,7 +3699,13 @@ function counterLines() {
     requested: cnt('statement_import_open'), received: cnt('statement_import_file'), parsed: parsed.length, added: cnt('statement_import_added'),
     rowsPct: all ? Math.round((ok / all) * 100) : 0, matchN: parsed.filter((e) => e.totals_match === true).length, checkedN: parsed.filter((e) => e.totals_match != null).length,
     redacted: parsed.reduce((s, e) => s + (e.redacted || 0), 0), edits: cnt('category_changed'),
-    audit: auditEvents(ev).length, careful: auditCareful(ev, { requireConsent: true }).length,
+    audit: auditEvents(ev).length, careful: auditCareful(ev, CAREFUL).length,
+    // сценарии (copy.md, 24): выбрано — перевод, план, «Оставить как есть» и покупка на свои; к условиям; отказы
+    scnShown: cnt('scenario_shown'),
+    scnChosen: ev.filter((e) => (e.name === 'scenario_action' && ['transfer', 'save_plan', 'keep'].includes(e.action)) || (e.name === 'scenario_variant' && ['own', 'move'].includes(e.variant))).length,
+    scnTerms: ev.filter((e) => e.name === 'scenario_action' && e.action === 'open_terms').length,
+    scnDismissed: cnt('scenario_dismiss'), scnOptout: cnt('scenario_optout'), scnPaused: cnt('scenario_pause'),
+    scnAudit: auditScenarioEvents(ev).length,
   };
 }
 function counterHtml() {
@@ -3596,14 +3718,20 @@ function counterHtml() {
   html += `<p>${te('panel.counter.cats', { auto_pct: autoPct(S), edits: c.edits })}</p>
 <p>${te('panel.counter.consents', { statements_state: st(hasStatementConsent()), offers_state: st(MS.api.offersConsent === true) })}</p>
 <p class="careful${c.audit ? ' bad' : ''}">${te('panel.counter.audit', { n: c.audit })}</p><p class="careful${c.careful ? ' bad' : ''}">${te('panel.counter.careful', { n: c.careful })}</p>`;
+  if (!isStatements() || c.scnShown) {
+    html += `<p>${te('panel.counter.scn', { shown: c.scnShown, chosen: c.scnChosen, terms: c.scnTerms, dismissed: c.scnDismissed })}</p><p>${te('panel.counter.scn_off', { optout: c.scnOptout, paused: c.scnPaused })}</p>
+<p class="careful${c.scnAudit ? ' bad' : ''}">${te('panel.counter.scn_audit', { n: c.scnAudit })}</p>`;
+  }
   return html;
 }
 function journalHtml() {
   const last = EV.slice(-10).reverse();
   if (!last.length) return `<li>${te('panel.counter.empty')}</li>`;
   return last.map((e) => {
-    const extra = ['offer_id', 'view', 'month', 'date', 'id', 'source', 'reason', 'code', 'entry', 'what', 'consent', 'step', 'via', 'stage'].map((k) => e[k]).find((v) => v != null && v !== '');
-    return `<li>${esc(e.ts.slice(11, 19))} ${esc(e.name)}${extra != null ? ` · ${esc(String(extra))}` : ''}</li>`;
+    const extra = ['offer_id', 'view', 'month', 'date', 'id', 'source', 'reason', 'code', 'entry', 'what', 'consent', 'step', 'via', 'stage', 'scenario', 'from'].map((k) => e[k]).find((v) => v != null && v !== '');
+    // у событий сценариев — ещё вариант, действие или отказ: коды, без сумм
+    const more = e.name.startsWith('scenario_') ? ['action', 'variant', 'how', 'sheet'].map((k) => e[k]).find((v) => v != null) : null;
+    return `<li>${esc(e.ts.slice(11, 19))} ${esc(e.name)}${extra != null ? ` · ${esc(String(extra))}` : ''}${more != null ? ` · ${esc(String(more))}` : ''}</li>`;
   }).join('');
 }
 function updateCounters() {
@@ -3616,7 +3744,7 @@ function updateCounters() {
   const ab = $('aboutCounterIn');
   if (ab) ab.innerHTML = counterHtml();
   if (DEBUG) {
-    const bad = auditCareful(EV, { requireConsent: true });
+    const bad = auditCareful(EV, CAREFUL);
     if (bad.length && !updateCounters.warned) { updateCounters.warned = true; console.log('[fc] auditCareful', bad); }
   }
 }
@@ -4036,6 +4164,37 @@ document.addEventListener('click', (e) => {
     case 'onb-skip': onbSkip(); break;
     case 'onb-next': showTip(3); break;
     case 'onb-done': onbFinish('done', 3); break;
+    // сценарии «что будет, если…»: день выплаты, «Планирую покупку», лист условий, «Мои данные» и переключатель демо
+    case 'buy-open': buyOpen(b.dataset.from === 'day' ? 'day' : 'home', b.dataset.date, b); break;
+    case 'buy-edit': buyEdit(); break;
+    case 'buy-regular': if (BUY && !BUY.sc) { buyInput(); BUY.regular = !BUY.regular; refreshSheet(); } break;
+    case 'buy-savings': if (BUY && !BUY.sc) { buyInput(); BUY.useSavings = !BUY.useSavings; refreshSheet(); } break;
+    case 'buy-add': buyAdd(b.dataset.v === 'move' ? 'move' : 'own'); break;
+    case 'buy-plan': buyPlan(); break;
+    case 'buy-keep': buyKeep(); break;
+    case 'buy-compare': buyCompare(); break;
+    case 'buy-term': buyTerm(+b.dataset.months); break;
+    case 'scn-terms': termsSheet(b.dataset.v, b); break;
+    case 'scn-calc': calcSheet(b.dataset.v === 'purchase' ? 'purchase' : 'payday', b); break;
+    case 'scn-why': scnWhy(b); break;
+    case 'scn-transfer': transferSheet(b); break;
+    case 'scn-transfer-ok': doTransfer(); break;
+    case 'scn-undo': undoTransfer(id); break;
+    case 'scn-keep': scnDecline('keep'); break;
+    case 'scn-later': scnDecline('later'); break;
+    case 'scn-optout': scnDecline('opt_out'); break;
+    case 'scn-pin': scnPin(); break;
+    case 'scn-unpin': scnUnpin(); break;
+    case 'scn-goto': scnGoto(); break;
+    case 'scn-consent': consentOffersSheet('scenario', b); break;
+    case 'scn-toggle': scnToggle(); break;
+    case 'scn-resume': scnResume(); break;
+    case 'scn-plans-del': plansDelete(); break;
+    case 'plan-transfer': planTransfer(b.dataset.plan, b.dataset.date); break;
+    case 'plan-delete': planDelete(b.dataset.plan); break;
+    case 'purchase-delete': purchaseDelete(id); break;
+    case 'whatif': setReserve(!UI.reserve); break;
+    case 'whatif-off': setReserve(false); break;
     default: break;
   }
 });
@@ -4045,14 +4204,36 @@ document.addEventListener('submit', (e) => {
   else if (id === 'setForm') { e.preventDefault(); saveSettingsForm(); }
   else if (id === 'balForm') { e.preventDefault(); saveBalance(); }
   else if (id === 'pwForm') { e.preventDefault(); submitPassword(); }
+  else if (id === 'buyForm') { e.preventDefault(); buyCalc(); }
 });
-document.addEventListener('input', (e) => { if (e.target.id === 'fAmt' || e.target.id === 'fDay') updateAddForm(); });
+document.addEventListener('input', (e) => {
+  const id = e.target.id;
+  if (id === 'fAmt' || id === 'fDay') updateAddForm();
+  else if (id === 'bAmt' || id === 'bDate') buyInput();
+  else if (id === 'scnRange') scnSlide(+e.target.value, 'range');
+  else if (id === 'scnAmt') { const v = parseNum(e.target.value); if (v > 0) scnSlide(v, 'field'); }
+});
+// поле суммы дня выплаты: после ввода — сумма в пределах ползунка и с его шагом
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'scnAmt') return;
+  const save = PD && PD.show ? PD.variants.find((v) => v.id === 'save') : null;
+  if (!save) return;
+  const v = parseNum(e.target.value);
+  const step = save.step || 1000;
+  scnSlide(Number.isFinite(v) && v > 0 ? Math.round(v / step) * step : UI.scnAmount, 'change');
+});
 const focusables = (root) => [...root.querySelectorAll('button,input,select,textarea,a[href],pre[tabindex],[tabindex="0"]')].filter((x) => !x.disabled && x.offsetParent !== null);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (ONB.active) { e.preventDefault(); onbSkip(); return; }
     if (SHEETS.length) { e.preventDefault(); sheetBack(); return; }
     if (UI.apiOpen) { e.preventDefault(); toggleApi(false); }
+    return;
+  }
+  // ползунок суммы дня выплаты: стрелки — шаг 1 000 ₽ (сам ползунок), Page Up и Page Down — 10 000 ₽ (дизайн сценариев, 3.7)
+  if (e.target.id === 'scnRange' && (e.key === 'PageUp' || e.key === 'PageDown')) {
+    e.preventDefault();
+    scnSlide(+e.target.value + (e.key === 'PageUp' ? 10000 : -10000), 'key');
     return;
   }
   // стрелки в радиогруппах: срок рассрочки и категории
@@ -4137,8 +4318,9 @@ function afterData() {
   // для проверок (qa/tools/app_flows.py): состояние только для чтения, аудит журнала и записи на устройстве
   window.__fc = {
     get state() { return S; }, get offers() { return O; }, get mode() { return MODE; }, get importStep() { return IMP ? IMP.step : null; },
-    ui: UI, rules: RULES, audit: () => auditCareful(EV, { requireConsent: true }), auditEvents: () => auditEvents(EV),
+    ui: UI, rules: RULES, audit: () => auditCareful(EV, CAREFUL), auditEvents: () => auditEvents(EV),
     missing: () => window.__fcMissing.slice(), storageKeys: () => store.keys(),
+    get scenario() { return PD; }, get purchase() { return BUY; }, auditScenario: () => auditScenarioEvents(EV), lastLink: () => UI.lastLink,
   };
   buildPanel();
   installDrop();

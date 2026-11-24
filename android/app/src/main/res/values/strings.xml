@@ -7,9 +7,6 @@
     <string name="chooser_bank_apps">Откройте приложение банка</string>
     <string name="error_no_apps">Не получилось открыть выбор приложений. Откройте приложение банка сами и поделитесь выпиской с Финкалендарём.</string>
 
-    <!-- Имя файла, если приложение банка его не передало -->
-    <string name="statement_default_name">выписка</string>
-
     <!-- Приём файла выписки -->
     <string name="share_error_too_large">Файл больше 20\u00A0МБ. Выгрузите выписку за более короткий период.</string>
     <string name="share_error_not_supported">Финкалендарь принимает выписки в\u00A0PDF и\u00A0CSV. Выгрузите выписку в одном из этих форматов.</string>

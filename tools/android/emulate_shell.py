@@ -22,7 +22,18 @@
                  (CSV в windows-1251: оболочка не указывает кодировку в ответе)
   очередь        метаданные легли в window.__finSharedQueue раньше, чем страница поставила FinApp.onSharedFile
                  (JS_DELIVER вернул 'queued'): страница разбирает очередь сама, JS_DRAIN после этого — 'empty'
+  день выплаты   «Мои данные» → согласие на предложения → «Показать клиента с запасом»; «Назад» (JS_BACK) по листам;
+                 карточка дня выплаты: ползунок суммы тянется пальцем (касания экрана через CDP) в обе стороны,
+                 сумма на кнопке и для экранного диктора меняется, страница при этом не прокручивается, событий
+                 сценариев при движении нет; «Как посчитали» касанием и «Назад»
+  покупка        «Планирую покупку» касанием: экран во весь рост, сумма и дата, одна кредитная строка, «Сравнить
+                 с рассрочкой», срок; «Условия продукта» (карта и рассрочка) — лист внутри приложения: ни одного
+                 запроса, ни одного перехода и нового окна (во внешнем браузере оболочка адреса не открывает,
+                 см. check_shell.py), window.open не вызывается; «Назад» — к расчёту, затем к календарю
+  во время       файл из «Поделиться» приходит, пока разбирается другая выписка: тост очереди, байты забраны один
+  разбора        раз; после закрытия отчёта второй файл разбирается в новом листе без повторного запроса
 
+Имя файла в метаданных — то, что передаёт оболочка (IncomingFiles.nameFor: statement.pdf или statement.csv).
 Как оболочка, скрипт отдаёт только index.html и одноразовые файлы /__shared__/<id>; другой путь своего адреса
 получает 404 (в assets его нет), чужой адрес — 403 (у приложения нет разрешения INTERNET). Всё это попадает в отчёт.
 
@@ -31,8 +42,9 @@
   python tools/android/emulate_shell.py --share выписка.pdf --shots папка-для-снимков
 
 Чего скрипт не проверяет: системный WebView конкретного телефона, Java-код оболочки (его проверяют check_shell.py
-и build_apk.py), «Поделиться» из настоящих приложений банков. Нужны Python-пакет playwright и Google Chrome.
-Код выхода: 0 — замечаний нет, 1 — есть.
+и build_apk.py), «Поделиться» из настоящих приложений банков, системный выбор даты и экранную клавиатуру.
+Касания — сенсорный ввод Chrome в режиме телефона, а не палец на настоящем экране.
+Нужны Python-пакет playwright и Google Chrome. Код выхода: 0 — замечаний нет, 1 — есть.
 """
 from __future__ import annotations
 
@@ -66,6 +78,11 @@ WAIT_MS = 30_000
 SHARE_PDF = SAMPLES / "story-other-bank.pdf"
 PICK_CSV = SAMPLES / "story-other-bank.csv"
 FIRST_RUN_CSV = SAMPLES / "export-cp1251.csv"
+# Длинная выписка (10 страниц): её разбор идёт заметное время — за это время приходит второй файл
+LONG_PDF = SAMPLES / "layout-ten-pages.pdf"
+# Расчёт покупки — как в qa/tools/app_flows.py: 50 000 ₽ к 10 декабря у клиента с запасом
+BUY_AMOUNT, BUY_DATE = "50000", "2026-12-10"
+QUEUED_TOAST = "Разберём его, когда закончите"
 READY = ("() => !!window.__fc && !window.__fc.ui.loading && "
          "document.getElementById('scroll').getAttribute('aria-busy') === 'false'")
 # Пропуск приветствия — как в qa/tools/app_flows.py; сценарий «первый запуск» идёт без него
@@ -81,7 +98,26 @@ window.FinNative = {
 document.addEventListener('securitypolicyviolation', function (e) {
   (window.__cspViolations = window.__cspViolations || []).push(e.violatedDirective + ' ' + (e.blockedURI || ''));
 });
+// Новое окно в оболочке не открывается (setSupportMultipleWindows(false)); здесь считаем попытки
+window.__finOpenCalls = 0;
+window.open = function () { window.__finOpenCalls += 1; return null; };
 """
+JS_SCROLL_TO = "(sel) => { const el = document.querySelector(sel); if (el) el.scrollIntoView({ block: 'center' }); return !!el; }"
+JS_SHEET_OPEN = "() => document.getElementById('wrap').classList.contains('open')"
+# Ширина бегунка — из правила ::-webkit-slider-thumb в стилях страницы: getComputedStyle для этого
+# псевдоэлемента в Chrome возвращает ширину всего поля, а не бегунка
+JS_SLIDER = """(sel) => { const r = document.querySelector(sel); if (!r) return null;
+  let w = NaN;
+  for (const sheet of document.styleSheets) {
+    let rules = [];
+    try { rules = sheet.cssRules; } catch (e) { continue; }
+    for (const rule of rules) {
+      if (rule.selectorText && rule.selectorText.includes('::-webkit-slider-thumb') && rule.style.width) w = parseFloat(rule.style.width);
+    }
+  }
+  return { min: +r.min, max: +r.max, step: +r.step, value: +r.value,
+           thumb: Number.isFinite(w) && w > 0 && w < r.clientWidth / 2 ? w : 24, text: r.getAttribute('aria-valuetext') || '' }; }"""
+JS_SCROLL_POS = "() => [document.getElementById('scroll').scrollTop, window.scrollX, window.scrollY]"
 
 
 def rel(path: pathlib.Path) -> str:
@@ -187,10 +223,24 @@ class Phone:
         if early:
             # оболочка выполнила JS_DELIVER раньше, чем страница поставила FinApp.onSharedFile
             self.ctx.add_init_script("window.__finEarly = " + early + ";")
+        # Новые окна и вкладки (target=_blank, window.open): в оболочке их нет, здесь каждое — замечание
+        self._pages: list = []
+        self.ctx.on("page", lambda pg: self._pages.append(pg))
         self.page = self.ctx.new_page()
         self.errors: list[str] = []
+        self.requests: list[str] = []
+        self.navigations: list[str] = []
+        self._cdp = None
         self.page.on("console", lambda m: self.errors.append(m.text[:300]) if m.type == "error" else None)
         self.page.on("pageerror", lambda e: self.errors.append(str(e)[:300]))
+        self.page.on("request", lambda r: None if r.url.startswith(("data:", "blob:")) else self.requests.append(r.url[:160]))
+        self.page.on("framenavigated",
+                     lambda fr: self.navigations.append(fr.url[:160]) if fr == self.page.main_frame else None)
+
+    @property
+    def popups(self) -> list[str]:
+        """Окна, кроме самой страницы приложения."""
+        return [(p.url or "about:blank")[:160] for p in self._pages if p != self.page]
 
     def start(self) -> None:
         self.page.goto(START_URL, wait_until="load")  # onPageFinished в оболочке
@@ -242,6 +292,69 @@ class Phone:
         self.page.wait_for_timeout(wait)
         return True
 
+    def tap(self, selector: str, wait: int = 450) -> bool:
+        """Касание пальцем (сенсорный ввод Chrome в режиме телефона), а не щелчок мышью."""
+        loc = self.page.locator(selector).first
+        try:
+            loc.scroll_into_view_if_needed(timeout=5000)
+            loc.tap(timeout=5000)
+        except Exception:  # noqa: BLE001
+            return False
+        self.page.wait_for_timeout(wait)
+        return True
+
+    def cdp(self):
+        if self._cdp is None:
+            self._cdp = self.ctx.new_cdp_session(self.page)
+        return self._cdp
+
+    def slider(self, selector: str) -> dict | None:
+        return self.page.evaluate(JS_SLIDER, selector)
+
+    def drag_slider(self, selector: str, dx: float, steps: int = 12) -> tuple[list, list]:
+        """Палец ставится на бегунок ползунка и ведёт его на dx пикселей: touchStart → touchMove → touchEnd (CDP).
+        Возвращает положение прокрутки страницы до касания и после него."""
+        self.page.evaluate(JS_SCROLL_TO, selector)
+        self.page.wait_for_timeout(250)
+        box = self.page.locator(selector).first.bounding_box()
+        s = self.slider(selector)
+        before = self.page.evaluate(JS_SCROLL_POS)
+        if not box or not s:
+            return before, before
+        x0 = box["x"] + s["thumb"] / 2 + (s["value"] - s["min"]) / max(1, s["max"] - s["min"]) * (box["width"] - s["thumb"])
+        y0 = box["y"] + box["height"] / 2
+        cdp = self.cdp()
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x0, "y": y0}]})
+        for i in range(1, steps + 1):
+            # палец ведёт не идеально ровно: лёгкое дрожание по вертикали не должно прокручивать страницу
+            cdp.send("Input.dispatchTouchEvent",
+                     {"type": "touchMove", "touchPoints": [{"x": x0 + dx * i / steps, "y": y0 + (1 if i % 2 else -1)}]})
+            self.page.wait_for_timeout(16)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        self.page.wait_for_timeout(300)
+        return before, self.page.evaluate(JS_SCROLL_POS)
+
+    def text(self, selector: str) -> str:
+        loc = self.page.locator(selector)
+        return loc.first.inner_text().replace("\xa0", " ") if loc.count() else ""
+
+    def count(self, selector: str) -> int:
+        return self.page.locator(selector).count()
+
+    def sheet_open(self) -> bool:
+        return self.page.evaluate(JS_SHEET_OPEN)
+
+    def events(self, name: str) -> list[dict]:
+        return self.page.evaluate("(n) => (window.__fcEvents || []).filter((e) => e.name === n)", name)
+
+    def scenario_events(self) -> int:
+        return self.page.evaluate("() => (window.__fcEvents || []).filter((e) => e.name.startsWith('scenario_')).length")
+
+    def isolation(self) -> dict:
+        """Сколько было запросов, переходов, новых окон и вызовов window.open — для сравнения «до» и «после»."""
+        return {"requests": len(self.requests), "navigations": len(self.navigations), "popups": len(self.popups),
+                "open": self.page.evaluate("() => window.__finOpenCalls || 0"), "url": self.page.url}
+
     def title(self) -> str:
         return self.page.evaluate(
             "() => { const h = document.querySelector('#sheet #shTitle'); return h ? h.textContent.trim() : ''; }")
@@ -276,6 +389,9 @@ class Phone:
         csp = self.page.evaluate("() => window.__cspViolations || []")
         rep.ok(not self.errors, f"{label}: ни одной ошибки в консоли", "; ".join(self.errors[:3]))
         rep.ok(not csp, f"{label}: ни одного нарушения политики CSP", "; ".join(csp[:3]))
+        rep.ok(not self.popups, f"{label}: ни одного нового окна или вкладки", self.popups[:3])
+        if self._cdp is not None:
+            self._cdp.detach()
         self.ctx.close()
 
 
@@ -305,6 +421,201 @@ def truth_pii(path: pathlib.Path) -> tuple[list[str], str | None]:
             fio = next((p["value"] for p in truth.get("pii", []) if p.get("type") == "fio"), None)
             return values, (fio.split()[0] if fio else None)
     return [], None
+
+
+def money(value: float) -> str:
+    """Сумма так, как её пишет интерфейс: 44 000 (разделитель разрядов — пробел после нормализации)."""
+    return f"{int(round(value)):,}".replace(",", " ")
+
+
+def plain(text: str) -> str:
+    return (text or "").replace("\xa0", " ").replace(" ", " ")
+
+
+def back_until_closed(ph: Phone, limit: int = 6) -> bool:
+    """«Назад» оболочки (JS_BACK), пока открыт лист: каждый раз страница должна ответить true."""
+    for _ in range(limit):
+        if not ph.sheet_open():
+            return True
+        if ph.back() is not True:
+            return False
+        ph.page.wait_for_timeout(350)
+    return not ph.sheet_open()
+
+
+def reserve_client(rep: Report, ph: Phone) -> bool:
+    """«Счета» → «Мои данные»: согласие на предложения банка и «Показать клиента с запасом»; «Назад» — к календарю."""
+    ph.tap('#seg [data-v="accounts"]', 350)
+    ph.tap('#scroll [data-act="mydata"]', 450)
+    if ph.page.get_attribute('#sheet [data-act="offers-toggle"]', "aria-checked") != "true":
+        ph.tap('#sheet [data-act="offers-toggle"]', 450)
+        ph.tap('#sheet [data-act="offers-consent"][data-v="1"]', 500)
+    consent = ph.page.evaluate("() => window.__fc.state.offersConsent === true")
+    ph.tap('#sheet [data-act="whatif"]', 450)
+    reserve = ph.page.evaluate("() => window.__fc.ui.reserve === true")
+    rep.ok(consent and reserve, "«Мои данные» касаниями: согласие на предложения банка и «Показать клиента с запасом» включены",
+           f"согласие {consent}, клиент с запасом {reserve}")
+    closed = back_until_closed(ph)
+    to_month = ph.back() is True and ph.page.evaluate("() => window.__fc.ui.view") == "month"
+    ph.page.wait_for_timeout(300)
+    badge = (plain(ph.text("#whatif")).strip().splitlines() or [""])[0]
+    rep.ok(closed and to_month and "условно" in badge,
+           f"«Назад» закрывает листы и возвращает на «Календарь»; в шапке метка «{badge}»", f"{closed}, {to_month}")
+    return consent and reserve and to_month
+
+
+def scenario_payday(rep: Report, ph: Phone, shots: pathlib.Path | None) -> None:
+    """Карточка дня выплаты у клиента с запасом: ползунок пальцем, «Как посчитали», «Назад»."""
+    ph.page.evaluate(JS_SCROLL_TO, "#scn-pay")
+    ph.page.wait_for_timeout(450)
+    card = plain(ph.text("#scn-pay"))
+    s0 = ph.slider("#scnRange")
+    rep.ok(bool(card) and "свободно" in card and bool(s0) and s0["min"] < s0["value"] < s0["max"] and s0["step"] > 0,
+           "карточка дня выплаты на «Календаре»: «По прогнозу свободно …», ползунок суммы"
+           + (f" {money(s0['min'])}–{money(s0['max'])} ₽, шаг {money(s0['step'])} ₽, стоит на {money(s0['value'])} ₽" if s0 else ""),
+           card[:120])
+    if not s0:
+        return
+    events0 = ph.scenario_events()
+    # сдвиг пальца в пикселях → ожидаемое изменение суммы: ход бегунка — ширина поля без ширины бегунка
+    width = (ph.page.locator("#scnRange").bounding_box() or {}).get("width", 0) - s0["thumb"]
+    per_px = (s0["max"] - s0["min"]) / width if width > 0 else 0
+
+    def near(got: float, start: float, dx: float) -> bool:
+        want = min(s0["max"], max(s0["min"], start + dx * per_px))
+        return abs(got - want) <= 2 * s0["step"]
+
+    scroll0, scroll1 = ph.drag_slider("#scnRange", 80)
+    s1 = ph.slider("#scnRange")
+    go = plain(ph.text("#scnGo"))
+    rep.ok(s1["value"] > s0["value"] and near(s1["value"], s0["value"], 80) and money(s1["value"]) in go
+           and money(s1["value"]) in plain(s1["text"]),
+           f"палец ведёт бегунок на 80 пикселей вправо: {money(s0['value'])} → {money(s1['value'])} ₽, сумма на кнопке "
+           f"«{go}» и в подписи для экранного диктора меняется вместе с ним", f"{s1['value']}, «{go}», «{s1['text'][:80]}»")
+    rep.ok(scroll1 == scroll0, "пока палец ведёт бегунок, страница не прокручивается", f"{scroll0} → {scroll1}")
+    ph.shot(shots, "payday")
+    scroll2, scroll3 = ph.drag_slider("#scnRange", -150)
+    s2 = ph.slider("#scnRange")
+    go = plain(ph.text("#scnGo"))
+    rep.ok(s2["value"] < s1["value"] and near(s2["value"], s1["value"], -150) and money(s2["value"]) in go
+           and (s2["value"] - s2["min"]) % s2["step"] == 0 and scroll3 == scroll2,
+           f"и на 150 пикселей влево: {money(s1['value'])} → {money(s2['value'])} ₽ с шагом ползунка, кнопка «{go}»",
+           f"{s2['value']}, прокрутка {scroll2} → {scroll3}")
+    rep.ok(ph.scenario_events() == events0, "движение ползунка не пишет событий сценариев (решение — только кнопкой)",
+           ph.scenario_events() - events0)
+    ph.tap('#scn-pay [data-act="scn-calc"]', 450)
+    title = ph.title()
+    rep.ok("Как посчитали" in title, f"«Как посчитали» касанием — лист «{title}»", title)
+    rep.ok(ph.back() is True and (ph.page.wait_for_timeout(350) or True) and not ph.sheet_open(),
+           "«Назад» закрывает «Как посчитали», карточка на месте")
+
+
+def terms_isolated(rep: Report, ph: Phone, before: dict, label: str, shots: pathlib.Path | None, shot: str) -> None:
+    """Лист «Условия …»: внутри приложения, без запросов, переходов, новых окон и window.open."""
+    title = ph.title()
+    plate = ph.page.evaluate("() => [...document.querySelectorAll('#sheet .plate p')].map((p) => p.textContent)")
+    text = plain(ph.text("#sheet"))
+    rep.ok(title.startswith("Условия") and bool(plate) and plain(plate[0]).startswith("Полная стоимость кредита")
+           and "На пилоте здесь откроется страница продукта" in text,
+           f"{label}: лист «{title}» внутри приложения, полная стоимость кредита — первой строкой", plain(plate[0])[:80] if plate else "")
+    after = ph.isolation()
+    rep.ok(after["requests"] == before["requests"], f"{label}: ни одного сетевого запроса", ph.requests[before["requests"]:][:3])
+    rep.ok(after["navigations"] == before["navigations"] and after["url"] == START_URL,
+           f"{label}: страница не уходит со своего адреса (переходов нет)", ph.navigations[before["navigations"]:][:3])
+    rep.ok(after["popups"] == before["popups"] and after["open"] == before["open"],
+           f"{label}: не открывается ни новое окно, ни внешний браузер (window.open не вызывается)",
+           f"окон {after['popups'] - before['popups']}, window.open {after['open'] - before['open']}")
+    ph.shot(shots, shot)
+
+
+def scenario_purchase(rep: Report, ph: Phone, shots: pathlib.Path | None) -> None:
+    """«Планирую покупку» касаниями: расчёт, одна кредитная строка, «Сравнить с рассрочкой», «Условия продукта», «Назад»."""
+    before = ph.isolation()
+    bank_calls = ph.calls("openBankApps")
+    ph.page.evaluate(JS_SCROLL_TO, '#b-fc [data-act="buy-open"]')
+    ph.tap('#b-fc [data-act="buy-open"]', 500)
+    full = ph.page.evaluate("() => document.getElementById('wrap').classList.contains('full')")
+    rep.ok(full and ph.count("#sheet #bAmt") == 1, "«Планирую покупку» касанием — экран во весь рост с суммой и датой", full)
+    ph.page.fill("#bAmt", BUY_AMOUNT)
+    ph.page.fill("#bDate", BUY_DATE)
+    ph.tap("#bGo", 600)
+    answer = plain(ph.text("#sheet #bAns"))
+    rep.ok(bool(answer) and ph.count("#sheet .vrow.credit") == 1,
+           f"расчёт покупки {money(int(BUY_AMOUNT))} ₽ к 10 декабря: ответ «{answer[:60]}», одна кредитная строка",
+           f"кредитных строк {ph.count('#sheet .vrow.credit')}")
+    ph.shot(shots, "purchase")
+    ph.tap('#bCredit [data-act="scn-terms"]', 500)
+    terms_isolated(rep, ph, before, "«Посмотреть условия карты»", shots, "terms")
+    rep.ok(ph.back() is True and (ph.page.wait_for_timeout(350) or True) and ph.count("#sheet #bAns") == 1,
+           "«Назад» с листа условий — к расчёту покупки")
+    ph.tap('#sheet [data-act="buy-compare"]', 450)
+    credit = plain(ph.text("#bCredit"))
+    rep.ok(ph.count("#sheet .vrow.credit") == 1 and "Рассрочка" in credit,
+           "«Сравнить с рассрочкой» меняет ту же строку: кредитная строка по-прежнему одна", credit[:80])
+    ph.tap('#bCredit [data-act="buy-term"]:not(.off)', 350)
+    ph.tap('#bCredit [data-act="scn-terms"]', 500)
+    terms_isolated(rep, ph, before, "«Посмотреть условия рассрочки»", None, "")
+    rep.ok(ph.calls("openBankApps") == bank_calls, "в расчёте покупки оболочку не просят открыть другие приложения",
+           ph.calls("openBankApps") - bank_calls)
+    back_calc = ph.back() is True and (ph.page.wait_for_timeout(350) or True) and ph.count("#sheet #bAns") == 1
+    closed = ph.back() is True and (ph.page.wait_for_timeout(400) or True) and not ph.sheet_open()
+    rep.ok(back_calc and closed and ph.back() is False,
+           "«Назад»: условия → расчёт → «Календарь»; на «Календаре» страница отвечает false", f"{back_calc}, {closed}")
+
+
+def scenario_share_while_parsing(rep: Report, browser, shell: Shell, js: dict[str, str], stub: str, meta_of,
+                                 second: pathlib.Path, shots: pathlib.Path | None) -> None:
+    """Второй файл из «Поделиться», пока разбирается первый: тост очереди, разбор после закрытия отчёта."""
+    d = Phone(browser, shell, js, stub)
+    d.start()
+    d.ready()
+    first = LONG_PDF.read_bytes()
+    id1 = shell.put(first, file_mime(first))
+    r1 = d.deliver(meta_of(id1, first))
+    step = d.wait_step(["consent"])
+    rep.ok(r1 == "delivered" and step == "consent", f"первая выписка ({LONG_PDF.name}) из «Поделиться»: сначала согласие",
+           f"{r1}, шаг {step}")
+    data = second.read_bytes()
+    id2 = shell.put(data, file_mime(data))
+    # согласие и сразу второй файл — как onNewIntent, пока идёт разбор первого
+    started, r2 = d.run("(() => { const b = document.querySelector('#sheet [data-act=\"imp-consent\"]'); if (b) b.click(); "
+                        "const s = window.__fc.importStep; return [s, " + deliver_code(js, meta_of(id2, data)) + "]; })()")
+    try:
+        d.page.wait_for_function("() => !!window.__fc.ui.queuedShared || window.__fc.importStep === 'report'", timeout=WAIT_MS)
+    except Exception:  # noqa: BLE001
+        pass
+    queued = d.page.evaluate("() => !!window.__fc.ui.queuedShared")
+    toast = plain(d.text("#toast"))
+    rep.ok(started == "progress" and r2 == "delivered" and queued and QUEUED_TOAST in toast,
+           f"второй файл во время разбора: JS_DELIVER — 'delivered', тост «{toast.strip()}», файл ждёт",
+           f"шаг {started}, {r2}, в очереди {queued}, тост «{toast}»")
+    rep.ok(d.wait_fetched(id2) and shell.fetched.get(id2) == 1 and id2 not in shell.files,
+           "байты второго файла забраны один раз сразу — в памяти оболочки он не задерживается", shell.fetched.get(id2))
+    d.shot(shots, "share-queue")
+    step = d.wait_step(["report", "error", "password"], timeout=90_000)
+    files = d.events("statement_import_file")
+    rep.ok(step == "report" and len(files) == 1 and d.page.evaluate("() => !!window.__fc.ui.queuedShared"),
+           "первая выписка разобрана до отчёта, вторая ещё ждёт", f"шаг {step}, файлов {len(files)}")
+    back = d.back()
+    try:
+        d.page.wait_for_function("() => window.__fc.importStep === 'report' && !window.__fc.ui.queuedShared", timeout=90_000)
+    except Exception:  # noqa: BLE001
+        pass
+    files = d.events("statement_import_file")
+    opens = d.events("statement_import_open")
+    rep.ok(back is True and len(files) == 2 and files[-1].get("via") == "share" and opens and opens[-1].get("entry") == "share"
+           and d.step() == "report",
+           "«Назад» закрывает первый отчёт — второй файл открывается в новом листе и разбирается без повторного согласия",
+           f"{back}, файлов {len(files)}, шаг {d.step()}")
+    rep.ok(shell.fetched.get(id2) == 1 and not shell.repeated, "второй файл повторно у оболочки не запрашивался", shell.repeated[:3])
+    text = d.visible_text_and_storage()
+    pii = truth_pii(LONG_PDF)[0] + truth_pii(second)[0]
+    leaked = [v for v in pii if v in text]
+    rep.ok(not leaked, f"в тексте страницы и в localStorage нет персональных данных обеих выписок ({len(pii)} значений)",
+           leaked[:3])
+    d.shot(shots, "share-second-report")
+    rep.ok(d.close_sheets(), "«Назад» закрывает второй отчёт без добавления выписки")
+    d.finish(rep, "«Поделиться» во время разбора")
 
 
 def main() -> int:
@@ -355,11 +666,22 @@ def main() -> int:
     incoming = check_shell.JAVA_DIR.joinpath(*check_shell.PACKAGE.split("."), "IncomingFiles.java")
     error_names = re.findall(r"\bstatic\s+final\s+String\s+(ERROR_\w+)\s*=", check_shell.strip_java(sources.get(incoming, "")))
     error_codes = [check_shell.java_const(sources, "IncomingFiles", n) for n in error_names]
+    # Имя файла в метаданных — как IncomingFiles.nameFor: только формат, исходное имя оболочка не передаёт
+    shell_names = {"application/pdf": check_shell.java_const(sources, "IncomingFiles", "NAME_PDF"),
+                   "text/csv": check_shell.java_const(sources, "IncomingFiles", "NAME_CSV")}
+    if not all(isinstance(v, str) for v in shell_names.values()):
+        print("в IncomingFiles.java нет констант NAME_PDF и NAME_CSV")
+        return 1
+
+    def meta_of(file_id: str, data: bytes) -> dict:
+        mime = file_mime(data)
+        return {"id": file_id, "name": shell_names[mime], "mime": mime, "size": len(data)}
+
     bridge_js = check_shell.BRIDGE_JS.read_text(encoding="utf-8") if check_shell.BRIDGE_JS.exists() else ""
     file_accept = check_shell.js_const(bridge_js, "FILE_ACCEPT")
     version_m = re.search(r"versionName\s*=\s*'([^']+)'", GRADLE_APP.read_text(encoding="utf-8")) if GRADLE_APP.exists() else None
     stub = NATIVE_STUB % json.dumps(version_m.group(1) if version_m else "3.0.0")
-    for path in (args.share, PICK_CSV, FIRST_RUN_CSV):
+    for path in (args.share, PICK_CSV, FIRST_RUN_CSV, LONG_PDF):
         if not path.exists():
             print(f"нет файла {path}")
             return 1
@@ -406,9 +728,11 @@ def main() -> int:
         data = args.share.read_bytes()
         mime = file_mime(data)
         pii, surname = truth_pii(args.share)
-        name = f"Выписка_{surname}{args.share.suffix.lower()}" if surname else args.share.name
         file_id = shell.put(data, mime)
-        result = a.deliver({"id": file_id, "name": name, "mime": mime, "size": len(data)})
+        meta = meta_of(file_id, data)
+        rep.ok(meta["name"] in ("statement.pdf", "statement.csv"),
+               f"оболочка передаёт имя «{meta['name']}»: исходное имя файла (часто с ФИО) в страницу не попадает", meta["name"])
+        result = a.deliver(meta)
         rep.ok(result == "delivered", "JS_DELIVER: FinApp.onSharedFile на месте — 'delivered'", result)
         step = a.wait_step(["report", "error", "password", "consent"])
         rep.ok(shell.fetched.get(file_id) == 1 and file_id not in shell.files,
@@ -417,7 +741,7 @@ def main() -> int:
         text = a.visible_text_and_storage()
         leaked = [v for v in pii if v in text] + ([surname] if surname and surname in text else [])
         rep.ok(not leaked, f"в тексте страницы и в localStorage нет персональных данных из выписки "
-                           f"({len(pii)} значений по эталону) и фамилии из имени файла", leaked[:3])
+                           f"({len(pii)} значений по эталону) и фамилии клиента", leaked[:3])
         a.shot(args.shots, "share-report")
         rep.ok(a.close_sheets(), "«Назад» закрывает отчёт без добавления выписки")
 
@@ -468,7 +792,7 @@ def main() -> int:
         b.start()
         data = FIRST_RUN_CSV.read_bytes()
         file_id = shell.put(data, file_mime(data))
-        result = b.deliver({"id": file_id, "name": FIRST_RUN_CSV.name, "mime": file_mime(data), "size": len(data)})
+        result = b.deliver(meta_of(file_id, data))
         rep.ok(result == "delivered", "JS_DELIVER сразу после onPageFinished — 'delivered'", result)
         b.ready()
         rep.ok(b.wait_fetched(file_id), "страница сразу забрала файл, пока на экране приветствие")
@@ -488,7 +812,7 @@ def main() -> int:
         rep.section("Очередь window.__finSharedQueue: файл пришёл раньше, чем страница поставила FinApp.onSharedFile")
         data = PICK_CSV.read_bytes()
         file_id = shell.put(data, file_mime(data))
-        early = deliver_code(js, {"id": file_id, "name": PICK_CSV.name, "mime": file_mime(data), "size": len(data)})
+        early = deliver_code(js, meta_of(file_id, data))
         c = Phone(browser, shell, js, stub, early=early)
         c.start()
         c.ready()
@@ -500,6 +824,21 @@ def main() -> int:
         rep.ok(c.run(js["JS_DRAIN"]) == "empty", "повторная доставка оболочки (JS_DRAIN) — 'empty': файл не придёт дважды")
         c.shot(args.shots, "queue")
         c.finish(rep, "очередь")
+
+        # ---------------- клиент с запасом: день выплаты и покупка ----------------
+        rep.section("Клиент с запасом: карточка дня выплаты, ползунок пальцем, «Назад»")
+        r = Phone(browser, shell, js, stub)
+        r.start()
+        rep.ok(r.ready(), "страница загрузилась и показала данные")
+        if reserve_client(rep, r):
+            scenario_payday(rep, r, args.shots)
+            rep.section("«Планирую покупку» и «Условия продукта»: без сети, переходов и внешнего браузера")
+            scenario_purchase(rep, r, args.shots)
+        r.finish(rep, "клиент с запасом")
+
+        # ---------------- второй файл во время разбора ----------------
+        rep.section(f"«Поделиться» во время разбора: {rel(args.share)} приходит, пока разбирается {rel(LONG_PDF)}")
+        scenario_share_while_parsing(rep, browser, shell, js, stub, meta_of, args.share, args.shots)
         browser.close()
 
     rep.section("Оболочка")

@@ -101,6 +101,9 @@ FORBIDDEN_JAVA = [
      r"|getSharedPreferences|SQLiteDatabase", "файлы выписок и данные клиента не пишутся на диск"),
     (r"\"http://", "адреса http:// (без шифрования) запрещены"),
     (r"addJavascriptInterface\([^)]*\"(?!FinNative)", "мост называется только FinNative"),
+    (r"CATEGORY_BROWSABLE|openInBrowser|CustomTabs",
+     "адреса из страницы не передаются внешнему браузеру (docs/security/android-security.md, A-4)"),
+    (r"setDownloadListener", "загрузки файлов со страницы оболочке не нужны"),
 ]
 REQUIRED_JAVA = [
     (r"setAllowFileAccess\(\s*false", "WebView: setAllowFileAccess(false)"),
@@ -453,6 +456,8 @@ def check_java(rep: Report) -> dict[pathlib.Path, str]:
         rep.check(re.search(pattern, all_code) is not None, f"java: нет обязательного — {msg}")
     rep.check(len(re.findall(r"\baddJavascriptInterface\(", all_code)) == 1, "java: мост добавляется ровно один раз")
 
+    check_navigation_and_names(rep, sources)
+
     bridge = JAVA_DIR.joinpath(*PACKAGE.split("."), "NativeBridge.java")
     if rep.check(bridge in sources, "java: нет NativeBridge.java"):
         code = strip_java(sources[bridge], keep_strings=True)
@@ -463,6 +468,50 @@ def check_java(rep: Report) -> dict[pathlib.Path, str]:
         rep.check(code.count("isTrustedPage()") >= 2 or code.count("trusted()") >= 2,
                   "NativeBridge: каждый метод проверяет, что вызов пришёл со своей страницы")
     return sources
+
+
+def method_body(code: str, name: str) -> str | None:
+    """Тело метода name (код без комментариев и строк): от «{» после заголовка до парной «}»."""
+    m = re.search(r"\b" + re.escape(name) + r"\s*\([^;{]*\)\s*(?:throws\s+[\w.,\s]+)?\{", code)
+    if not m:
+        return None
+    depth, i = 0, m.end() - 1
+    while i < len(code):
+        if code[i] == "{":
+            depth += 1
+        elif code[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[m.end():i]
+        i += 1
+    return None
+
+
+def check_navigation_and_names(rep: Report, sources: dict[pathlib.Path, str]) -> None:
+    """A-4: чужой адрес не открывается нигде; C-5: в страницу уходит только нейтральное имя файла."""
+    main = JAVA_DIR.joinpath(*PACKAGE.split("."), "MainActivity.java")
+    incoming = JAVA_DIR.joinpath(*PACKAGE.split("."), "IncomingFiles.java")
+    main_code = strip_java(sources.get(main, ""))
+    body = method_body(main_code, "shouldOverrideUrlLoading")
+    if rep.check(body is not None, "MainActivity: нет shouldOverrideUrlLoading"):
+        compact = re.sub(r"\s+", "", body)
+        rep.check(re.search(r"\b(startActivity\w*|Intent)\b", body) is None and "openStore" not in body,
+                  "MainActivity.shouldOverrideUrlLoading: адрес со страницы не уходит в другие приложения и браузер (A-4)")
+        rep.check(compact == "return!AppAssetServer.isOwnUrl(request.getUrl());",
+                  "MainActivity.shouldOverrideUrlLoading: свой адрес — в WebView, любой другой — отказ (return true)")
+    # C-5: имя файла в FinApp.onSharedFile — statement.pdf или statement.csv, исходное имя дальше IncomingFiles не уходит
+    rep.check(java_const(sources, "IncomingFiles", "NAME_PDF") == "statement.pdf"
+              and java_const(sources, "IncomingFiles", "NAME_CSV") == "statement.csv",
+              "IncomingFiles: нейтральные имена statement.pdf и statement.csv (C-5)")
+    result_cls = re.search(r"\bclass\s+Result\b(.*?)\n    \}", strip_java(sources.get(incoming, "")), re.S)
+    rep.check(result_cls is not None and re.search(r"\bString\s+name\b", result_cls.group(1)) is None,
+              "IncomingFiles.Result: исходного имени файла в результате чтения нет (C-5)")
+    puts = re.findall(r'meta\.put\(\s*"name"\s*,\s*([^;]+)\);', strip_java(sources.get(main, ""), keep_strings=True))
+    rep.check(len(puts) == 1 and re.sub(r"\s+", "", puts[0]) == "IncomingFiles.nameFor(result.mime)",
+              f"MainActivity: в onSharedFile имя файла — IncomingFiles.nameFor(result.mime) (C-5), сейчас {puts}")
+    body = method_body(strip_java(sources.get(incoming, ""), keep_strings=True), "nameFor")
+    rep.check(body is not None and re.sub(r"\s+", "", body) == "returnMIME_PDF.equals(mime)?NAME_PDF:NAME_CSV;",
+              "IncomingFiles.nameFor: имя — только по типу содержимого")
 
 
 # ----------------------------------------------------------------------------------------------
