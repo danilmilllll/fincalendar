@@ -7,12 +7,21 @@
 
 Месяц 1 = январь 2027. ROI, NPV и P&L — за 3 года (36 месяцев); срок
 окупаемости ищем на 60 месяцах (годы 4–5 — продление тех же допущений).
+NPV — денежный поток после налога на прибыль (Ф12, с налоговым щитом),
+дисконтированный ставкой после налога (Ф8). ROI и P&L — до налога.
+
+Два гейта. Гейт 1 (С2) — итог пилота: календарь без кредитных предложений
+раскатывается на всех (С3). До гейта 2 (С10) кредитные предложения видят
+тестовая группа пилота и случайная кредитная доля раскатки (С6); гейт 2 —
+по объёму кредитной когорты (С9) и 6-му месяцу жизни её кредитов.
+Постоянная контрольная группа (С11) первые С12 месяцев раскатки календаря
+не видит.
 
 Сценарный канал (R10–R14, C7) — разница ячеек «сценарии вкл» − «сценарии выкл»;
 остальные драйверы — эффект календаря без сценариев («выкл» − контроль).
-run(scen=False) считает модель без сценарного канала, run(scen=False, legacy=True) —
-версию 22.11.2026 (до правки: импорт выписок увеличивал кредитные драйверы).
 """
+import math
+
 import params as P
 
 N = 60          # месяцев в расчёте
@@ -59,20 +68,36 @@ COST_KEYS = {
     "C1": "product_team", "C2": "bank_it_integration", "C3": "infrastructure", "C4": "support",
     "C5": "legal_and_security_review", "C6": "in_app_marketing", "C7": "scenarios",
 }
+# Где проверяется драйвер: пилот, раскатка с постоянной контрольной группой, гейт 2, данные банка.
+CREDIT_REV = ["R1", "R2", "R12", "R13", "R14"]
+ROLLOUT_REV = ["R4", "R5", "R8", "R11"]
 
 
 def derive(v):
     """Расчётные величины — те же формулы, что в листе «Допущения»."""
     d = dict(v)
     d["salary_mau"] = v["mau"] * v["salary_share"]
-    d["pilot_active"] = v["pilot_n"] * v["test_share"] * v["conn_share"] * v["active_share"]
+    d["u_pilot"] = v["conn_share"] / v["conn_bridge"]
+    d["act_share_test"] = d["u_pilot"] * v["active_share"]
+    d["pilot_active"] = v["pilot_n"] * v["test_share"] * d["u_pilot"] * v["active_share"]
     d["pilot_frac"] = v["pilot_n"] * v["test_share"] / (d["salary_mau"] * 1e6)
-    d["m_monet"] = max(v["m_scale"], v["m_pilot"] + 9)
+    d["leader_infra_mult"] = v["mau_leader"] / v["mau"]
+    d["gate_month"] = v["m_pilot"] + 3
+    d["m_partner"] = max(v["m_scale"], v["m_pilot"] + 9)
+    d["cohort_n"] = v["z_ni"] ** 2 * (1 - v["cohort_p"]) / (v["cohort_margin"] ** 2 * v["cohort_p"])
+    d["cell_exposure"] = (v["pilot_main_days"] + v["pilot_ramp_days"] / 2) / (365 / 12)
+    d["dec_end"] = min(N, v["m_scale"] + v["dec_months"] - 1)
     d["ftp"] = v["key_rate"]
     d["loan_spread"] = v["loan_rate"] - d["ftp"]
-    d["dep_spread"] = d["ftp"] - v["dep_rate"]
+    # Ставка цели = ставка накопительного счёта; для версии 24.11.2026 её можно задать отдельно.
+    d["dep_rate"] = v["dep_rate"] if "dep_rate" in v else v["sav_rate"]
+    d["ftp_liab"] = d["ftp"] - v["ftp_liab_disc"]
+    d["dep_spread"] = d["ftp_liab"] - d["dep_rate"]
     d["disc_m"] = (1 + v["disc_rate"]) ** (1 / 12) - 1
-    d["bridge_margin"] = (v["bridge_amt"] * d["loan_spread"] * v["bridge_days"] / 365
+    d["cap_cost"] = v["rw"] * v["car"] * (v["disc_rate"] / (1 - v["tax"]) - d["ftp"])
+    # NPV — после налога; в версии 24.11.2026 — до налога (служебный ключ npv_after_tax).
+    d["at"] = 1 - v["tax"] if v.get("npv_after_tax", True) else 1.0
+    d["bridge_margin"] = (v["bridge_amt"] * (d["loan_spread"] - d["cap_cost"]) * v["bridge_days"] / 365
                           - v["bridge_amt"] * v["bridge_loss"])
     d["bridges_pm"] = v["p_pre_lim"] * v["p_gap"] * v["c_bridge"]
     r = v["loan_rate"] / 12
@@ -80,12 +105,12 @@ def derive(v):
     a = v["inst_amt"]
     pmt = a * r * (1 + r) ** n / ((1 + r) ** n - 1)
     d["inst_overpay"] = pmt * n - a
-    d["inst_margin"] = d["inst_overpay"] * (d["loan_spread"] - v["cor"]) / v["loan_rate"]
+    d["inst_margin"] = d["inst_overpay"] * (d["loan_spread"] - v["cor"] - d["cap_cost"]) / v["loan_rate"]
     d["inst_pm"] = v["p_big"] / 12 * v["p_pre_inst"] * v["c_inst"]
     d["bridge_el"] = v["bridge_amt"] * v["bridge_loss"]
     d["inst_el"] = d["inst_overpay"] * v["cor"] / v["loan_rate"]
     d["goal_margin"] = (v["new_money"] * d["dep_spread"]
-                        - (1 - v["new_money"]) * (v["dep_rate"] - v["cur_rate"]))
+                        - (1 - v["new_money"]) * (d["dep_rate"] - v["cur_rate"]))
     d["goal_stock"] = v["p_big"] * v["c_goal"] * v["goal_months"] / 12
     d["churn_m"] = 1 - (1 - v["churn"]) ** (1 / 12)
     d["ic_net"] = v["mbv"] - v["cashback_cost"]
@@ -94,13 +119,15 @@ def derive(v):
     d["payout_net"] = v["avg_wage"] * (1 - v["ndfl"]) / v["payouts_pm"]
     d["pay_bal"] = (v["payouts_pm"] * v["pay_cover"] * v["pay_conv"] * d["payout_net"]
                     * v["pay_share"] * v["pay_hold"])
-    d["pay_margin"] = v["pay_new"] * (d["ftp"] - v["cur_rate"]) - (v["sav_rate"] - v["cur_rate"])
-    d["pay_be_new"] = (v["sav_rate"] - v["cur_rate"]) / (d["ftp"] - v["cur_rate"])
+    d["pay_margin"] = v["pay_new"] * (d["ftp_liab"] - v["cur_rate"]) - (v["sav_rate"] - v["cur_rate"])
+    d["pay_be_new"] = (v["sav_rate"] - v["cur_rate"]) / (d["ftp_liab"] - v["cur_rate"])
     d["purch_pm"] = v["p_purch"] / 12 * v["p_credit_ok"] * v["c_deeplink"] * v["approve"]
     d["purch_amt"] = v["card_limit"] * v["card_util"]
     rev_bal = v["card_revolve"] * d["purch_amt"] * 0.5 * v["card_rev_months"] / 12
-    d["card_margin"] = (d["purch_amt"] * d["ic_net"] - d["purch_amt"] * d["ftp"] * v["card_days"] / 365
-                        + rev_bal * (v["card_rate"] - d["ftp"] - v["card_cor"]) - v["card_issue"])
+    d["card_margin"] = (d["purch_amt"] * d["ic_net"]
+                        - d["purch_amt"] * (d["ftp"] + d["cap_cost"]) * v["card_days"] / 365
+                        + rev_bal * (v["card_int_share"] * v["card_rate"] - d["ftp"] - v["card_cor"] - d["cap_cost"])
+                        - v["card_issue"])
     d["card_el"] = rev_bal * v["card_cor"]
     d["inst_s_margin"] = d["inst_margin"] * d["purch_amt"] / v["inst_amt"]
     d["scen_el"] = (v["card_share"] * d["card_el"]
@@ -117,10 +144,11 @@ def derive(v):
     return d
 
 
-SERIES = (["t", "df", "access", "conn", "new", "act", "act_credit", "act_partner", "ret",
-           "act_scen", "act_scen_credit", "ret_scen", "pre_scale", "pre_monet"] + REV + ["Rtot", "el_new"] + COST
-          + ["Ctot", "fte_scen_t", "V1", "V2", "V3", "V4", "Vtot", "fixed", "staff", "profit", "cum", "flag",
-             "scen_net", "profit_noscen", "cum_noscen", "flag_noscen", "profit_v1", "cum_v1", "flag_v1"])
+SERIES = (["t", "df", "access", "conn", "new", "act", "cred_pre", "act_credit", "act_partner", "ret",
+           "act_scen", "act_scen_credit", "ret_scen", "cohort_new", "cohort_cum", "cohort_flag",
+           "pre_scale", "pre_monet", "in_pilot", "fwd", "fwd_dec"] + REV + ["Rtot", "el_new"] + COST
+          + ["Ctot", "fte_team", "fte_it", "fte_sup", "fte_scen_t", "mkt_fixed", "V1", "V2", "V3", "V4", "Vtot",
+             "fixed", "staff", "profit", "cum", "flag", "dcum", "dflag", "scen_net", "profit_noscen"])
 
 
 def _flag(i, m, cum, prev):
@@ -129,9 +157,10 @@ def _flag(i, m, cum, prev):
     return float(m) if (cum >= 0 and prev < 0) else 0.0
 
 
-def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False):
+def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, leader=False):
     """Помесячный расчёт. v — входные величины сценария (без расчётных).
-    salary_mau_override — зарплатные MAU, чел. (для оценки масштаба банка-лидера).
+    salary_mau_override — зарплатные MAU, чел. (оценка масштаба банка-лидера);
+    leader=True — затраты банка-лидера: ИТ банка × Б14, постоянная инфраструктура × Б15.
     scen=False — без сценарного канала; legacy=True — как в версии 22.11.2026
     (множитель импорта выписок у кредитных драйверов)."""
     assert not (legacy and scen), "версия 22.11.2026 — без сценарного канала"
@@ -142,78 +171,98 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False):
     pilot_level = d["pilot_n"] * d["test_share"] / salary_mau
     pilot_act = d["pilot_active"]
     credit_imp = d["imp_mult"] if legacy else 1.0
+    it_mult = d["leader_it_mult"] if leader else 1.0
+    infra_mult = d["leader_infra_mult"] if leader else 1.0
+    legacy_cell = bool(v.get("scen_credit_cell_only", False))
+    at = d["at"]
+    mp, ms, mm, mpart = d["m_pilot"], d["m_scale"], d["m_monet"], d["m_partner"]
+    gate, ramp = d["gate_month"], d["ramp"]
     s = {k: [0.0] * N for k in SERIES}
     prev_conn = 0.0
     ret = 0.0
     ret_scen = 0.0
-    cums = {"cum": 0.0, "cum_noscen": 0.0, "cum_v1": 0.0}
-    prevs = {"cum": 0.0, "cum_noscen": 0.0, "cum_v1": 0.0}
+    cohort = 0.0
+    cum = dcum = 0.0
+    prev = dprev = 0.0
     for i in range(N):
         m = i + 1
         s["t"][i] = m
         df = 1 / (1 + d["disc_m"]) ** m
         s["df"][i] = df
-        if m < d["m_pilot"]:
+        cap = 1 - d["holdout"] if m < ms + d["holdout_months"] else 1.0
+        if m < mp:
             access = 0.0
-        elif m < d["m_scale"]:
+        elif m < ms:
             access = pilot_level
         else:
-            access = max(pilot_level, min(1.0, (m - d["m_scale"] + 1) / d["ramp"]))
-        conn = salary_mau * access * d["conn_share"]
+            access = max(pilot_level, min(cap, (m - ms + 1) / ramp))
+        conn = salary_mau * access * (d["u_pilot"] if m < ms else d["conn_share"])
         new = max(0.0, conn - prev_conn)
         prev_conn = conn
         act = conn * d["active_share"]
-        if m < d["m_pilot"]:
+        if m < mp:
+            cred_pre = 0.0
+        else:
+            pa = min(act, pilot_act)
+            cred_pre = pa + d["credit_share"] * (act - pa)
+        if m < mp:
             act_credit = 0.0
-        elif m < d["m_monet"]:
-            act_credit = min(act, pilot_act)
+        elif m < mm:
+            act_credit = cred_pre
         else:
             act_credit = act
-        act_partner = act if m >= d["m_monet"] else 0.0
+        act_partner = act if m >= mpart else 0.0
         ret = ret * (1 - d["churn_m"]) + act * d["dchurn"] / 12
         # Сценарии: в пилоте — только ячейка «вкл», с раскатки — все активные;
-        # кредитные варианты всем — не раньше решения о монетизации.
-        if not scen or m < d["m_pilot"]:
+        # кредитные варианты — та же доля, что у кредитных предложений календаря.
+        if not scen or m < mp:
             act_scen = 0.0
-        elif m < d["m_scale"]:
+        elif m < ms:
             act_scen = act * d["scen_share"]
         else:
             act_scen = act
-        if not scen or m < d["m_pilot"]:
-            act_scen_credit = 0.0
-        elif m < d["m_monet"]:
+        if legacy_cell and ms <= m < mm:
+            # Версия 24.11.2026: между раскаткой и гейтом 2 кредитные варианты — только ячейка «вкл» пилота.
             act_scen_credit = min(act_scen, pilot_act * d["scen_share"])
         else:
-            act_scen_credit = act_scen
+            act_scen_credit = act_scen * act_credit / act if act > 0 else 0.0
         ret_scen = ret_scen * (1 - d["churn_m"]) + act_scen * d["dchurn_scen"] / 12
+        cohort_new = cred_pre * (d["bridges_pm"] + d["inst_pm"])
+        cohort += cohort_new
         s["access"][i] = access
         s["conn"][i] = conn
         s["new"][i] = new
         s["act"][i] = act
+        s["cred_pre"][i] = cred_pre
         s["act_credit"][i] = act_credit
         s["act_partner"][i] = act_partner
         s["ret"][i] = ret
         s["act_scen"][i] = act_scen
         s["act_scen_credit"][i] = act_scen_credit
         s["ret_scen"][i] = ret_scen
-        s["pre_scale"][i] = 1.0 if m < d["m_scale"] else 0.0
-        s["pre_monet"][i] = 1.0 if m < d["m_monet"] else 0.0
+        s["cohort_new"][i] = cohort_new
+        s["cohort_cum"][i] = cohort
+        s["cohort_flag"][i] = 1.0 if cohort < d["cohort_n"] else 0.0
+        s["pre_scale"][i] = 1.0 if m < ms else 0.0
+        s["in_pilot"][i] = 1.0 if mp <= m < ms else 0.0
+        s["pre_monet"][i] = 1.0 if m < mm else 0.0
+        s["fwd"][i] = 1.0 if m > gate else 0.0
+        s["fwd_dec"][i] = 1.0 if gate < m <= d["dec_end"] else 0.0
 
         # Ожидаемые потери по новым кредитам календаря и сценариев — база эффекта скоринга,
-        # с месяца решения о монетизации (после ретро-теста риск-подразделения).
+        # с гейта 2 (после ретро-теста риск-подразделения).
         el_new = ((act_credit * (d["bridges_pm"] * d["bridge_el"] + d["inst_pm"] * d["inst_el"])
                    + act_scen_credit * d["purch_pm"] * d["scen_el"]) * (1 - d["cannib"])
-                  if m >= d["m_monet"] else 0.0)
+                  if m >= mm else 0.0)
         s["el_new"][i] = el_new
         rev = {
             "R1": act_credit * d["bridges_pm"] * d["bridge_margin"] * (1 - d["cannib"]) * credit_imp,
             "R2": act_credit * d["inst_pm"] * d["inst_margin"] * (1 - d["cannib"]) * credit_imp,
             "R3": act * d["goal_stock"] * d["goal_bal"] * d["goal_margin"] / 12 * d["imp_mult"],
             "R4": ret * d["client_margin"] / 12,
-            # Комиссионный доход — только после пилота: пока прирост оборота
-            # не подтверждён (B17 > 0), доход в модели не растёт.
+            # Комиссионный доход — только с раскатки.
             "R5": (act * d["spend"] * (d["uplift_cal"] + d["uplift_mcc"]) * d["ic_net"]
-                   if m >= d["m_scale"] else 0.0),
+                   if m >= ms else 0.0),
             "R6": (act_partner * d["offers_pm"] * d["ctr"] * d["mcc_factor"] * d["conv"]
                    * d["cpa"] * d["incr"] * d["imp_mult"]),
             "R7": act * d["share_loan"] * d["delinq"] / 12 * d["delinq_red"] * d["case_cost"],
@@ -233,31 +282,32 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False):
             rtot += val
         s["Rtot"][i] = rtot
 
-        if m < d["m_scale"]:
+        if m < ms:
             fte = d["fte_build"]
-        elif m < d["m_scale"] + d["ramp"]:
+        elif m < ms + ramp:
             fte = d["fte_scale"]
         else:
             fte = d["fte_steady"]
-        if m < d["m_pilot"]:
+        if m < mp:
             it = d["it_mvp"]
-        elif m < d["m_scale"]:
+        elif m < ms:
             it = d["it_pilot"]
-        elif m < d["m_scale"] + d["ramp"]:
+        elif m < ms + ramp:
             it = d["it_scale"]
         else:
             it = d["it_steady"]
-        if m < d["m_pilot"]:
+        it *= it_mult
+        if m < mp:
             mk = 0.0
-        elif m < d["m_scale"]:
+        elif m < ms:
             mk = d["mkt_pilot"]
-        elif m < d["m_scale"] + d["ramp"]:
+        elif m < ms + ramp:
             mk = d["mkt_ramp"]
         else:
             mk = d["mkt_steady"]
-        sup_fixed = d["fte_support"] * d["fte_cost"] if m >= d["m_pilot"] else 0.0
-        fte_scen = (d["it_scen"] if m < d["m_pilot"] else d["fte_scen"]) if scen else 0.0
-        legal_scen = d["legal_scen"] / (d["m_pilot"] - 1) if (scen and m < d["m_pilot"]) else 0.0
+        sup = d["fte_support"] if m >= mp else 0.0
+        fte_scen = (d["it_scen"] * it_mult if m < mp else d["fte_scen"]) if scen else 0.0
+        legal_scen = d["legal_scen"] / (mp - 1) if (scen and m < mp) else 0.0
         v1 = conn * d["infra_var"] / 12
         v2 = act * (d["calls_new"] + d["imp_share"] * d["imp_calls"]) / 12 * d["call_cost"]
         v3 = new * d["act_cost"]
@@ -265,9 +315,9 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False):
         cost = {
             "C1": fte * d["fte_cost"],
             "C2": it * d["fte_cost"],
-            "C3": (d["infra_pilot"] if m < d["m_scale"] else d["infra_scale"]) / 12 + v1,
-            "C4": sup_fixed + v2,
-            "C5": ((d["legal_once"] / (d["m_pilot"] - 1) if m < d["m_pilot"] else 0.0)
+            "C3": (d["infra_pilot"] if m < ms else d["infra_scale"]) / 12 * infra_mult + v1,
+            "C4": sup * d["fte_cost"] + v2,
+            "C5": ((d["legal_once"] / (mp - 1) if m < mp else 0.0)
                    + (d["legal_year"] / 12 if m > 12 else 0.0)),
             "C6": mk + v3,
             "C7": fte_scen * d["fte_cost"] + legal_scen + v4,
@@ -277,26 +327,30 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False):
             s[k][i] = cost[k]
             ctot += cost[k]
         s["Ctot"][i] = ctot
+        s["fte_team"][i] = fte
+        s["fte_it"][i] = it
+        s["fte_sup"][i] = sup
         s["fte_scen_t"][i] = fte_scen
+        s["mkt_fixed"][i] = mk
         s["V1"][i] = v1
         s["V2"][i] = v2
         s["V3"][i] = v3
         s["V4"][i] = v4
         s["Vtot"][i] = v1 + v2 + v3 + v4
         s["fixed"][i] = ctot - (v1 + v2 + v3 + v4)
-        s["staff"][i] = cost["C1"] + cost["C2"] + sup_fixed + fte_scen * d["fte_cost"]
+        s["staff"][i] = (fte + it + sup + fte_scen) * d["fte_cost"]
         profit = rtot - ctot
         s["profit"][i] = profit
-        scen_net = sum(s[k][i] for k in SCEN_REV) - cost["C7"]
-        s["scen_net"][i] = scen_net
-        s["profit_noscen"][i] = profit - scen_net
-        s["profit_v1"][i] = profit - scen_net + (d["imp_mult"] - 1) * (s["R1"][i] + s["R2"][i])
-        for ck, pk, fk in (("cum", "profit", "flag"), ("cum_noscen", "profit_noscen", "flag_noscen"),
-                           ("cum_v1", "profit_v1", "flag_v1")):
-            cums[ck] += s[pk][i]
-            s[ck][i] = cums[ck]
-            s[fk][i] = _flag(i, m, cums[ck], prevs[ck])
-            prevs[ck] = cums[ck]
+        s["scen_net"][i] = sum(s[k][i] for k in SCEN_REV) - cost["C7"]
+        s["profit_noscen"][i] = profit - s["scen_net"][i]
+        cum += profit
+        s["cum"][i] = cum
+        s["flag"][i] = _flag(i, m, cum, prev)
+        prev = cum
+        dcum += profit * at * df
+        s["dcum"][i] = dcum
+        s["dflag"][i] = _flag(i, m, dcum, dprev)
+        dprev = dcum
     return d, s
 
 
@@ -336,24 +390,29 @@ def payback(cum, flags):
     return int(max(flags))
 
 
-def summarize(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False):
-    d, s = run(v, salary_mau_override, rev_mult, scen, legacy)
+def summarize(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, leader=False):
+    d, s = run(v, salary_mau_override, rev_mult, scen, legacy, leader)
     df = s["df"]
-    res = {"d": d, "s": s}
+    at = d["at"]
+    res = {"d": d, "s": s, "at": at}
     res["total_rev"] = sum(s["Rtot"][:H])
     res["total_cost"] = sum(s["Ctot"][:H])
     res["profit_3y"] = res["total_rev"] - res["total_cost"]
     res["roi"] = res["profit_3y"] / res["total_cost"]
-    res["npv"] = npv(s["profit"], df)
-    res["npv_5y"] = npv(s["profit"], df, N)
+    # NPV и вклады в NPV — после налога; справочно — до налога.
+    res["npv_pre"] = npv(s["profit"], df)
+    res["npv_pre_5y"] = npv(s["profit"], df, N)
+    res["npv"] = at * res["npv_pre"]
+    res["npv_5y"] = at * res["npv_pre_5y"]
     res["profit_5y"] = sum(s["profit"])
     comp = {}
     for k in REV + COST + ["Rtot", "Ctot", "Vtot", "V1", "V2", "V3", "V4", "fixed", "staff", "profit", "el_new",
-                           "scen_net", "profit_noscen", "profit_v1"]:
-        comp[k] = npv(s[k], df)
-        comp[k + "_5y"] = npv(s[k], df, N)
+                           "scen_net", "profit_noscen"]:
+        comp[k] = at * npv(s[k], df)
+        comp[k + "_5y"] = at * npv(s[k], df, N)
     res["npv_by"] = comp
     res["payback"] = payback(s["cum"], s["flag"])
+    res["disc_payback"] = payback(s["dcum"], s["dflag"])
     res["peak"] = -min(min(s["cum"]), 0.0)
     irr = irr_monthly(s["profit"][:H])
     res["irr"] = None if irr is None else (1 + irr) ** 12 - 1
@@ -395,44 +454,61 @@ def summarize(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False
                  + cv["scen_credit_paid"])
     cv["total_y3"] = cv["net"] * a3
     res["cv"] = cv
-    # Пилот.
+    # Пилот и гейты.
     ms = int(d["m_scale"])
     mp = int(d["m_pilot"])
     mm = int(d["m_monet"])
-    gate = mp + 3
+    gate = int(d["gate_month"])
     pre = s["pre_scale"]
     in_pilot = [1.0 if mp <= t < ms else 0.0 for t in range(1, N + 1)]
+    cohort_month = 1 + int(sum(s["cohort_flag"]))
     pl = {
         "m_pilot": mp,
         "gate_month": gate,
         "m_scale": ms,
+        "m_partner": int(d["m_partner"]),
         "m_monet": mm,
         "clients": d["pilot_n"],
         "test": d["pilot_n"] * d["test_share"],
-        "test_conn": d["pilot_n"] * d["test_share"] * d["conn_share"],
+        "u_pilot": d["u_pilot"],
+        "test_conn": d["pilot_n"] * d["test_share"] * d["u_pilot"],
         "test_active": d["pilot_active"],
+        "act_share_test": d["act_share_test"],
         "pilot_frac": d["pilot_frac"],
+        "cost_to_gate": sum(s["Ctot"][:gate]),
+        "cost_pilot_to_gate": sum(s["Ctot"][mp - 1:gate]),
         "cost_before_scale": sum(c * f for c, f in zip(s["Ctot"], pre)),
         "cost_pilot_phase": sum(c * f for c, f in zip(s["Ctot"], in_pilot)),
         "rev_pilot_phase": sum(r * f for r, f in zip(s["Rtot"], in_pilot)),
         "loss_stop_gate": -s["cum"][gate - 1],
-        "loss_stop_decision": -s["cum"][ms - 2],
+        "pv_to_gate": at * sum(p * f for p, f in zip(s["profit"][:gate], df[:gate])),
+        "fwd_36": at * sum(p * f * w for p, f, w in zip(s["profit"][:H], df[:H], s["fwd"][:H])),
+        "fwd_dec": at * sum(p * f * w for p, f, w in zip(s["profit"], df, s["fwd_dec"])),
+        "fwd_60": at * sum(p * f * w for p, f, w in zip(s["profit"], df, s["fwd"])),
+        "dec_end": int(d["dec_end"]),
+        "cohort_n": d["cohort_n"],
+        "cohort_month": cohort_month if cohort_month <= N else None,
+        "m_monet_calc": min(N + 1, cohort_month + 7),
+        "cohort_before_monet": sum(x * f for x, f in zip(s["cohort_new"], s["pre_monet"])),
+        "credit_actives_avg_y2": sum(s["act_credit"][12:24]) / 12,
     }
-    # Ячейка «сценарии вкл»: 12 недель пилота ≈ 3 месяца.
+    # Ячейка «сценарии вкл»: экспозиция за пилот — С15 месяцев.
     cell_active = d["pilot_active"] * d["scen_share"]
-    shows = cell_active * d["payouts_pm"] * d["pay_cover"] * 3
+    ex = d["cell_exposure"]
+    shows = cell_active * d["payouts_pm"] * d["pay_cover"] * ex
     scen_rev = [sum(s[k][i] for k in SCEN_REV) for i in range(N)]
     pl["cell"] = {
         "clients": d["pilot_n"] * d["test_share"] * d["scen_share"],
         "active": cell_active,
-        "payday_shows_3m": shows,
-        "transfers_3m": shows * d["pay_conv"],
+        "exposure_months": ex,
+        "payday_shows": shows,
+        "transfers": shows * d["pay_conv"],
         "balance_per_active": d["pay_bal"],
         "balance_cell": cell_active * d["pay_bal"],
         "balance_itt_per_client": cell_active * d["pay_bal"] / (d["pilot_n"] * d["test_share"] * d["scen_share"]),
-        "client_interest_3m": cell_active * d["pay_bal"] * d["sav_rate"] * 3 / 12,
-        "purchase_calcs_3m": cell_active * d["p_purch"] / 12 * 3,
-        "credit_issues_3m": cell_active * d["purch_pm"] * 3,
+        "client_interest": cell_active * d["pay_bal"] * d["sav_rate"] * ex / 12,
+        "purchase_calcs": cell_active * d["p_purch"] / 12 * ex,
+        "credit_issues": cell_active * d["purch_pm"] * ex,
         "cards_before_monet": sum(a * f for a, f in zip(s["act_scen_credit"], s["pre_monet"])) * d["purch_pm"]
         * d["card_share"],
         "cost_before_scale": sum(c * f for c, f in zip(s["C7"], pre)),
@@ -452,6 +528,13 @@ def summarize(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False
         "transfers_y3": sum(s["act_scen"][24:36]) * d["payouts_pm"] * d["pay_cover"] * d["pay_conv"],
         "balance_end_y3": s["act_scen"][35] * d["pay_bal"],
     }
+    # Доли драйверов в чистом доходе за 3 года (вклад в NPV после налога).
+    rtot = comp["Rtot"]
+    res["shares"] = {
+        "credit": sum(comp[k] for k in CREDIT_REV) / rtot,
+        "rollout": sum(comp[k] for k in ROLLOUT_REV) / rtot,
+        "by": {k: comp[k] / rtot for k in REV},
+    }
     return res
 
 
@@ -459,6 +542,59 @@ def with_(v, **kw):
     x = dict(v)
     x.update(kw)
     return x
+
+
+def gate2_month(v):
+    """Месяц гейта 2 по объёму когорты при входных величинах v (С10 не используется)."""
+    return summarize(v)["pilot"]["m_monet_calc"]
+
+
+def power(v):
+    """Мощность проверки: эффект по ITT и минимально детектируемый эффект (MDE) в пилоте
+    и на раскатке с постоянной контрольной группой. Те же формулы — на листе «Пилот»."""
+    d = derive(v)
+    z2 = d["z_two"]
+    n_t = d["pilot_n"] * d["test_share"]
+    n_c = d["pilot_n"] * (1 - d["test_share"])
+    sm = d["salary_mau"] * 1e6
+    n_h = d["holdout"] * sm
+    n_r = (1 - d["holdout"]) * sm
+    k_p = math.sqrt(1 / n_t + 1 / n_c)
+    k_r = math.sqrt(1 / n_h + 1 / n_r)
+    a_p = d["act_share_test"]
+    a_r = d["conn_share"] * d["active_share"]
+    w_p = d["churn_obs"] / 12
+    w_r = d["holdout_months"] / 12
+    p_p = 1 - (1 - d["churn"]) ** w_p
+    p_r = 1 - (1 - d["churn"]) ** w_r
+    out = {"n_test": n_t, "n_control": n_c, "n_holdout": n_h, "n_rollout": n_r, "k_pilot": k_p, "k_rollout": k_r,
+           "act_share_pilot": a_p, "act_share_rollout": a_r, "churn_p_pilot": p_p, "churn_p_rollout": p_r}
+    # Отток (R4): абсолютная доля ушедших за окно; на активного — п. п. в год.
+    out["churn_itt_pilot"] = a_p * d["dchurn"] * w_p
+    out["churn_mde_pilot"] = z2 * math.sqrt(p_p * (1 - p_p)) * k_p
+    out["churn_mde_pilot_active_pa"] = out["churn_mde_pilot"] / a_p / w_p
+    out["churn_itt_rollout"] = a_r * d["dchurn"] * w_r
+    out["churn_mde_rollout"] = z2 * math.sqrt(p_r * (1 - p_r)) * k_r
+    out["churn_mde_rollout_active_pa"] = out["churn_mde_rollout"] / a_r / w_r
+    out["churn_mde_default_lo_pa"] = out["churn_mde_pilot"] / d["default_act_lo"] / w_p
+    out["churn_mde_default_hi_pa"] = out["churn_mde_pilot"] / d["default_act_hi"] / w_p
+    # Траты (R5): относительный эффект к средним тратам клиента.
+    up = d["uplift_cal"] + d["uplift_mcc"]
+    out["spend_itt_pilot"] = a_p * up
+    out["spend_mde_pilot"] = z2 * d["spend_cv"] * k_p
+    out["spend_itt_rollout"] = a_r * up
+    out["spend_mde_rollout"] = z2 * d["spend_cv"] * k_r
+    # Доля новых денег (Д12): эффект на все остатки клиента и разброс остатков, при котором он ловится.
+    n_cell = n_t * d["scen_share"]
+    pay_bal = d["pay_bal"]
+    out["newmoney_effect_cell"] = a_p * pay_bal * d["pay_new"]
+    out["newmoney_sigma_cell"] = out["newmoney_effect_cell"] / (z2 * math.sqrt(2 / n_cell))
+    out["newmoney_effect_rollout"] = a_r * pay_bal * d["pay_new"]
+    out["newmoney_sigma_rollout"] = out["newmoney_effect_rollout"] / (z2 * k_r)
+    # Потери по картам (R8): относительный эффект к потерям портфеля группы.
+    out["loss_itt_pilot"] = a_p * d["loss_red"]
+    out["loss_itt_rollout"] = a_r * d["loss_red"]
+    return out
 
 
 def _name(text, key):
@@ -475,8 +611,10 @@ TORNADO = [
                                                              P.BY_KEY["uplift_mcc"]["code"]),
      ["uplift_cal", "uplift_mcc"]),
     ("loss_red", _name("Снижение потерь по кредитным картам", "loss_red"), ["loss_red"]),
+    ("sav_rate", _name("Ставка накопительного счёта", "sav_rate"), ["sav_rate"]),
     ("salary", _name("Зарплата команды", "salary"), ["salary"]),
     ("pay_new", _name("Доля новых денег в остатках сценария выплаты", "pay_new"), ["pay_new"]),
+    ("ftp_liab_disc", _name("Скидка FTP пассивов к FTP активов", "ftp_liab_disc"), ["ftp_liab_disc"]),
     ("pay_conv", _name("Перевод на накопительный счёт после карточки выплаты", "pay_conv"), ["pay_conv"]),
     ("dchurn_scen", _name("Снижение оттока от сценариев", "dchurn_scen"), ["dchurn_scen"]),
     ("scoring_red", _name("Скоринг по признакам календаря", "scoring_red"), ["scoring_red"]),
@@ -485,7 +623,7 @@ TORNADO = [
 
 def sensitivity(vb, vp, vo):
     """Торнадо: одна величина — пессимистичное и оптимистичное значение,
-    остальные — базовые. Полный пересчёт модели для каждой точки."""
+    остальные — базовые. Полный пересчёт модели для каждой точки; месяц гейта 2 — как в базе."""
     base = summarize(vb)["npv"]
     rows = []
     for key, name, keys in TORNADO:
@@ -509,16 +647,16 @@ def solve_linear(fn, x0, x1):
     return x0 - y0 * (x1 - x0) / (y1 - y0)
 
 
-def break_even(vb, scen=True, legacy=False):
+def break_even(vb, scen=True):
     """Значения, при которых NPV за 3 года (и справочно за 5 лет) равен нулю.
     Остальные величины — базовые."""
-    r = summarize(vb, scen=scen, legacy=legacy)
+    r = summarize(vb, scen=scen)
     out = {}
     for key5, suffix in (("npv", ""), ("npv_5y", "_5y")):
         out["conn_share" + suffix] = solve_linear(
-            lambda x: summarize(with_(vb, conn_share=x), scen=scen, legacy=legacy)[key5], 0.10, 0.20)
+            lambda x: summarize(with_(vb, conn_share=x), scen=scen)[key5], 0.10, 0.20)
         out["rev_mult" + suffix] = solve_linear(
-            lambda m: summarize(vb, rev_mult=m, scen=scen, legacy=legacy)[key5], 1.0, 2.0)
+            lambda m: summarize(vb, rev_mult=m, scen=scen)[key5], 1.0, 2.0)
     if not scen:
         return out
     out["active_share"] = solve_linear(lambda x: summarize(with_(vb, active_share=x))["npv"], 0.30, 0.60)
@@ -529,7 +667,7 @@ def break_even(vb, scen=True, legacy=False):
     out["effect_per_active"] = out["rev_mult"] * r["ue"]["Rtot"]
     out["be_active_y3"] = r["ue"]["be_active"]
     out["be_conn_y3"] = r["ue"]["be_conn"]
-    # Сценарный канал: при каком эффекте его NPV за 3 года равен нулю.
+    # Сценарный канал: при каком эффекте его вклад в NPV за 3 года равен нулю.
     out["scen_dchurn"] = solve_linear(
         lambda x: summarize(with_(vb, dchurn_scen=x))["scen"]["npv"], 0.0025, 0.005)
     c0 = vb["pay_conv"]
@@ -539,14 +677,39 @@ def break_even(vb, scen=True, legacy=False):
     out["scen_conv"] = None if slope <= 0 else max(0.0, c0 - f0 / slope)
     out["scen_new"] = solve_linear(lambda x: summarize(with_(vb, pay_new=x))["scen"]["npv"], 0.3, 0.7)
     out["pay_be_new"] = r["d"]["pay_be_new"]
-    # Стресс: базовый сценарий без отдельных драйверов.
+    # Стресс: базовый сценарий без отдельных драйверов (NPV за 3 и 5 лет).
     nb = r["npv_by"]
-    out["npv_no_retention"] = r["npv"] - nb["R4"]
-    out["npv_no_interchange"] = r["npv"] - nb["R5"]
-    out["npv_no_loss_savings"] = r["npv"] - nb["R8"]
-    out["npv_no_scenarios"] = nb["profit_noscen"]
-    out["npv_no_scen_retention"] = r["npv"] - nb["R11"]
-    out["npv_direct_only"] = r["npv"] - nb["R4"] - nb["R5"] - nb["R8"] - nb["R11"]
+    for suf, tot in (("", r["npv"]), ("_5y", r["npv_5y"])):
+        out["npv_no_retention" + suf] = tot - nb["R4" + suf]
+        out["npv_no_interchange" + suf] = tot - nb["R5" + suf]
+        out["npv_no_loss_savings" + suf] = tot - nb["R8" + suf]
+        out["npv_no_retention_losses" + suf] = tot - nb["R4" + suf] - nb["R8" + suf]
+        out["npv_no_scenarios" + suf] = nb["profit_noscen" + suf]
+        out["npv_no_scen_retention" + suf] = tot - nb["R11" + suf]
+        out["npv_pilot_measured" + suf] = tot - sum(nb[k + suf] for k in ROLLOUT_REV)
+    return out
+
+
+def gate(v, salary_mau_override=None, leader=False, act_low=0.35):
+    """Решение на гейте 1: NPV вперёд от гейта (после налога, дисконт к месяцу 0)
+    и пороги подключения и активности, при которых он равен нулю (месяц гейта 2 — как во входах).
+    act_low — активность для стресс-строки (пессимистичное значение Б5)."""
+    r = summarize(v, salary_mau_override=salary_mau_override, leader=leader)
+    pl = r["pilot"]
+    out = {"fwd_36": pl["fwd_36"], "fwd_dec": pl["fwd_dec"], "fwd_60": pl["fwd_60"], "dec_end": pl["dec_end"],
+           "pv_to_gate": pl["pv_to_gate"], "gate_month": pl["gate_month"]}
+    if leader or salary_mau_override is not None:
+        return out
+    for key, suf in (("fwd_dec", "_dec"), ("fwd_60", "_60"), ("fwd_36", "_36")):
+        out["conn_share" + suf] = solve_linear(
+            lambda x: summarize(with_(v, conn_share=x))["pilot"][key], 0.10, 0.20)
+        out["active_share" + suf] = solve_linear(
+            lambda x: summarize(with_(v, active_share=x))["pilot"][key], 0.30, 0.60)
+        out["u" + suf] = out["conn_share" + suf] / v["conn_bridge"]
+        out["act_share_test" + suf] = out["u" + suf] * v["active_share"]
+    out["act_low"] = act_low
+    out["fwd_dec_active_low"] = summarize(with_(v, active_share=act_low))["pilot"]["fwd_dec"]
+    out["fwd_60_active_low"] = summarize(with_(v, active_share=act_low))["pilot"]["fwd_60"]
     return out
 
 
@@ -564,31 +727,134 @@ def grid(vb, key="npv"):
 
 
 def grid_scen(vb):
-    """NPV сценарного канала за 3 года: доля новых денег × конверсия в перевод."""
+    """Вклад сценарного канала в NPV за 3 года: доля новых денег × конверсия в перевод."""
     return [[summarize(with_(vb, pay_new=n, pay_conv=c))["scen"]["npv"] for c in GRID_PCONV] for n in GRID_NEW]
 
 
-def leader(vb, scen=True, legacy=False):
-    """Тот же базовый сценарий у банка-лидера (MAU Б10)."""
+def leader(vb, scen=True, legacy=False, costs=True):
+    """Тот же базовый сценарий у банка-лидера (MAU Б10); costs=True — ИТ банка × Б14 и
+    постоянная инфраструктура × Б15. Месяц гейта 2 — как в базе (у лидера когорта набирается быстрее)."""
     salary_mau = vb["mau_leader"] * vb["salary_share"] * 1e6
-    res = summarize(vb, salary_mau_override=salary_mau, scen=scen, legacy=legacy)
+    res = summarize(vb, salary_mau_override=salary_mau, scen=scen, legacy=legacy, leader=costs)
+    nb = res["npv_by"]
     return dict(salary_mau=salary_mau, npv=res["npv"], npv_5y=res["npv_5y"], roi=res["roi"],
-                payback=res["payback"], total_rev=res["total_rev"], total_cost=res["total_cost"],
-                profit_3y=res["profit_3y"], act_y3=res["act_avg_year"][2], irr=res["irr"],
-                peak=res["peak"], scen_npv=res["scen"]["npv"])
+                payback=res["payback"], disc_payback=res["disc_payback"], total_rev=res["total_rev"],
+                total_cost=res["total_cost"], profit_3y=res["profit_3y"], act_y3=res["act_avg_year"][2],
+                irr=res["irr"], peak=res["peak"], scen_npv=res["scen"]["npv"],
+                cost_margin=res["npv"] / nb["Ctot"], cost_margin_5y=res["npv_5y"] / nb["Ctot_5y"],
+                fwd_36=res["pilot"]["fwd_36"], fwd_dec=res["pilot"]["fwd_dec"], fwd_60=res["pilot"]["fwd_60"])
 
 
-def before_after(vb):
-    """Было → стало для базового сценария: версия 22.11.2026, без сценарного канала
-    (с правкой импорта выписок) и со сценарным каналом."""
+# ---------------------------------------------------------------- было → стало
+# Версия 24.11.2026 до финансовой проверки: входные величины, которые изменены в этом раунде.
+V24 = {
+    "pess": dict(m_pilot=5, m_scale=17, m_monet=17, fte_steady=6.5),
+    "base": dict(m_pilot=5, m_scale=14, m_monet=14, fte_steady=5.5),
+    "opt": dict(m_pilot=5, m_scale=10, m_monet=14, fte_steady=5.0),
+}
+V24_COMMON = dict(dep_rate=0.13305, credit_share=0.0, holdout=0.0, ftp_liab_disc=0.0, rw=0.0, card_int_share=1.0,
+                  fte_build=8.5, fte_scale=8.5, npv_after_tax=False, scen_credit_cell_only=True)
+
+# Шаги правок по порядку: (ключ, название, какие величины возвращаются к текущим).
+STEPS = [
+    ("f5", "Одна ставка накопительного счёта для целей и сценария выплаты (Ф5 = Д11)", ["dep_rate"]),
+    ("f4", "Календарь без кредита раскатывается через 2 месяца после гейта 1 (С3)", ["m_scale"]),
+    ("f3", "Два гейта: кредит для всех — по объёму когорты (С10), до этого — кредитная доля раскатки (С6)",
+     ["m_monet", "credit_share", "scen_credit_cell_only"]),
+    ("f1", "Постоянная контрольная группа на раскатке (С11, С12)", ["holdout"]),
+    ("f8a", "FTP пассивов ниже FTP активов (Ф10, Ф11)", ["ftp_liab_disc"]),
+    ("f8b", "Стоимость капитала под кредиты (Ф13–Ф15)", ["rw"]),
+    ("f6", "Проценты по картам, не погашенным по плану, — не доход (Д36)", ["card_int_share"]),
+    ("f17", "Второй мобильный разработчик (З8–З10)", ["fte_build", "fte_scale", "fte_steady"]),
+    ("f7", "NPV — поток после налога на прибыль 25 % (Ф12)", ["npv_after_tax"]),
+]
+
+
+def v24_inputs(v, sc):
+    """Входные величины сценария sc в версии 24.11.2026 (до финансовой проверки)."""
+    x = dict(v)
+    x.update(V24_COMMON)
+    x.update(V24[sc])
+    return x
+
+
+def _point(v, scen=True, legacy=False):
+    r = summarize(v, scen=scen, legacy=legacy)
+    return {"npv": r["npv"], "npv_5y": r["npv_5y"], "payback": r["payback"], "roi": r["roi"],
+            "loss_stop_gate": r["pilot"]["loss_stop_gate"], "unit_profit": r["ue"]["profit"]}
+
+
+def cascade(v, sc="base"):
+    """Было → стало: версия 22.11.2026, правка И-4, сценарный канал (= версия 24.11.2026)
+    и правки этого раунда по одной, в порядке STEPS."""
+    old = v24_inputs(v, sc)
+    rows = []
+    if sc == "base":
+        rows.append(dict(key="v1", **_point(old, scen=False, legacy=True)))
+        rows.append(dict(key="i4", **_point(old, scen=False)))
+    rows.append(dict(key="v24", **_point(old)))
+    cur = dict(old)
+    for key, _, keys in STEPS:
+        for k in keys:
+            if k in v:
+                cur[k] = v[k]
+            else:
+                cur.pop(k, None)
+        rows.append(dict(key=key, **_point(cur)))
+    return rows
+
+
+def history(vb, vp, vo):
+    """Сравнение версии 24.11.2026 и текущей по сценариям, банку-лидеру и гейту."""
     out = {}
-    for name, scen, legacy in (("v1", False, True), ("noscen", False, False), ("now", True, False)):
-        r = summarize(vb, scen=scen, legacy=legacy)
-        be = break_even(vb, scen=scen, legacy=legacy)
-        ld = leader(vb, scen=scen, legacy=legacy)
-        out[name] = {
-            "npv": r["npv"], "roi": r["roi"], "payback": r["payback"], "npv_5y": r["npv_5y"],
-            "loss_stop_gate": r["pilot"]["loss_stop_gate"], "be_conn": be["conn_share"],
-            "leader_npv": ld["npv"], "unit_profit": r["ue"]["profit"],
-        }
+    for sc, v in (("pess", vp), ("base", vb), ("opt", vo)):
+        old = summarize(v24_inputs(v, sc))
+        new = summarize(v)
+        out[sc] = {"v24_npv": old["npv"], "v24_npv_5y": old["npv_5y"], "v24_payback": old["payback"],
+                   "v24_loss_stop_gate": old["pilot"]["loss_stop_gate"],
+                   "npv": new["npv"], "npv_5y": new["npv_5y"], "payback": new["payback"],
+                   "loss_stop_gate": new["pilot"]["loss_stop_gate"]}
+    # F-20: пессимистичный сценарий без сдвига старта пилота (остальные правки — на месте):
+    # пилот с месяца 5, гейт 1 — 8, раскатка по правилу пессимистичного сценария — гейт 1 + 6 = 14.
+    nf20 = summarize(with_(vp, m_pilot=5))
+    out["pess"]["loss_stop_gate_no_f20"] = nf20["pilot"]["loss_stop_gate"]
+    nf20_full = summarize(with_(vp, m_pilot=5, m_scale=5 + 3 + 6))
+    out["pess"]["npv_no_f20"] = nf20_full["npv"]
+    out["pess"]["npv_5y_no_f20"] = nf20_full["npv_5y"]
+    out["pess"]["payback_no_f20"] = nf20_full["payback"]
+    # F-12: банк-лидер в версии 24.11.2026, после правок базы без масштабирования затрат и с ним.
+    lo = v24_inputs(vb, "base")
+    sal = vb["mau_leader"] * vb["salary_share"] * 1e6
+    l24 = summarize(lo, salary_mau_override=sal)
+    lnf = summarize(vb, salary_mau_override=sal)
+    lnow = summarize(vb, salary_mau_override=sal, leader=True)
+    out["leader"] = {"v24_npv": l24["npv"], "v24_npv_5y": l24["npv_5y"], "v24_payback": l24["payback"],
+                     "npv_no_f12": lnf["npv"], "npv_5y_no_f12": lnf["npv_5y"], "payback_no_f12": lnf["payback"],
+                     "npv": lnow["npv"], "npv_5y": lnow["npv_5y"], "payback": lnow["payback"]}
+    # F-19: объём ячейки за 3 месяца (как раньше) и за экспозицию С15.
+    d = derive(vb)
+    cell_active = d["pilot_active"] * d["scen_share"]
+    shows3 = cell_active * d["payouts_pm"] * d["pay_cover"] * 3
+    out["cell"] = {"shows_3m": shows3, "transfers_3m": shows3 * d["pay_conv"]}
+    return out
+
+
+def levers(vb, vp, vo):
+    """Рычаги: полный пересчёт модели при изменении одного решения; гейт 2 пересчитывается по когорте."""
+    base = summarize(vb)
+
+    def point(v):
+        v = with_(v, m_monet=gate2_month(v))
+        r = summarize(v)
+        return {"npv": r["npv"], "npv_5y": r["npv_5y"], "payback": r["payback"], "m_monet": v["m_monet"]}
+    out = {"base": {"npv": base["npv"], "npv_5y": base["npv_5y"], "payback": base["payback"],
+                    "m_monet": vb["m_monet"]}}
+    out["sav_rate_high"] = point(with_(vb, sav_rate=vp["sav_rate"]))
+    out["ftp_no_disc"] = point(with_(vb, ftp_liab_disc=vo["ftp_liab_disc"]))
+    out["wait_credit"] = point(with_(vb, m_scale=14))
+    out["ramp6"] = point(with_(vb, ramp=6))
+    out["holdout20"] = point(with_(vb, holdout=0.2))
+    out["credit_share40"] = point(with_(vb, credit_share=0.4))
+    out["target_payday"] = point(with_(vb, pay_new=vo["pay_new"]))
+    out["holdout20_mde"] = power(with_(vb, holdout=0.2))["churn_mde_rollout_active_pa"]
     return out
