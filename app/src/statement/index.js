@@ -27,7 +27,9 @@ import { resolveDirections, classifyOperation, categoryForStatement, rowConfiden
 import { reconcile, findDuplicates } from './reconcile.js';
 import { findRecurring } from './recurring.js';
 
-export const STATEMENT_PARSER_VERSION = '3.0.0';
+// 3.1.0 — остатки из колонки остатка (statement.balanceSource), причины пропуска строк (checks.skippedReasons),
+// сообщения в переводах, имена без отчества, короткий адрес, валюта в колонке суммы (docs/tech/statement-parser.md)
+export const STATEMENT_PARSER_VERSION = '3.1.0';
 
 /** Порог «неуверенной» строки: ниже него интерфейс ставит чип «проверьте» (docs/ux/mvp-v3-spec.md, Д-4; условно). */
 export const LOW_CONFIDENCE = 0.7;

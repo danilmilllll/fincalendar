@@ -11,7 +11,8 @@ import { orientItems } from '../src/statement/pdf.js';
 import { buildLines } from '../src/statement/lines.js';
 import { createRedactor, maskLast4, luhnOk, inn12Ok, hasOrganization, orgRe, PII_TYPES, PII_LABELS } from '../src/statement/pii.js';
 import { findRecurring } from '../src/statement/recurring.js';
-import { findDuplicates } from '../src/statement/reconcile.js';
+import { findDuplicates, reconcile } from '../src/statement/reconcile.js';
+import { parseLooseLines } from '../src/statement/rows.js';
 import { decodeText, parseCsv, looksBinary } from '../src/statement/csv.js';
 import { importStatement } from '../src/statement/index.js';
 
@@ -334,6 +335,60 @@ test('Сверка: итоги в выписке не сошлись — totalsM
   assert.equal(r.checks.declaredExpenseTotal, 2000);
   assert.equal(r.checks.totalsMatch, false);
   assert.equal(r.statement.accountMask, '••1234');
+});
+
+test('Сверка: входящий и исходящий остатки выводятся из колонки остатка, только если цепочка сошлась и нет пропусков', () => {
+  // остаток есть не у каждой строки: входящий — до первой строки, исходящий — после последней с учётом строк без остатка
+  const items = [{ kop: 5000000, balanceKop: 5150000 }, { kop: -35000, balanceKop: null }, { kop: -120050, balanceKop: 4994950 }, { kop: -41000, balanceKop: null }];
+  const ok = reconcile(items, {});
+  assert.equal(ok.balanceChain, true);
+  assert.equal(ok.derivedOpeningKop, 150000);
+  assert.equal(ok.derivedClosingKop, 4953950);
+  // перед последней строкой пропущена операция (другая валюта) — исходящий не выводим, входящий — да
+  const gap = reconcile([...items.slice(0, 3), { ...items[3], gapBefore: true }], {});
+  assert.equal(gap.derivedOpeningKop, 150000);
+  assert.equal(gap.derivedClosingKop, undefined);
+  // пропуск после последней строки (дата позже «сегодня») — тоже без исходящего
+  const tail = reconcile(items.slice(0, 3), {}, { trailingGap: true });
+  assert.equal(tail.derivedClosingKop, undefined);
+  // разрыв цепочки — ничего не выводим
+  const broken = reconcile([{ kop: 5000000, balanceKop: 5150000 }, { kop: -35000, balanceKop: 5000000 }], {});
+  assert.equal(broken.balanceChain, false);
+  assert.equal(broken.derivedOpeningKop, undefined);
+  assert.equal(broken.derivedClosingKop, undefined);
+  // одна строка с остатком — проверить нечем, остатки не выводим
+  const single = reconcile([{ kop: -35000, balanceKop: 5115000 }], {});
+  assert.equal(single.balanceChain, null);
+  assert.equal(single.derivedOpeningKop, undefined);
+});
+
+test('Выписка без таблицы: строки-поля и подвал не приклеиваются к операции, «Назначение:» и продолжение описания — приклеиваются', () => {
+  const L = (y, text) => ({ page: 1, y, h: 9, text });
+  const r = parseLooseLines([
+    L(100, '01.10.2026 Аптека «Зелёный лист» -312,40'), L(110, 'Исполнитель: Петрова Анна'),
+    L(200, '02.10.2026 Кофейня «Ветка» -350,00'), L(210, 'Назначение: оплата заказа'), L(220, 'Подпись: ____'),
+    L(300, '03.10.2026 Такси «Попутчик» -388,00'), L(310, 'поездка по городу'), L(320, 'Стр. 1 из 1'),
+  ]);
+  assert.deepEqual(r.rows.map((x) => x.description), ['Аптека «Зелёный лист»', 'Кофейня «Ветка» Назначение: оплата заказа', 'Такси «Попутчик» поездка по городу']);
+  assert.deepEqual(r.rows.map((x) => x.amount.sign * x.amount.value), [-312.4, -350, -388]);
+  assert.deepEqual(r.metaLines.map((x) => x.text), ['Исполнитель: Петрова Анна', 'Подпись: ____', 'Стр. 1 из 1']);
+});
+
+test('Регулярные: покупки с MCC розницы — обычные покупки (двух повторов мало), занятия без MCC — счёт', () => {
+  const mk = (list) => ({
+    ops: list.map(([date, amount, counterparty, category, mcc, type], i) => ({ id: `op${i}`, date, amount, counterparty, category, mcc, type })),
+    info: list.map(([, , counterparty]) => ({ kind: 'spend', groupKey: counterparty.toLowerCase() })),
+  });
+  const opts = { today: '2026-10-11', periodFrom: '2026-09-01', periodTo: '2026-10-10' };
+  // книжный (MCC 5942, категория «Образование»): два похода за месяц с небольшим — не расписание
+  const books = mk([['2026-09-03', -890, 'Книжный «Переплёт»', 'education', 5942, 'card'], ['2026-10-02', -910, 'Книжный «Переплёт»', 'education', 5942, 'card']]);
+  assert.deepEqual(findRecurring(books.ops, books.info, opts), []);
+  // оплата занятий без MCC — счёт: в короткой выписке хватает двух повторов
+  const lessons = mk([['2026-09-03', -3000, 'Оплата репетитору', 'education', null, 'payment'], ['2026-10-02', -3000, 'Оплата репетитору', 'education', null, 'payment']]);
+  assert.deepEqual(findRecurring(lessons.ops, lessons.info, opts).map((c) => [c.kind, c.occurrences, c.nextDate]), [['bill', 2, '2026-11-03']]);
+  // курсы с MCC услуг (8299) — тоже счёт
+  const courses = mk([['2026-09-03', -3000, 'Курсы английского', 'education', 8299, 'card'], ['2026-10-02', -3000, 'Курсы английского', 'education', 8299, 'card']]);
+  assert.deepEqual(findRecurring(courses.ops, courses.info, opts).map((c) => c.kind), ['bill']);
 });
 
 test('Исходники разбора и категорий без литералов с lookbehind: старый движок загрузит приложение', () => {

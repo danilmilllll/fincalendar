@@ -7,14 +7,16 @@
   запуск         страница открывается с https://appassets.androidplatform.net/index.html; объект window.FinNative
                  есть до загрузки страницы (как после addJavascriptInterface); страница ставит FinApp.onSharedFile,
                  FinApp.onBack и FinApp.onSharedFileError и не подключает установку как PWA
-  выписка        «Запросить выписку» → согласие → FinNative.openBankApps() (системный выбор приложения банка),
-                 затем кнопка «Открыть приложение банка» ещё раз
+  выписка        вкладка «Счета»: кнопка «Запросить выписку» и подпись для Android (откроется приложение банка) —
+                 тексты из app/copy.md; согласие «Согласен, открыть приложение банка» → FinNative.openBankApps()
+                 (системный выбор приложения банка), затем кнопка «Открыть приложение банка» ещё раз
   поделиться     файл из «Поделиться»: JS_DELIVER_HEAD + метаданные + JS_DELIVER_TAIL → страница один раз забирает
                  байты по адресу /__shared__/<id> → отчёт о разборе; в тексте страницы и в localStorage нет
                  персональных данных из выписки и фамилии из имени файла
   назад          JS_BACK: открыт лист — true; главный экран «Календарь» — false (оболочка закроет экран)
   ошибки         JS_SHARE_ERROR_HEAD с каждым кодом IncomingFiles (too_large, not_supported, read_failed, empty):
-                 страница показывает ошибку сама, системное сообщение оболочки не нужно
+                 страница показывает ошибку сама, системное сообщение оболочки не нужно; read_failed оболочка
+                 присылает и на подделанный Intent, и когда источник не отдал файл за READ_TIMEOUT_MS
   выбор файла    <input type="file">: accept совпадает с FILE_ACCEPT (app/src/bridge.js), выбор одного файла;
                  выбранный CSV разбирается до отчёта
   первый запуск  файл пришёл вместе с первым запуском: доставка сразу после загрузки страницы (onPageFinished),
@@ -22,10 +24,12 @@
                  (CSV в windows-1251: оболочка не указывает кодировку в ответе)
   очередь        метаданные легли в window.__finSharedQueue раньше, чем страница поставила FinApp.onSharedFile
                  (JS_DELIVER вернул 'queued'): страница разбирает очередь сама, JS_DRAIN после этого — 'empty'
-  день выплаты   «Мои данные» → согласие на предложения → «Показать клиента с запасом»; «Назад» (JS_BACK) по листам;
-                 карточка дня выплаты: ползунок суммы тянется пальцем (касания экрана через CDP) в обе стороны,
-                 сумма на кнопке и для экранного диктора меняется, страница при этом не прокручивается, событий
-                 сценариев при движении нет; «Как посчитали» касанием и «Назад»
+  день выплаты   «Мои данные» → согласие на предложения; «О приложении» → «Демо» → «Показать клиента с запасом»;
+                 «Назад» (JS_BACK) по листам; карточка дня выплаты без ползунка: «Отложить …» касанием — сразу
+                 подтверждение перевода, «Назад» — без перевода; «Выбрать сумму» — лист с ползунком: бегунок тянется
+                 пальцем (касания экрана через CDP) в обе стороны, сумма на кнопке и для экранного диктора
+                 меняется, лист и страница при этом не прокручиваются, событий сценариев при движении нет;
+                 «Как посчитали» касанием, «Назад» — снова «Выбрать сумму» с той же суммой, затем к карточке
   покупка        «Планирую покупку» касанием: экран во весь рост, сумма и дата, одна кредитная строка, «Сравнить
                  с рассрочкой», срок; «Условия продукта» (карта и рассрочка) — лист внутри приложения: ни одного
                  запроса, ни одного перехода и нового окна (во внешнем браузере оболочка адреса не открывает,
@@ -62,6 +66,7 @@ from urllib.parse import urlsplit
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import check_shell  # noqa: E402 — разбор констант Java и веб-части общий со статической проверкой
+import build_apk  # noqa: E402 — сверка веб-части APK с app/index.html та же, что в build_apk.py --check-fresh
 
 ROOT = HERE.parents[1]
 WEB_APP = ROOT / "app" / "index.html"
@@ -117,7 +122,35 @@ JS_SLIDER = """(sel) => { const r = document.querySelector(sel); if (!r) return 
   }
   return { min: +r.min, max: +r.max, step: +r.step, value: +r.value,
            thumb: Number.isFinite(w) && w > 0 && w < r.clientWidth / 2 ? w : 24, text: r.getAttribute('aria-valuetext') || '' }; }"""
-JS_SCROLL_POS = "() => [document.getElementById('scroll').scrollTop, window.scrollX, window.scrollY]"
+JS_SCROLL_POS = ("() => [document.getElementById('scroll').scrollTop, document.getElementById('sheet').scrollTop, "
+                 "window.scrollX, window.scrollY]")
+COPY_MD = ROOT / "app" / "copy.md"
+
+
+def copy_texts(path: pathlib.Path = COPY_MD) -> dict[str, str]:
+    """Тексты интерфейса из app/copy.md (таблицы «Ключ | … | Текст»), как их читает app/build.mjs: &nbsp; → пробел
+    (сравнение идёт без различия обычного и неразрывного пробелов), экранированная черта — обычная черта;
+    при повторе ключа берётся последний текст."""
+    out: dict[str, str] = {}
+    if not path.exists():
+        return out
+    header: list[str] | None = None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line.startswith("|"):
+            header = None
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip("|"))]
+        if header is None:
+            header = cells
+            continue
+        if all(re.fullmatch(r":?-{2,}:?", c) for c in cells) or header[0] != "Ключ" or "Текст" not in header:
+            continue
+        key = cells[0].strip("`").strip()
+        ti = header.index("Текст")
+        if re.fullmatch(r"[a-z0-9_.]+", key) and ti < len(cells):
+            out[key] = cells[ti].replace("&nbsp;", " ").replace("\\|", "|").strip()
+    return out
 
 
 def rel(path: pathlib.Path) -> str:
@@ -443,18 +476,27 @@ def back_until_closed(ph: Phone, limit: int = 6) -> bool:
     return not ph.sheet_open()
 
 
-def reserve_client(rep: Report, ph: Phone) -> bool:
-    """«Счета» → «Мои данные»: согласие на предложения банка и «Показать клиента с запасом»; «Назад» — к календарю."""
+def reserve_client(rep: Report, ph: Phone, texts: dict[str, str]) -> bool:
+    """«Счета» → «Мои данные»: согласие на предложения банка; «О приложении» → «Демо» → «Показать клиента с запасом»;
+    «Назад» — к календарю."""
     ph.tap('#seg [data-v="accounts"]', 350)
     ph.tap('#scroll [data-act="mydata"]', 450)
     if ph.page.get_attribute('#sheet [data-act="offers-toggle"]', "aria-checked") != "true":
         ph.tap('#sheet [data-act="offers-toggle"]', 450)
         ph.tap('#sheet [data-act="offers-consent"][data-v="1"]', 500)
     consent = ph.page.evaluate("() => window.__fc.state.offersConsent === true")
+    no_demo_here = ph.count('#sheet [data-act="whatif"]') == 0
+    rep.ok(consent and no_demo_here, "«Мои данные» касаниями: согласие на предложения банка включено; переключателя "
+                                     "«Показать клиента с запасом» здесь нет", f"согласие {consent}, переключатель здесь {not no_demo_here}")
+    closed_data = back_until_closed(ph)
+    ph.tap('#hdr [data-act="about"]', 450)
+    about = ph.title()
+    switch = plain(ph.text('#sheet [data-act="whatif"]'))
+    want_switch = plain(texts.get("scn.demo.whatif", ""))
     ph.tap('#sheet [data-act="whatif"]', 450)
     reserve = ph.page.evaluate("() => window.__fc.ui.reserve === true")
-    rep.ok(consent and reserve, "«Мои данные» касаниями: согласие на предложения банка и «Показать клиента с запасом» включены",
-           f"согласие {consent}, клиент с запасом {reserve}")
+    rep.ok(closed_data and about == plain(texts.get("about.title", "")) and bool(want_switch) and want_switch in switch and reserve,
+           f"«О приложении» касанием → «Демо» → «{want_switch}» включён", f"лист «{about}», «{switch[:60]}», клиент с запасом {reserve}")
     closed = back_until_closed(ph)
     to_month = ph.back() is True and ph.page.evaluate("() => window.__fc.ui.view") == "month"
     ph.page.wait_for_timeout(300)
@@ -464,50 +506,85 @@ def reserve_client(rep: Report, ph: Phone) -> bool:
     return consent and reserve and to_month
 
 
-def scenario_payday(rep: Report, ph: Phone, shots: pathlib.Path | None) -> None:
-    """Карточка дня выплаты у клиента с запасом: ползунок пальцем, «Как посчитали», «Назад»."""
+def scenario_payday(rep: Report, ph: Phone, shots: pathlib.Path | None, texts: dict[str, str]) -> None:
+    """Карточка дня выплаты у клиента с запасом: «Отложить …» — сразу подтверждение, «Назад» — без перевода;
+    «Выбрать сумму» — лист с ползунком, палец ведёт бегунок; «Как посчитали»; «Назад» по листам."""
     ph.page.evaluate(JS_SCROLL_TO, "#scn-pay")
     ph.page.wait_for_timeout(450)
     card = plain(ph.text("#scn-pay"))
-    s0 = ph.slider("#scnRange")
-    rep.ok(bool(card) and "свободно" in card and bool(s0) and s0["min"] < s0["value"] < s0["max"] and s0["step"] > 0,
-           "карточка дня выплаты на «Календаре»: «По прогнозу свободно …», ползунок суммы"
+    short = (ph.count("#scn-pay #scnRange") == 0 and ph.count('#scn-pay [data-act="scn-choose"]') == 1
+             and ph.count('#scn-pay [data-act="scn-save-now"]') == 1)
+    rep.ok("свободно" in card and short,
+           "карточка дня выплаты на «Календаре»: «По прогнозу свободно …», кнопка «Отложить …» и ссылка «Выбрать сумму»; "
+           "ползунка в самой карточке нет", card[:160])
+    ph.shot(shots, "payday")
+    if not short:
+        return
+    actions0 = len(ph.events("scenario_action"))
+    # «Отложить N ₽» касанием — сразу подтверждение перевода; «Назад» закрывает его без перевода
+    save_label = plain(ph.text('#scn-pay [data-act="scn-save-now"]')).strip()
+    amount = re.search(r"\d[\d ]*\d|\d", save_label)
+    ph.tap('#scn-pay [data-act="scn-save-now"]', 500)
+    confirm = plain(ph.title()).strip()
+    rep.ok(bool(amount) and confirm.startswith("Перевести") and confirm.endswith("?") and amount.group(0) in confirm,
+           f"«{save_label}» касанием — сразу подтверждение «{confirm}»", confirm)
+    back = ph.back() is True
+    ph.page.wait_for_timeout(350)
+    rep.ok(back and not ph.sheet_open() and len(ph.events("scenario_action")) == actions0
+           and ph.count('#scn-pay [data-act="scn-choose"]') == 1,
+           "«Назад» закрывает подтверждение: перевода нет, карточка на месте")
+    # «Выбрать сумму» — лист с ползунком: бегунок ведёт палец
+    rng = "#sheet #scnRange"
+    ph.tap('#scn-pay [data-act="scn-choose"]', 550)
+    title = ph.title()
+    s0 = ph.slider(rng)
+    rep.ok(title == plain(texts.get("scn.payday.choose", "")) and bool(s0) and s0["min"] < s0["value"] < s0["max"]
+           and s0["step"] > 0,
+           f"«{title}» касанием — лист с ползунком суммы"
            + (f" {money(s0['min'])}–{money(s0['max'])} ₽, шаг {money(s0['step'])} ₽, стоит на {money(s0['value'])} ₽" if s0 else ""),
-           card[:120])
+           title)
     if not s0:
         return
     events0 = ph.scenario_events()
     # сдвиг пальца в пикселях → ожидаемое изменение суммы: ход бегунка — ширина поля без ширины бегунка
-    width = (ph.page.locator("#scnRange").bounding_box() or {}).get("width", 0) - s0["thumb"]
+    width = (ph.page.locator(rng).bounding_box() or {}).get("width", 0) - s0["thumb"]
     per_px = (s0["max"] - s0["min"]) / width if width > 0 else 0
 
     def near(got: float, start: float, dx: float) -> bool:
         want = min(s0["max"], max(s0["min"], start + dx * per_px))
         return abs(got - want) <= 2 * s0["step"]
 
-    scroll0, scroll1 = ph.drag_slider("#scnRange", 80)
-    s1 = ph.slider("#scnRange")
-    go = plain(ph.text("#scnGo"))
+    scroll0, scroll1 = ph.drag_slider(rng, 80)
+    s1 = ph.slider(rng)
+    go = plain(ph.text("#sheet #scnGo"))
     rep.ok(s1["value"] > s0["value"] and near(s1["value"], s0["value"], 80) and money(s1["value"]) in go
            and money(s1["value"]) in plain(s1["text"]),
            f"палец ведёт бегунок на 80 пикселей вправо: {money(s0['value'])} → {money(s1['value'])} ₽, сумма на кнопке "
            f"«{go}» и в подписи для экранного диктора меняется вместе с ним", f"{s1['value']}, «{go}», «{s1['text'][:80]}»")
-    rep.ok(scroll1 == scroll0, "пока палец ведёт бегунок, страница не прокручивается", f"{scroll0} → {scroll1}")
-    ph.shot(shots, "payday")
-    scroll2, scroll3 = ph.drag_slider("#scnRange", -150)
-    s2 = ph.slider("#scnRange")
-    go = plain(ph.text("#scnGo"))
+    rep.ok(scroll1 == scroll0, "пока палец ведёт бегунок, лист и страница не прокручиваются", f"{scroll0} → {scroll1}")
+    ph.shot(shots, "payday-choose")
+    scroll2, scroll3 = ph.drag_slider(rng, -150)
+    s2 = ph.slider(rng)
+    go = plain(ph.text("#sheet #scnGo"))
     rep.ok(s2["value"] < s1["value"] and near(s2["value"], s1["value"], -150) and money(s2["value"]) in go
            and (s2["value"] - s2["min"]) % s2["step"] == 0 and scroll3 == scroll2,
            f"и на 150 пикселей влево: {money(s1['value'])} → {money(s2['value'])} ₽ с шагом ползунка, кнопка «{go}»",
            f"{s2['value']}, прокрутка {scroll2} → {scroll3}")
     rep.ok(ph.scenario_events() == events0, "движение ползунка не пишет событий сценариев (решение — только кнопкой)",
            ph.scenario_events() - events0)
-    ph.tap('#scn-pay [data-act="scn-calc"]', 450)
-    title = ph.title()
-    rep.ok("Как посчитали" in title, f"«Как посчитали» касанием — лист «{title}»", title)
-    rep.ok(ph.back() is True and (ph.page.wait_for_timeout(350) or True) and not ph.sheet_open(),
-           "«Назад» закрывает «Как посчитали», карточка на месте")
+    ph.tap('#sheet [data-act="scn-calc"]', 450)
+    calc = ph.title()
+    rep.ok("Как посчитали" in calc, f"«Как посчитали» касанием — лист «{calc}»", calc)
+    back_choose = ph.back() is True
+    ph.page.wait_for_timeout(350)
+    kept = (ph.slider(rng) or {}).get("value")
+    rep.ok(back_choose and ph.title() == title and kept == s2["value"],
+           f"«Назад» с «Как посчитали» — снова «{title}», сумма {money(s2['value'])} ₽ сохранилась", f"«{ph.title()}», {kept}")
+    closed = ph.back() is True
+    ph.page.wait_for_timeout(350)
+    rep.ok(closed and not ph.sheet_open() and ph.count('#scn-pay [data-act="scn-choose"]') == 1
+           and len(ph.events("scenario_action")) == actions0,
+           "второе «Назад» закрывает лист: перевода нет, карточка на месте")
 
 
 def terms_isolated(rep: Report, ph: Phone, before: dict, label: str, shots: pathlib.Path | None, shot: str) -> None:
@@ -650,10 +727,12 @@ def main() -> int:
         html = WEB_APP.read_bytes()
         source = "app/index.html"
     digest = hashlib.sha256(html).hexdigest()
-    same = WEB_APP.exists() and digest == hashlib.sha256(WEB_APP.read_bytes()).hexdigest()
     print(f"веб-часть: {source}, {len(html)} байт, SHA-256 {digest}")
     if args.apk:
-        rep.ok(same, "веб-часть в APK совпадает с app/index.html", "APK собран из другой версии — пересоберите: npm run android")
+        # как build_apk.py --check-fresh: различие только в переводах строк (CRLF в клоне) отставанием не считается
+        same, note = build_apk.same_web(html, WEB_APP.read_bytes()) if WEB_APP.exists() else (False, "")
+        rep.ok(same, "веб-часть в APK совпадает с app/index.html" + (f" по содержимому: {note}" if note else ""),
+               "APK собран из другой версии — пересоберите: npm run android")
 
     # JavaScript оболочки и константы — из исходников, а не копией
     sources = {p: p.read_text(encoding="utf-8") for p in check_shell.walk(check_shell.JAVA_DIR, "*.java")}
@@ -681,6 +760,12 @@ def main() -> int:
     file_accept = check_shell.js_const(bridge_js, "FILE_ACCEPT")
     version_m = re.search(r"versionName\s*=\s*'([^']+)'", GRADLE_APP.read_text(encoding="utf-8")) if GRADLE_APP.exists() else None
     stub = NATIVE_STUB % json.dumps(version_m.group(1) if version_m else "3.0.0")
+    # Тексты интерфейса — из app/copy.md, как их встраивает сборка: проверки не расходятся с текстами
+    texts = copy_texts()
+    if not texts:
+        print(f"нет текстов интерфейса в {rel(COPY_MD)}")
+        return 1
+    read_timeout = check_shell.java_const(sources, "IncomingFiles", "READ_TIMEOUT_MS")
     for path in (args.share, PICK_CSV, FIRST_RUN_CSV, LONG_PDF):
         if not path.exists():
             print(f"нет файла {path}")
@@ -711,9 +796,20 @@ def main() -> int:
 
         # ---------------- «Запросить выписку» ----------------
         rep.section("«Запросить выписку»: согласие → системный выбор приложения банка")
-        opened = a.click('#seg [data-v="accounts"]') and a.click('#scroll [data-act="import-open"][data-entry="accounts"]')
-        rep.ok(opened and a.step() == "consent", "вкладка «Счета» → «Добавить выписку»: сначала согласие на обработку выписки",
-               f"шаг {a.step()}")
+        a.click('#seg [data-v="accounts"]')
+        entry = '#scroll [data-act="import-open"][data-entry="accounts"]'
+        label = plain(a.text(entry)).strip()
+        hint = plain(a.text("#scroll .add-block .sub")).strip()
+        want_label, want_hint, pc_hint = (plain(texts.get(k, "")) for k in ("acc.add", "acc.add_hint", "acc.add_hint_pc"))
+        rep.ok(bool(want_label) and label == want_label and bool(want_hint) and hint == want_hint and hint != pc_hint,
+               f"вкладка «Счета»: кнопка «{label}», под ней подпись для Android — «{hint[:70]}…» (acc.add_hint, а не подпись ПК)",
+               f"«{label}» | «{hint}»")
+        opened = a.click(entry)
+        rep.ok(opened and a.step() == "consent", f"«{label}» → сначала согласие на обработку выписки", f"шаг {a.step()}")
+        accept = plain(a.text('#sheet [data-act="imp-consent"]')).strip()
+        want_accept = plain(texts.get("import.consent.accept_bank", ""))
+        rep.ok(bool(want_accept) and accept == want_accept,
+               f"кнопка согласия в оболочке — «{accept}» (import.consent.accept_bank)", f"«{accept}»")
         a.click('#sheet [data-act="imp-consent"]')
         rep.ok(a.calls("openBankApps") == 1 and a.step() == "get",
                f"согласие → FinNative.openBankApps() один раз, лист «{a.title()}»", f"вызовов {a.calls('openBankApps')}, шаг {a.step()}")
@@ -756,11 +852,15 @@ def main() -> int:
         # ---------------- ошибки приёма файла ----------------
         rep.section("Ошибки приёма файла: JS_SHARE_ERROR_HEAD с кодами IncomingFiles")
         rep.ok(set(error_codes) == {"too_large", "not_supported", "read_failed", "empty"}, f"коды оболочки: {error_codes}")
+        why = {"read_failed": "ошибка чтения, подделанный Intent или источник молчит дольше "
+                              + (f"{read_timeout // 1000} с" if isinstance(read_timeout, int) else "срока чтения"),
+               "too_large": "больше предела оболочки", "not_supported": "не PDF и не текст CSV", "empty": "пустой файл"}
         for code in error_codes:
             handled = a.share_error(code)
             a.page.wait_for_timeout(300)
             rep.ok(handled == "handled" and a.step() == "error",
-                   f"{code}: страница показала ошибку сама — «{a.title()}»", f"{handled}, шаг {a.step()}")
+                   f"{code} ({why.get(code, 'код оболочки')}): страница показала ошибку сама — «{a.title()}»",
+                   f"{handled}, шаг {a.step()}")
             if code == "too_large":
                 a.shot(args.shots, "error")
         rep.ok(a.close_sheets(), "«Назад» закрывает лист ошибки")
@@ -830,8 +930,8 @@ def main() -> int:
         r = Phone(browser, shell, js, stub)
         r.start()
         rep.ok(r.ready(), "страница загрузилась и показала данные")
-        if reserve_client(rep, r):
-            scenario_payday(rep, r, args.shots)
+        if reserve_client(rep, r, texts):
+            scenario_payday(rep, r, args.shots, texts)
             rep.section("«Планирую покупку» и «Условия продукта»: без сети, переходов и внешнего браузера")
             scenario_purchase(rep, r, args.shots)
         r.finish(rep, "клиент с запасом")

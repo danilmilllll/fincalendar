@@ -10,7 +10,8 @@
   "periodTo": "2026-10-10",
   "accountMask": "••4417",
   "openingBalance": 28750.0,
-  "closingBalance": 8227.5
+  "closingBalance": 8227.5,
+  "balanceSource": "printed"
  },
  "totals": {
   "totalsMatch": true,

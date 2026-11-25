@@ -217,6 +217,58 @@ test('Порча файла: случайные правки CSV и PDF не р�
   }
 });
 
+test('Нулевые суммы и даты позже «сегодня» пропускаются с причиной; день запаса на часовой пояс', async () => {
+  const r = await importStatement({ text: csv([
+    '01.11.2026;Кофейня «Ветка»;-350,00',
+    '02.11.2026;Отмена авторизации. Кофейня «Ветка»;0,00',
+    '15.01.2027;Аптека «Зелёный лист»;-1 200,00',
+    '03.11.2026;Такси «Попутчик»;-410,00',
+  ]) }, { deviceToday: '2026-11-20' });
+  assertContract(r, 'ноль и будущее');
+  assert.deepEqual(r.operations.map((op) => [op.date, op.amount]), [['2026-11-01', -350], ['2026-11-03', -410]]);
+  assert.equal(r.checks.rowsSkipped, 2);
+  assert.deepEqual(r.checks.skippedReasons, { zero: 1, future: 1 });
+  assert.equal(r.statement.periodTo, '2026-11-03', 'период — по принятым операциям, без даты из будущего');
+  assert.equal(r.checks.expenseTotal, 760);
+  // завтрашняя дата принимается (выписка из часового пояса восточнее), послезавтрашняя — нет
+  const tz = await importStatement({ text: csv(['20.11.2026;Кофейня «Ветка»;-350,00', '21.11.2026;Такси «Попутчик»;-410,00', '22.11.2026;Аптека «Зелёный лист»;-100,00']) }, { deviceToday: '2026-11-20' });
+  assert.deepEqual(tz.operations.map((op) => op.date), ['2026-11-20', '2026-11-21']);
+  assert.deepEqual(tz.checks.skippedReasons, { future: 1 });
+  assert.ok(tz.statement.periodTo <= '2026-11-21');
+  // все строки из будущего — пустой результат с понятной ошибкой, а не календарь на следующий год
+  const all = await importStatement({ text: csv(['15.01.2027;Аптека «Зелёный лист»;-1 200,00', '16.01.2027;Такси «Попутчик»;-410,00']) }, { deviceToday: '2026-11-20' });
+  assertContract(all, 'всё в будущем');
+  assert.equal(all.ok, false);
+  assert.equal(all.error.code, 'empty');
+  // без причин пропуска поле не появляется
+  const clean = await importStatement({ text: csv(['01.11.2026;Кофейня «Ветка»;-350,00']) }, { deviceToday: '2026-11-20' });
+  assert.equal(clean.checks.skippedReasons, undefined);
+});
+
+test('Валюта в колонке суммы: рубли — по разнице остатков, без колонки остатка строка пропускается с причиной «валюта»', async () => {
+  const r = await importStatement({ text: ['Дата и время;Описание;Сумма;Валюта;Остаток',
+    '01.09.2026 10:00;Кофейня «Ветка»;-1000,00;RUB;9000,00',
+    '02.09.2026 11:00;Онлайн-сервис «Кадр»;-2,99;USD;8697,60',
+    '03.09.2026 12:00;Отель «Волна»;-150,00;EUR;-5602,40',
+    '05.09.2026 10:00;Зарплата ООО «Вектор»;+61200,00;RUB;55597,60'].join('\n') }, { today: '2026-09-30' });
+  assertContract(r, 'валюта с остатком');
+  assert.deepEqual(r.operations.map((op) => [op.date, op.amount, op.currency]), [['2026-09-01', -1000, 'RUB'], ['2026-09-02', -302.4, 'RUB'], ['2026-09-03', -14300, 'RUB'], ['2026-09-05', 61200, 'RUB']]);
+  assert.equal(r.checks.balanceChain, true);
+  assert.equal(r.checks.rowsSkipped, 0);
+  assert.equal(r.checks.expenseTotal, 15602.4);
+  const n = await importStatement({ text: ['Дата;Описание;Сумма;Валюта', '01.09.2026;Кофейня «Ветка»;-1000,00;RUB',
+    '02.09.2026;Онлайн-сервис «Кадр»;-2,99;USD', '05.09.2026;Зарплата ООО «Вектор»;61200,00;RUB'].join('\n') }, { today: '2026-09-30' });
+  assertContract(n, 'валюта без остатка');
+  assert.deepEqual(n.operations.map((op) => op.amount), [-1000, 61200], '2,99 доллара не превращаются в 2,99 ₽');
+  assert.deepEqual(n.checks.skippedReasons, { currency: 1 });
+  // тестовый пример с колонкой валюты: одна строка без остатка пропущена, остатки — из колонки
+  const s = await importFile(join(SAMPLES_DIR, 'export-currency-column.csv'), { today: '2026-10-11' });
+  assert.equal(s.ok, true);
+  assert.deepEqual(s.checks.skippedReasons, { currency: 1 });
+  assert.equal(s.statement.balanceSource, 'column');
+  assert.ok(s.operations.every((op) => op.currency === 'RUB'));
+});
+
 test('Время: выписка на 10 страниц (445 операций) разбирается в Node быстрее 5 секунд', async () => {
   const path = join(SAMPLES_DIR, 'layout-ten-pages.pdf');
   await importFile(path, { today: '2026-10-11' });

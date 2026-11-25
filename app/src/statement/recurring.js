@@ -68,7 +68,10 @@ function kindOf(op, info, salaryNames) {
     return 'income';
   }
   if (op.category === 'subscriptions') return 'subscription';
-  if (op.type === 'payment' || op.category === 'utilities' || op.category === 'education') return 'bill';
+  // покупка с MCC розницы (5000–5999: книжный, канцтовары) — обычная покупка, а не счёт, даже в категории «Образование»:
+  // два похода в книжный за месяц с небольшим — не расписание
+  const retail = Number.isInteger(op.mcc) && op.mcc >= 5000 && op.mcc <= 5999;
+  if (op.type === 'payment' || ((op.category === 'utilities' || op.category === 'education') && !retail)) return 'bill';
   return 'payment';
 }
 

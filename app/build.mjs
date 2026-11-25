@@ -11,7 +11,8 @@
 //   data/*.json             ответ API банка и производственный календарь — <script type="application/json">;
 //   app/copy.md             все тексты интерфейса — <script type="application/json" id="copy-ru">;
 //   app/vendor/pdfjs/       pdf.js: библиотека — встроенный <script>, воркер — текстом, запуск через Blob;
-//   app/samples/statements/ примеры выписок с inApp: true из manifest.json — base64 в <script id="statement-samples">.
+//   app/samples/statements/ примеры выписок с inApp: true из manifest.json — base64 в <script id="statement-samples">;
+//   лицензии                pdf.js (Apache-2.0) и Manrope (SIL OFL 1.1) — текстом в <template id="licenses">.
 // В результате нет ни одного внешнего адреса; политика CSP в <meta> собирается с хешами встроенных скриптов.
 // Функции сборки экспортируются для тестов (app/test/build.test.mjs); при импорте сборка не запускается.
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
@@ -288,7 +289,7 @@ function pdfjsBlocks(dir, warn) {
   const workerFile = first(['pdf.worker.min.js', 'pdf.worker.js', 'build/pdf.worker.min.js', 'build/pdf.worker.js']);
   if (!libFile || !workerFile) {
     if (libFile || workerFile) warn('в app/vendor/pdfjs нет пары «библиотека + воркер» — pdf.js не встроен');
-    return { blocks: [], info: 'pdf.js нет' };
+    return { blocks: [], info: 'pdf.js нет', license: null };
   }
   if (!existsSync(join(dir, 'LICENSE'))) fail('нет app/vendor/pdfjs/LICENSE — лицензия pdf.js должна лежать рядом с файлами');
   const lib = escapeScript(readText(libFile));
@@ -296,6 +297,8 @@ function pdfjsBlocks(dir, warn) {
   syntaxCheck(lib, 'app/vendor/pdfjs (библиотека)', false);
   syntaxCheck(worker, 'app/vendor/pdfjs (воркер)', false);
   const version = (lib.match(/version\s*=\s*"(\d+\.\d+\.\d+)"/) || lib.match(/apiVersion:"(\d+\.\d+\.\d+)"/) || [])[1] || '?';
+  const notice = pdfjsNotice(lib);
+  if (!notice) warn('в шапке pdf.js нет уведомления о лицензии (@licstart … @licend) — в «Лицензиях» будет только текст Apache-2.0');
   return {
     blocks: [
       `<script type="text/js-worker" id="pdfjs-worker">${worker}</script>`,
@@ -303,7 +306,32 @@ function pdfjsBlocks(dir, warn) {
       `<script>${PDFJS_GLUE}</script>`,
     ],
     info: `pdf.js ${version}: ${kb(lib.length)} + воркер ${kb(worker.length)}`,
+    license: { lib: 'pdfjs', version, text: [notice, readText(join(dir, 'LICENSE')).trim()].filter(Boolean).join(`\n\n${'-'.repeat(40)}\n\n`) },
   };
+}
+
+// ---------------------------------------------------------------------
+// Лицензии открытого ПО: тексты встраиваются в файл, потому что app/index.html и APK распространяются без папки
+// app/vendor (Apache-2.0, п. 4a: передать получателю копию лицензии; SIL OFL 1.1: лицензия — с каждой копией шрифта).
+// Экран «Лицензии открытого ПО» в «О приложении» и в левой панели ПК читает их из <template id="licenses">, без сети.
+// ---------------------------------------------------------------------
+/** Уведомление из шапки pdf.js (@licstart … @licend): строка copyright и условия Apache-2.0; '' — шапки нет. */
+export function pdfjsNotice(lib) {
+  const m = String(lib).match(/^\s*\/\*([\s\S]*?)\*\//);
+  if (!m || !/@licstart/.test(m[1])) return '';
+  return m[1].split('\n').map((l) => l.replace(/^\s*\*\s?/, '').trimEnd())
+    .filter((l) => !/@lic(?:start|end)|JavaScript code in this page/.test(l)).join('\n').trim();
+}
+
+/** <template id="licenses">: по <pre data-lib> на библиотеку, текст экранирован для HTML. items — [{ lib, version, text }]. */
+export function licensesBlock(items) {
+  const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const pres = items.filter(Boolean).map(({ lib, version, text }) => {
+    if (!/^[a-z0-9-]+$/.test(lib)) fail(`лицензия: неверный код библиотеки «${lib}»`);
+    const ver = version && /^[0-9A-Za-z.+-]+$/.test(version) ? ` data-version="${version}"` : '';
+    return `<pre data-lib="${lib}"${ver}>${escHtml(text)}</pre>`;
+  });
+  return `<template id="licenses">${pres.join('')}</template>`;
 }
 
 const MIME_BY_EXT = { pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain' };
@@ -334,7 +362,7 @@ export function readSamples(dir, warn = () => {}) {
 // ---------------------------------------------------------------------
 // Сборка app/index.html
 // ---------------------------------------------------------------------
-const PLACEHOLDERS = ['@CSP@', '/*@FONTS@*/', '/*@CSS@*/', '@BANK_API@', '@CALENDAR@', '@COPY@', '<!--@VENDOR@-->', '/*@SCRIPT@*/'];
+const PLACEHOLDERS = ['@CSP@', '/*@FONTS@*/', '/*@CSS@*/', '@BANK_API@', '@CALENDAR@', '@COPY@', '<!--@LICENSES@-->', '<!--@VENDOR@-->', '/*@SCRIPT@*/'];
 // ключи текстов, которые интерфейс выбирает строковыми литералами (тернарный оператор и т. п.)
 const KEY_PREFIX = /'((?:app|load|common|sheet|hdr|tab|nav|month|cal|found|manual|day|offer|offers|savings|why|year|add|settings|about|api|score|panel|try|toast|err|aria|cat|acc|mode|import|mydata|consent|onb|scn|scenario|purchase)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)'/g;
 
@@ -376,6 +404,9 @@ export function build({ root = ROOT } = {}) {
   const samples = readSamples(join(app, 'samples', 'statements'), warn);
   const vendor = [...pdf.blocks];
   if (samples) vendor.push(`<script type="application/json" id="statement-samples">${jsonForScript(samples)}</script>`);
+  // лицензии встроенного кода и шрифта: pdf.js — уведомление из шапки и Apache-2.0, Manrope — OFL.txt (copyright и SIL OFL 1.1)
+  const licenseItems = [pdf.license, { lib: 'manrope', version: '', text: readText(join(app, 'vendor', 'fonts', 'OFL.txt')).trim() }].filter(Boolean);
+  const licenses = licensesBlock(licenseItems);
 
   for (const ph of PLACEHOLDERS) {
     const n = tpl.split(ph).length - 1;
@@ -387,6 +418,7 @@ export function build({ root = ROOT } = {}) {
       if (!(k in copy.t)) fail(`template.html: нет ключа ${k}`);
       return copy.t[k].replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     })
+    .replace('<!--@LICENSES@-->', () => licenses)
     .replace('/*@FONTS@*/', () => font.css)
     .replace('/*@CSS@*/', () => css.trim())
     .replace('@BANK_API@', () => jsonForScript(api, 2))
@@ -401,7 +433,8 @@ export function build({ root = ROOT } = {}) {
 
   const summary = `app/index.html — ${kb(Buffer.byteLength(html))}; модулей ${bundle.order.length} (${bundle.order.join(', ')}); `
     + `текстов ${Object.keys(copy.t).length}, ключей в интерфейсе ${used.size}; операций в API ${api.transactions.length}; `
-    + `шрифт ${kb(font.bytes)}; ${pdf.info}; примеров выписок ${samples ? samples.length : 0}`;
+    + `шрифт ${kb(font.bytes)}; ${pdf.info}; примеров выписок ${samples ? samples.length : 0}; `
+    + `лицензии: ${licenseItems.map((x) => x.lib).join(', ')}`;
   return { html, summary, warnings };
 }
 

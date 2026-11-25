@@ -820,12 +820,12 @@ ROI_ROW = {}
 
 BA_STEP_LABELS = {
     "v1": "Версия 22.11.2026",
-    "i4": "Уточнение: импорт выписок не увеличивает кредит",
+    "import_rule": "Уточнение: импорт выписок не увеличивает кредит",
     "v24": "Сценарный канал — версия 24.11.2026 до уточнений",
 }
 BA_STEP_LABELS.update({k: name for k, name, _, _ in M.STEPS})
 BA_STEP_NUM = {k: i + 1 for i, (k, *_) in enumerate(M.STEPS)}
-BA_STEP_IDS = {"v1": "", "i4": "", "v24": ""}
+BA_STEP_IDS = {"v1": "", "import_rule": "", "v24": ""}
 BA_STEP_IDS.update({k: "Шаг %d" % n for k, n in BA_STEP_NUM.items()})
 # Последний шаг до смены базы: модель со всеми уточнениями, NPV до налога по ставке Ф8.
 BA_PRE_TAX_LAST = [k for k, *_ in M.STEPS if k not in M.BASE_CHANGE_STEPS][-1]
@@ -880,7 +880,7 @@ def write_cascade(ws, r, ba):
     header_row(ws, r, ["", "База сравнения", "NPV за 3 года, млн ₽", "", "NPV за 5 лет, млн ₽", "",
                        "Простая окупаемость, месяц"])
     r += 1
-    ws.cell(row=r, column=2, value=("До налога по ставке 22,6 %: сумма эффектов шагов 1–%d (шаг %d — смена базы — "
+    ws.cell(row=r, column=2, value=("До налога по ставке 22,6 %%: сумма эффектов шагов 1–%d (шаг %d — смена базы — "
                                     "не входит)" % (BA_STEP_NUM[BA_PRE_TAX_LAST],
                                                     BA_STEP_NUM[M.BASE_CHANGE_STEPS[0]]))).alignment = WRAP
     pr, vr = step_row[BA_PRE_TAX_LAST], step_row["v24"]
@@ -1216,11 +1216,26 @@ def write_ue(ws):
 SENS = {}
 
 
-def k_pay(which="base"):
+def k_pay(which="base", on=None):
     """Вклад R10 в NPV за 3 года (после налога) на единицу маржи Д13:
-    R10 = act_scen × Д10 × Д13 / 12 — линейно по Д13."""
-    return "(SUMPRODUCT(%s,%s)*%s/12*%s)" % (crange(which, "act_scen", 1, M.H), crange(which, "df", 1, M.H),
-                                             A("pay_bal", CALC_SCEN[which]), taxf(which))
+    R10 = act_pay × Д10 × Д13 / 12, act_pay = ячейка «вкл» до конца ячеек, затем активные × Д39.
+    on — выражение для Д39 (по умолчанию — ячейка «Допущений»): при изменении Д12, Д11 или Ф10
+    сценарий выплаты после ячеек может включиться или выключиться."""
+    sc = CALC_SCEN[which]
+    on = A("pay_on", sc) if on is None else on
+    cells = crange(which, "cells", 1, M.H)
+    df = crange(which, "df", 1, M.H)
+    act = crange(which, "act", 1, M.H)
+    return "((SUMPRODUCT(%s,%s,%s)+%s*(SUMPRODUCT(%s,%s)-SUMPRODUCT(%s,%s,%s)))*%s/12*%s)" % (
+        crange(which, "act_scen", 1, M.H), df, cells, on, act, df, act, df, cells, A("pay_bal", sc), taxf(which))
+
+
+def pay_on_at(pay_new=None, sav_rate=None, ftp_liab=None):
+    """Д39 при изменённой величине: IF(Д12 ≥ (Д11 − Ф6) / (Ф11 − Ф6), 1, 0)."""
+    pn = pay_new or A("pay_new")
+    sr = sav_rate or A("sav_rate")
+    fl = ftp_liab or A("ftp_liab")
+    return "IF(%s>=(%s-%s)/(%s-%s),1,0)" % (pn, sr, A("cur_rate"), fl, A("cur_rate"))
 
 
 def k_goal(which="base"):
@@ -1252,7 +1267,8 @@ LEVERS = [
     # (ключ, что меняем, кто решает)
     ("sav_rate_high", "Ставка накопительного счёта 13,81 % вместо 8,26 %", "казначейство банка"),
     ("ftp_no_disc", "FTP пассивов без скидки к FTP активов", "казначейство банка"),
-    ("wait_credit", "Календарь ждёт 6-го месяца жизни кредитов пилота: раскатка с месяца 14", "банк на гейте 1"),
+    ("wait_credit", "Банк откладывает раскатку календаря до 6-го месяца жизни кредитов пилота: раскатка с месяца 14",
+     "банк на гейте 1"),
     ("ramp6", "Раскатка за 6 месяцев вместо 12", "ИТ и продукт банка"),
     ("holdout20", "Постоянная контрольная группа 20 % вместо 10 %: мощность проверки удержания — {power20}",
      "банк; размер — по мощности"),
@@ -1274,16 +1290,18 @@ def write_sens(ws, tornado_order, levers_data, sens_data):
     ws["A2"] = ("Одна величина — пессимистичное или оптимистичное значение, остальные — базовые. По большинству "
                 "величин модель линейна, поэтому NPV считается точно из составляющих NPV листа «Расчёт — базовый»; "
                 "проверка модели сверяет его с полным пересчётом. По MAU приложения и ставке дисконтирования NPV не "
-                "линеен: эти строки — полный пересчёт модели (светло-жёлтый фон), границы проверки — Ч1–Ч3. Месяцы "
-                "гейта 2 (С10, С18, С20) при этом не меняются.")
+                "линеен: эти строки — полный пересчёт модели (светло-жёлтый фон), границы проверки — Ч1–Ч3. NPV за "
+                "5 лет (столбцы K, L) — полный пересчёт модели по каждой строке, справочно. Месяцы гейта 2 (С10, С18, "
+                "С20) при этом не меняются.")
     ws["A2"].alignment = WRAP
-    ws.merge_cells("A2:J2")
-    ws.row_dimensions[2].height = 44
+    ws.merge_cells("A2:L2")
+    ws.row_dimensions[2].height = 58
     ws["B4"] = "NPV за 3 года, базовый сценарий, млн ₽"
     setc(ws, "F4", "=%s/1000000" % E("profit"), FMT_MLN, font=BOLD, ref="sensitivity.base_npv_3y_mln_rub")
     npv0 = "$F$4"
     header_row(ws, 6, ["№", "Величина", "Пессимистичное", "Базовое", "Оптимистичное", "NPV при пессимистичном",
-                       "NPV при оптимистичном", "Размах", "Δ NPV: пессимистичное", "Δ NPV: оптимистичное"])
+                       "NPV при оптимистичном", "Размах", "Δ NPV: пессимистичное", "Δ NPV: оптимистичное",
+                       "NPV за 5 лет при пессимистичном", "NPV за 5 лет при оптимистичном"])
     r = 7
     first = r
     for i, key in enumerate(tornado_order):
@@ -1321,8 +1339,10 @@ def write_sens(ws, tornado_order, levers_data, sens_data):
             if key == "dchurn_scen":
                 return "=(%s+(%s/%s-1)*%s)/1000000" % (E("profit"), x, cb, E("R11"))
             if key == "pay_new":
+                # Д12 меняет и маржу Д13, и переключатель Д39 (сценарий выплаты после ячеек).
                 return "=(%s-%s+%s*(%s*(%s-%s)-(%s-%s)))/1000000" % (
-                    E("profit"), E("R10"), k_pay(), x, A("ftp_liab"), A("cur_rate"), A("sav_rate"), A("cur_rate"))
+                    E("profit"), E("R10"), k_pay(on=pay_on_at(pay_new=x)), x, A("ftp_liab"), A("cur_rate"),
+                    A("sav_rate"), A("cur_rate"))
             if key == "scoring_red":
                 return "=(%s-%s+%s*%s)/1000000" % (E("profit"), E("R14"), x, E("el_new"))
             if key == "card_uplift":
@@ -1333,10 +1353,16 @@ def write_sens(ws, tornado_order, levers_data, sens_data):
                 fc = {cp: A("fte_cost", "pess"), co: A("fte_cost", "opt")}[x]
                 return "=(%s-(%s/%s-1)*%s)/1000000" % (E("profit"), fc, A("fte_cost", "base"), E("staff"))
             if key == "sav_rate":
-                return "=(%s-(%s-%s)*(%s+%s))/1000000" % (E("profit"), x, cb, k_goal(), k_pay())
+                # Д11 меняет маржу цели (Н5), маржу Д13 и порог Д14 (переключатель Д39).
+                return "=(%s-(%s-%s)*%s-%s+%s*(%s*(%s-%s)-(%s-%s)))/1000000" % (
+                    E("profit"), x, cb, k_goal(), E("R10"), k_pay(on=pay_on_at(sav_rate=x)), A("pay_new"),
+                    A("ftp_liab"), A("cur_rate"), x, A("cur_rate"))
             if key == "ftp_liab_disc":
-                return "=(%s-(%s-%s)*(%s*%s+%s*%s))/1000000" % (E("profit"), x, cb, A("new_money"), k_goal(),
-                                                                A("pay_new"), k_pay())
+                # Ф10 меняет Ф11 = Ф2 − Ф10: маржу цели, маржу Д13 и порог Д14.
+                fl = "(%s-%s)" % (A("ftp"), x)
+                return "=(%s-(%s-%s)*%s*%s-%s+%s*(%s*(%s-%s)-(%s-%s)))/1000000" % (
+                    E("profit"), x, cb, A("new_money"), k_goal(), E("R10"), k_pay(on=pay_on_at(ftp_liab=fl)),
+                    A("pay_new"), fl, A("cur_rate"), A("sav_rate"), A("cur_rate"))
             raise KeyError(key)
         if key in M.TORNADO_VALUES:
             tj = tor_json[key]["npv_3y_mln_rub"]
@@ -1350,6 +1376,10 @@ def write_sens(ws, tornado_order, levers_data, sens_data):
         setc(ws, "H%d" % r, "=ABS(G%d-F%d)" % (r, r), FMT_MLN, ref="sensitivity.tornado.%d.swing_mln_rub" % i)
         setc(ws, "I%d" % r, "=F%d-%s" % (r, npv0), FMT_MLN)
         setc(ws, "J%d" % r, "=G%d-%s" % (r, npv0), FMT_MLN)
+        # NPV за 5 лет — полный пересчёт модели (справочно, как в тексте отчёта).
+        t5 = tor_json[key]["npv_5y_mln_rub"]
+        setc(ws, "K%d" % r, t5["pess"], FMT_MLN, ref="sensitivity.tornado.%d.npv_5y_mln_rub.pess" % i, fill=VAL_FILL)
+        setc(ws, "L%d" % r, t5["opt"], FMT_MLN, ref="sensitivity.tornado.%d.npv_5y_mln_rub.opt" % i, fill=VAL_FILL)
         r += 1
     last = r - 1
     ch = BarChart()
@@ -1362,7 +1392,7 @@ def write_sens(ws, tornado_order, levers_data, sens_data):
     ch.add_data(Reference(ws, min_col=9, max_col=10, min_row=6, max_row=last), titles_from_data=True)
     ch.set_categories(Reference(ws, min_col=2, min_row=first, max_row=last))
     ch.y_axis.title = "млн ₽"
-    ws.add_chart(ch, "L4")
+    ws.add_chart(ch, "N4")
 
     r = last + 3
     ws.cell(row=r, column=2, value="При каких значениях проект перестаёт окупаться (остальное — база)").font = H2
@@ -1394,8 +1424,10 @@ def write_sens(ws, tornado_order, levers_data, sens_data):
          "Сценарий выплаты: доля новых денег, при которой остатки окупаются сами (%s)" % _code("pay_be_new"),
          FMT_PCT, "=" + A("pay_be_new"), "=" + A("pay_new")),
         ("scenario_channel_new_money_share_npv3_zero", "Доля новых денег, при которой вклад сценарного канала за 3 года = 0",
-         FMT_PCT, "=((%s-%s)/%s+(%s-%s))/(%s-%s)" % (E("R10"), E("scen_net"), k_pay(), A("sav_rate"), A("cur_rate"),
-                                                    A("ftp_liab"), A("cur_rate")), "=" + A("pay_new")),
+         # Вклад без R10 ≥ 0 — ноль ниже порога Д14 (Д39 = 0), иначе — выше порога (Д39 = 1).
+         FMT_PCT, "=((%s-%s)/IF(%s-%s>=0,%s,%s)+(%s-%s))/(%s-%s)" % (
+             E("R10"), E("scen_net"), E("scen_net"), E("R10"), k_pay(on="0"), k_pay(on="1"), A("sav_rate"),
+             A("cur_rate"), A("ftp_liab"), A("cur_rate")), "=" + A("pay_new")),
         ("scenario_channel_payday_conversion_npv3_zero",
          "Перевод после карточки выплаты, при котором вклад сценарного канала за 3 года = 0", FMT_PCT,
          '=IF(%s<=0,"не достигается",MAX(0,%s*(1-%s/%s)))' % (E("R10"), A("pay_conv"), E("scen_net"), E("R10")),
@@ -1538,7 +1570,7 @@ def write_sens(ws, tornado_order, levers_data, sens_data):
         r += 1
     ws.column_dimensions["A"].width = 4
     ws.column_dimensions["B"].width = 60
-    for col in "CDEFGHIJK":
+    for col in "CDEFGHIJKL":
         ws.column_dimensions[col].width = 15
 
 
@@ -1918,9 +1950,10 @@ def write_pilot(ws, data):
         cell.font = BOLD
         for j in range(len(M.GRID_PCONV)):
             mc = get_column_letter(3 + j)
+            # Доля новых денег в строке включает сценарий выплаты после ячеек, если она не ниже порога Д14.
             f = "=(%s-%s+%s*($B%d*(%s-%s)-(%s-%s))*%s$%d/%s)/1000000" % (
-                cref(b, "scen_net", "E"), cref(b, "R10", "E"), k_pay(), rr_, A("ftp_liab"), A("cur_rate"),
-                A("sav_rate"), A("cur_rate"), mc, hr, A("pay_conv"))
+                cref(b, "scen_net", "E"), cref(b, "R10", "E"), k_pay(on=pay_on_at(pay_new="$B%d" % rr_)), rr_,
+                A("ftp_liab"), A("cur_rate"), A("sav_rate"), A("cur_rate"), mc, hr, A("pay_conv"))
             setc(ws, "%s%d" % (mc, rr_), f, FMT_MLN,
                  ref="sensitivity.grid_scenario_channel_npv_3y_mln_rub.values.%d.%d" % (i, j))
     r = hr + len(M.GRID_NEW) + 2
@@ -2532,6 +2565,8 @@ def build_data(res, sens_rows, be, grid3, grid5, lead, casc, hist, grid_sc, gate
             "u": (vb["conn_share"] / vb["conn_bridge"]) / g["u_dec"] - 1,
             "active_share": vb["active_share"] / g["active_share_dec"] - 1,
             "active_users_share_of_test_group": b["pilot"]["active_share_of_test_group"] / g["act_share_test_dec"] - 1,
+            "active_users_share_of_test_group_via_r1":
+                b["pilot"]["active_share_of_test_group"] / g["act_share_test_via_r1_dec"] - 1,
         },
         "low_activity": g["act_low"],
         "forward_npv_decision_low_activity_mln_rub": mln(g["fwd_dec_active_low"]),
@@ -2620,29 +2655,29 @@ def build_data(res, sens_rows, be, grid3, grid5, lead, casc, hist, grid_sc, gate
         "other": {
             "pess_gate": {"v24": mln(hist["pess"]["v24_loss_stop_gate"]),
                           "v24_same_basis": mln(hist["pess"]["v24_loss_stop_gate"]),
-                          "without": mln(hist["pess"]["loss_stop_gate_no_f20"]),
+                          "without": mln(hist["pess"]["loss_stop_gate_no_shift"]),
                           "now": scen["pess"]["pilot"]["loss_if_stopped_at_gate_mln_rub"],
                           "basis": "до налога, без дисконта в обеих версиях"},
             "leader_npv": {"v24": mln(hist["leader"]["v24_npv"]),
                            "v24_same_basis": mln(hist["leader"]["v24_npv"]) * (1 - tax),
-                           "without": mln(hist["leader"]["npv_no_f12"]),
+                           "without": mln(hist["leader"]["npv_no_cost_scaling"]),
                            "now": mln(hist["leader"]["npv"]),
                            "basis": "v24 — до налога, как в той версии; v24_same_basis, without и now — после налога"},
             "leader_npv_5y": {"v24": mln(hist["leader"]["v24_npv_5y"]),
                               "v24_same_basis": mln(hist["leader"]["v24_npv_5y"]) * (1 - tax),
-                              "without": mln(hist["leader"]["npv_5y_no_f12"]),
+                              "without": mln(hist["leader"]["npv_5y_no_cost_scaling"]),
                               "now": mln(hist["leader"]["npv_5y"]),
                               "basis": "v24 — до налога; остальное — после налога"},
-            "leader_payback": {"v24": hist["leader"]["v24_payback"], "without": hist["leader"]["payback_no_f12"],
+            "leader_payback": {"v24": hist["leader"]["v24_payback"], "without": hist["leader"]["payback_no_cost_scaling"],
                                "now": hist["leader"]["payback"]},
             "pess_npv": {"v24": mln(hist["pess"]["v24_npv"]), "v24_same_basis": mln(hist["pess"]["v24_npv"]) * (1 - tax),
-                         "without": mln(hist["pess"]["npv_no_f20"]), "now": scen["pess"]["npv_3y_mln_rub"],
+                         "without": mln(hist["pess"]["npv_no_shift"]), "now": scen["pess"]["npv_3y_mln_rub"],
                          "basis": "v24 — до налога; остальное — после налога"},
             "pess_npv_5y": {"v24": mln(hist["pess"]["v24_npv_5y"]),
                             "v24_same_basis": mln(hist["pess"]["v24_npv_5y"]) * (1 - tax),
-                            "without": mln(hist["pess"]["npv_5y_no_f20"]), "now": scen["pess"]["npv_5y_mln_rub"],
+                            "without": mln(hist["pess"]["npv_5y_no_shift"]), "now": scen["pess"]["npv_5y_mln_rub"],
                             "basis": "v24 — до налога; остальное — после налога"},
-            "pess_payback": {"v24": hist["pess"]["v24_payback"], "without": hist["pess"]["payback_no_f20"],
+            "pess_payback": {"v24": hist["pess"]["v24_payback"], "without": hist["pess"]["payback_no_shift"],
                              "now": scen["pess"]["payback_month"]},
             "cell_shows": {"v24": hist["cell"]["shows_3m"], "v24_same_basis": hist["cell"]["shows_3m"],
                            "without": None, "now": scen["base"]["pilot"]["scenario_cell"]["payday_shows"]},
@@ -2651,6 +2686,8 @@ def build_data(res, sens_rows, be, grid3, grid5, lead, casc, hist, grid_sc, gate
         },
         "scenarios_v24": {sc: {"npv_3y_mln_rub": mln(hist[sc]["v24_npv"]), "npv_5y_mln_rub": mln(hist[sc]["v24_npv_5y"]),
                                "payback_month": hist[sc]["v24_payback"]} for sc in P.SCEN},
+        # Ставка цели в версии 24.11.2026 (до шага 1): максимальная ставка по вкладам, источник — лист «Источники».
+        "previous_goal_rate": M.V24_COMMON["dep_rate"],
     }
     # Прежние ключи блока (их читали слайды прошлой версии): те же числа, что в steps.
     metric_keys = ("npv_3y_mln_rub", "npv_5y_mln_rub", "payback_month", "roi_3y", "loss_if_stopped_at_gate_mln_rub",
@@ -2664,11 +2701,11 @@ def build_data(res, sens_rows, be, grid3, grid5, lead, casc, hist, grid_sc, gate
         return {m: (None if a[m] is None or b_[m] is None else a[m] - b_[m]) for m in metric_keys}
 
     ba = data["before_after"]
-    ba.update({"v1": pick("v1"), "noscen": pick("i4"), "v24": pick("v24"), "now": pick(now["key"]),
+    ba.update({"v1": pick("v1"), "noscen": pick("import_rule"), "v24": pick("v24"), "now": pick(now["key"]),
                "now_pre_tax": pick(BA_PRE_TAX_LAST)})
-    ba.update({"delta_i4": diff(ba["noscen"], ba["v1"]), "delta_scen": diff(ba["v24"], ba["noscen"]),
+    ba.update({"delta_import_rule": diff(ba["noscen"], ba["v1"]), "delta_scen": diff(ba["v24"], ba["noscen"]),
                "delta_round": diff(ba["now_pre_tax"], ba["v24"]), "delta": diff(ba["now_pre_tax"], ba["v1"])})
-    ba["labels"] = {"v1": BA_STEP_LABELS["v1"], "noscen": BA_STEP_LABELS["i4"], "v24": BA_STEP_LABELS["v24"],
+    ba["labels"] = {"v1": BA_STEP_LABELS["v1"], "noscen": BA_STEP_LABELS["import_rule"], "v24": BA_STEP_LABELS["v24"],
                     "now": "Сейчас (MVP v3, ноябрь 2026): NPV после налога",
                     "now_pre_tax": "Сейчас в базе прошлых версий: NPV до налога по ставке 22,6 %",
                     "delta_round": "Итог уточнений к версии 24.11.2026 — до налога по ставке 22,6 % в обеих версиях",
@@ -2729,7 +2766,7 @@ def build_data(res, sens_rows, be, grid3, grid5, lead, casc, hist, grid_sc, gate
         "cost_margin_3y": lead["cost_margin"],
         "cost_margin_5y": lead["cost_margin_5y"],
         "forward_npv_decision_mln_rub": mln(lead["fwd_dec"]),
-        "npv_3y_without_cost_scaling_mln_rub": mln(hist["leader"]["npv_no_f12"]),
+        "npv_3y_without_cost_scaling_mln_rub": mln(hist["leader"]["npv_no_cost_scaling"]),
     }
     # Рычаги.
     lv = []
@@ -2836,7 +2873,10 @@ def build_data(res, sens_rows, be, grid3, grid5, lead, casc, hist, grid_sc, gate
         "client_net_benefit_rub_per_active_user_year": b["client_value_rub_per_active_user_year"]["net"],
     }
     data["slide"] = build_slide(data)
-    data["metrics_handoff"] = build_metrics_handoff(data, vb)
+    data["metrics_inputs"] = build_metrics_handoff(data, vb)
+    # Прежнее имя того же блока: на него ссылается паспорт метрик, пока ссылки не переведены на metrics_inputs.
+    data["metrics_handoff"] = data["metrics_inputs"]
+    data["meta"]["key_aliases"] = {"metrics_handoff": "metrics_inputs — тот же блок под прежним именем"}
     data["assumptions"] = []
     for p in P.P:
         data["assumptions"].append({
@@ -3074,6 +3114,7 @@ def build():
     layout_calc()
     REFS.clear()
     comp = compute()
+    sens_rows = comp[1]
     data = build_data(*comp)
 
     wb = Workbook()

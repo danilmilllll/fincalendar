@@ -806,6 +806,15 @@ def solve_linear(fn, x0, x1):
     return x0 - y0 * (x1 - x0) / (y1 - y0)
 
 
+def solve_kinked(fn, kink, below, above):
+    """Корень функции, линейной по обе стороны от излома kink (например, доля новых денег: при Д12 ≥ Д14
+    сценарий выплаты после ячеек видят все). below, above — по две точки с каждой стороны излома."""
+    r = solve_linear(fn, *below)
+    if r is not None and r < kink:
+        return r
+    return solve_linear(fn, *above)
+
+
 def solve_root(fn, x0, x1, tol=1e-9, it=60):
     """Корень нелинейной функции методом секущих (для ставки дисконтирования и MAU)."""
     y0, y1 = fn(x0), fn(x1)
@@ -881,7 +890,11 @@ def break_even(vb, scen=True):
     f1 = summarize(with_(vb, pay_conv=2 * c0))["scen"]["npv"]
     slope = (f1 - f0) / c0
     out["scen_conv"] = None if slope <= 0 else max(0.0, c0 - f0 / slope)
-    out["scen_new"] = solve_linear(lambda x: summarize(with_(vb, pay_new=x))["scen"]["npv"], 0.3, 0.7)
+    # Доля новых денег: при Д12 ≥ Д14 сценарий выплаты после ячеек видят все (Д39), поэтому вклад канала
+    # линеен по Д12 отдельно ниже и выше порога Д14.
+    kink = r["d"]["pay_be_new"]
+    out["scen_new"] = solve_kinked(lambda x: summarize(with_(vb, pay_new=x))["scen"]["npv"], kink,
+                                   (kink * 0.5, kink * 0.9), (kink + 0.05, kink + 0.15))
     out["pay_be_new"] = r["d"]["pay_be_new"]
     # Стресс: базовый сценарий без отдельных драйверов (NPV за 3 и 5 лет).
     nb = r["npv_by"]
@@ -988,22 +1001,24 @@ def _common_gate(v):
 # Шаги уточнений по порядку: (ключ, название, какие величины возвращаются к текущим, особые значения).
 # Шаг «общий гейт 2» ставит один месяц для всех продуктов — по общей когорте, как до гейта по продуктам.
 STEPS = [
-    ("f5", "Одна ставка накопительного счёта для целей и сценария выплаты", ["dep_rate"], None),
-    ("f4", "Раскатка календаря без кредита через 2 месяца после гейта 1", ["m_scale"], None),
-    ("f3", "Два гейта: кредит для всех — по объёму общей когорты, до этого — кредитная доля раскатки",
-     ["credit_share", "scen_credit_cell_only"], _common_gate),
-    ("f1", "Постоянная контрольная группа на раскатке", ["holdout"], None),
-    ("f8a", "FTP пассивов ниже FTP активов", ["ftp_liab_disc"], None),
-    ("f8b", "Стоимость капитала под кредиты", ["rw"], None),
-    ("f6", "Проценты по картам, не погашенным по плану, — не доход", ["card_int_share"], None),
-    ("f17", "Второй мобильный разработчик", ["fte_build", "fte_scale", "fte_steady"], None),
-    ("f26", "Сценарии на раскатке — по ячейкам «вкл / выкл»; сценарий выплаты на всех — только при доле новых "
-            "денег не ниже порога", ["scen_share_roll", "pay_force"], None),
-    ("f28", "Гейт 2 по каждому продукту: «мостик», рассрочка, карта из расчёта покупки", list(GATE2_KEYS), None),
-    ("f7", "Смена базы: поток после налога (× 0,75), не эффект уточнений", ["npv_after_tax"], None),
+    ("one_savings_rate", "Одна ставка накопительного счёта для целей и сценария выплаты (Ф5 = Д11)", ["dep_rate"],
+     None),
+    ("scale_after_gate1", "Раскатка календаря без кредита через 2 месяца после гейта 1 (С3)", ["m_scale"], None),
+    ("two_gates", "Два гейта: кредит для всех — по объёму общей кредитной когорты, до этого — кредитная доля "
+                  "раскатки (С6)", ["credit_share", "scen_credit_cell_only"], _common_gate),
+    ("holdout", "Постоянная контрольная группа на раскатке (С11, С12)", ["holdout"], None),
+    ("ftp_liabilities", "FTP пассивов ниже FTP активов (Ф10, Ф11)", ["ftp_liab_disc"], None),
+    ("capital_cost", "Стоимость капитала под кредиты (Ф13–Ф15)", ["rw"], None),
+    ("card_interest", "Проценты по картам, не погашенным по плану, — не доход (Д36)", ["card_int_share"], None),
+    ("second_mobile_dev", "Второй мобильный разработчик (З8–З10)", ["fte_build", "fte_scale", "fte_steady"], None),
+    ("scenario_cells", "Сценарии на раскатке — по ячейкам «вкл / выкл»; сценарий выплаты на всех — только при доле "
+                       "новых денег не ниже порога (Д37–Д39)", ["scen_share_roll", "pay_force"], None),
+    ("gate2_by_product", "Гейт 2 по каждому продукту: «мостик», рассрочка, карта из расчёта покупки (С10, С18–С20)",
+     list(GATE2_KEYS), None),
+    ("after_tax", "Смена базы: поток после налога (× 0,75), не эффект уточнений", ["npv_after_tax"], None),
 ]
 # Шаги, которые меняют базу сравнения, а не экономику: в сумму эффектов не входят.
-BASE_CHANGE_STEPS = ("f7",)
+BASE_CHANGE_STEPS = ("after_tax",)
 
 
 def v24_inputs(v, sc):
@@ -1027,7 +1042,7 @@ def cascade(v, sc="base"):
     rows = []
     if sc == "base":
         rows.append(dict(key="v1", **_point(old, scen=False, legacy=True)))
-        rows.append(dict(key="i4", **_point(old, scen=False)))
+        rows.append(dict(key="import_rule", **_point(old, scen=False)))
     rows.append(dict(key="v24", **_point(old)))
     cur = dict(old)
     for key, _, keys, extra in STEPS:
@@ -1057,24 +1072,24 @@ def history(vb, vp, vo):
                    "v24_loss_stop_gate": old["pilot"]["loss_stop_gate"],
                    "npv": new["npv"], "npv_5y": new["npv_5y"], "payback": new["payback"],
                    "loss_stop_gate": new["pilot"]["loss_stop_gate"]}
-    # F-20: пессимистичный сценарий без сдвига старта пилота (остальные правки — на месте):
+    # Пессимистичный сценарий без сдвига старта пилота (остальные уточнения — на месте):
     # пилот с месяца 5, гейт 1 — 8, раскатка по правилу пессимистичного сценария — гейт 1 + 6 = 14.
     nf20 = summarize(with_(vp, m_pilot=5))
-    out["pess"]["loss_stop_gate_no_f20"] = nf20["pilot"]["loss_stop_gate"]
+    out["pess"]["loss_stop_gate_no_shift"] = nf20["pilot"]["loss_stop_gate"]
     nf20_full = summarize(with_(vp, m_pilot=5, m_scale=5 + 3 + 6))
-    out["pess"]["npv_no_f20"] = nf20_full["npv"]
-    out["pess"]["npv_5y_no_f20"] = nf20_full["npv_5y"]
-    out["pess"]["payback_no_f20"] = nf20_full["payback"]
-    # F-12: банк-лидер в версии 24.11.2026, после правок базы без масштабирования затрат и с ним.
+    out["pess"]["npv_no_shift"] = nf20_full["npv"]
+    out["pess"]["npv_5y_no_shift"] = nf20_full["npv_5y"]
+    out["pess"]["payback_no_shift"] = nf20_full["payback"]
+    # Банк-лидер в версии 24.11.2026, после уточнений базы без масштабирования затрат и с ним.
     lo = v24_inputs(vb, "base")
     sal = vb["mau_leader"] * vb["salary_share"] * 1e6
     l24 = summarize(lo, salary_mau_override=sal)
     lnf = summarize(vb, salary_mau_override=sal)
     lnow = summarize(vb, salary_mau_override=sal, leader=True)
     out["leader"] = {"v24_npv": l24["npv"], "v24_npv_5y": l24["npv_5y"], "v24_payback": l24["payback"],
-                     "npv_no_f12": lnf["npv"], "npv_5y_no_f12": lnf["npv_5y"], "payback_no_f12": lnf["payback"],
+                     "npv_no_cost_scaling": lnf["npv"], "npv_5y_no_cost_scaling": lnf["npv_5y"], "payback_no_cost_scaling": lnf["payback"],
                      "npv": lnow["npv"], "npv_5y": lnow["npv_5y"], "payback": lnow["payback"]}
-    # F-19: объём ячейки за 3 месяца (как раньше) и за экспозицию С15.
+    # Объём ячейки за 3 месяца (как раньше) и за экспозицию С15.
     d = derive(vb)
     cell_active = d["pilot_active"] * d["scen_share"]
     shows3 = cell_active * d["payouts_pm"] * d["pay_cover"] * 3

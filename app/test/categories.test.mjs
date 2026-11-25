@@ -67,6 +67,15 @@ test('Автоматика: тип операции, MCC, категория б�
   assert.equal(categorize({ amount: 2490, type: 'refund', counterparty: 'Возврат: Аптека «Лист»' }), 'health');
 });
 
+test('Покупка и платёж по СБП — не «Переводы»: категория по названию; перевод человеку — «Переводы»', () => {
+  // слова «перевод» и «СБП» в описании покупки или платежа категорию не задают
+  assert.deepEqual(explainCategory({ amount: -350, type: 'card', counterparty: 'Оплата по QR СБП Кофейня «Ветка»' }), { id: 'cafe', source: 'text', confidence: 0.85 });
+  assert.equal(categorize({ amount: -4200, type: 'payment', counterparty: 'Перевод в ТСЖ «Наш дом»' }), 'utilities');
+  assert.equal(categorize({ amount: -350, type: 'card', counterparty: 'Оплата по QR СБП' }), 'other', 'без названия — «Другое», а не «Переводы»');
+  // у перевода категория по типу операции
+  assert.equal(categorize({ amount: -1500, type: 'transfer', counterparty: 'Перевод по СБП' }), 'transfers');
+});
+
 test('Правила клиента важнее автоматики; последняя правка — главная; правило по названию — точное совпадение', () => {
   const op = { id: 'op1', amount: -820, type: 'card', mcc: 5812, counterparty: 'Кафе «Ёлка»' };
   assert.equal(categorize(op, [{ match: { counterparty: 'кафе "елка"' }, category: 'groceries' }]), 'groceries');

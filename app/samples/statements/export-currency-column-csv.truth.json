@@ -1,0 +1,119 @@
+{
+ "file": "export-currency-column.csv",
+ "title": "CSV: одна колонка суммы и колонка «Валюта» — доллары и евро при рублёвом остатке; сумма в рублях — по разнице остатков, операция в валюте без остатка не добавляется",
+ "today": "2026-10-11",
+ "expect": {
+  "ok": true
+ },
+ "statement": {
+  "periodFrom": "2026-09-01",
+  "periodTo": "2026-09-30",
+  "accountMask": "••5307",
+  "openingBalance": 9000.0,
+  "closingBalance": 40779.6,
+  "balanceSource": "column"
+ },
+ "totals": {
+  "balanceChain": true,
+  "income": 52302.4,
+  "expense": 19362.8
+ },
+ "operations": [
+  {
+   "date": "2026-09-01",
+   "amount": 52000,
+   "type": "income",
+   "category": "income",
+   "counterparty": "ООО «Северный ветер»"
+  },
+  {
+   "date": "2026-09-02",
+   "amount": -1850.4,
+   "type": "card",
+   "category": "groceries",
+   "counterparty": "Продукты «Северный двор»"
+  },
+  {
+   "date": "2026-09-03",
+   "amount": -302.4,
+   "type": "card",
+   "category": "subscriptions",
+   "counterparty": "Онлайн-кинотеатр «Экран»"
+  },
+  {
+   "date": "2026-09-05",
+   "amount": -14300.0,
+   "type": "card",
+   "category": "entertainment",
+   "counterparty": "Гостиница «Альпийский двор»"
+  },
+  {
+   "date": "2026-09-06",
+   "amount": -320,
+   "type": "card",
+   "category": "cafe",
+   "counterparty": "Кофейня «Ветка»"
+  },
+  {
+   "date": "2026-09-09",
+   "amount": -640,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
+  },
+  {
+   "date": "2026-09-10",
+   "amount": 302.4,
+   "type": "refund",
+   "category": "subscriptions",
+   "counterparty": "Возврат: Онлайн-кинотеатр «Экран»"
+  },
+  {
+   "date": "2026-09-12",
+   "amount": -450,
+   "type": "card",
+   "category": "transport",
+   "counterparty": "Такси «Попутчик»"
+  },
+  {
+   "date": "2026-09-13",
+   "amount": -1500,
+   "type": "transfer",
+   "category": "transfers",
+   "counterparty": "Перевод физлицу"
+  }
+ ],
+ "recurring": [],
+ "redaction": {
+  "fio": 1,
+  "phone": 1,
+  "person_name": 1
+ },
+ "pii": [
+  {
+   "type": "fio",
+   "value": "Фомичёва Дарья Олеговна",
+   "tokens": [
+    "фомичев",
+    "олеговн"
+   ]
+  },
+  {
+   "type": "phone",
+   "value": "+7 905 444-12-21"
+  },
+  {
+   "type": "person_name",
+   "value": "Олег Т.",
+   "tokens": []
+  }
+ ],
+ "keep": [
+  "ООО «Северный ветер»",
+  "Онлайн-кинотеатр «Экран»",
+  "Гостиница «Альпийский двор»"
+ ],
+ "skipped": {
+  "currency": 1
+ }
+}

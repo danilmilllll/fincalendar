@@ -116,8 +116,9 @@ export function splitTransferMessage(text) {
 
 // Слова сообщения, по которым перевод получает категорию (белый список; остальной текст сообщения не используется)
 const MESSAGE_HINTS = Object.freeze([
-  [/аренд|(?:^|[^а-яё])найм|съ[её]м\S*\s+(?:квартир|комнат|жиль)/, 'аренда жилья'],
+  [/аренд|(?:^|[^а-яё])(?:найм|наем(?![а-яё]))|съ[её]м\S*\s+(?:квартир|комнат|жиль)/, 'аренда жилья'],
   [/квартплат|коммунал|(?:^|[^а-яё])жку(?![а-яё])/, 'квартплата'],
+  [/квартир|(?:^|[^а-яё])комнат/, 'аренда жилья'],
   [/обучени|учеб|репетитор|урок|заняти|(?:^|[^а-яё])курс|кружок|секци|(?:^|[^а-яё])школ|детск\S*\s+сад/, 'обучение'],
   [/(?:^|[^а-яё])долг|подар|рождени/, ''],
 ]);
@@ -190,6 +191,9 @@ const EMAIL_OBF_RE = new RegExp(String.raw`[A-Za-z0-9._%+\-]{1,64}(?:${EMAIL_AT}
   + String.raw`|\s+at\s+[A-Za-z0-9\-]{1,63}(?:\s+(?:dot|точка)\s+[A-Za-z0-9\-]{1,63}){1,4})(?![A-Za-z0-9])`, 'gi');
 const BANK_REQ_RE = /(КПП|ОГРН(?:ИП)?|БИК|ОКПО|ОКТМО|ОКВЭД|к\/с|кор\.?\s*сч[её]т|корреспондентск\S*\s+сч[её]т)\s*[:№]?\s*(?:\d[ \-]?){8,19}\d/gi;
 const LABELLED_ACCOUNT_RE = /(лицев\S*\s+сч[её]т\S*|л\/сч?\.?|р\/сч?\.?|номер\s+договора|договор\S*|дог\.|абонентск\S*\s+номер|номер\s+абонента|сч[её]т\S*)\s*(?:№|N|#)?\s*[:№]?\s*([0-9A-Za-zА-Яа-я][0-9A-Za-zА-Яа-я\-\/]{3,24})/gi;
+// длинный номер сразу после «договор №», «лицевой счёт», «счёт» — номер договора или счёта, даже если 12 цифр случайно
+// сошлись по контрольной сумме ИНН или 10 цифр начинаются с 9, как мобильный номер (абонентский номер — телефон)
+const LABELLED_CONTRACT_RE = /(лицев\S*\s+сч[её]т\S*|л\/сч?\.?|р\/сч?\.?|номер\s+договора|договор\S*|дог\.|сч[её]т\S*)\s*(?:№|N|#)?\s*[:№]?\s*(\d[\d\-\/]{9,24})(?!\d|[,.]\d)/gi;
 const INN_LABEL_RE = /ИНН(?:\s+физ\S*\s+лица)?\s*[:№N]?\s*(\d{12}|\d{10})(?!\d)/gi;
 // серия и номер: «паспорт 45 99 000123», «серия 4599 номер 000123», «серия: 4599, № 000123», «паспорт серии 4599 № 000123»
 const PASSPORT_RE = /(паспорт\S*(?:\s+(?:гражданина\s+)?(?:РФ|России|Российской Федерации))?(?:\s*[:,]?\s*сери[яи](?:\s+и\s+номер)?)?|сери[яи](?:\s+и\s+номер)?)\s*[:№]?\s*\d{2}\s?\d{2}[\s,;]*(?:(?:№|N|номер|#)[\s:]*)?\d{6}(?!\d)/gi;
@@ -205,12 +209,17 @@ const ADDRESS_FULL_RE = new RegExp(`(?:\\d{6},?\\s*)?(?:(?:г\\.|город|по
 // за ним не сумма («ул. Мира 1 200,00» не адрес). Квартира («7-15», «кв 15») — признак домашнего адреса
 const STREET_SHORT = '(?:ул\\.?|улица|пр-т|пр-кт|просп\\.?|проспект|пер\\.|переулок|ш\\.|шоссе|наб\\.|набережная|б-р|бульвар)';
 const STREET_NAME = `${SVC}[${UP}][а-яё]+(?:-[${UP}]?[а-яё]+)?`;
-const HOUSE_TAIL = '\\s*,?\\s*(?:д\\.?\\s*)?\\d{1,4}[а-яА-Я]?(?:\\s*[-/]\\s*\\d{1,4}|,?\\s*(?:кв\\.?|квартира)\\s*\\d{1,4})?(?![\\d.,]?\\d)';
+const HOUSE_TAIL = '\\s*,?\\s*(?:д\\.?\\s*)?\\d{1,4}[а-яА-Я]?(?:\\s*[-/]\\s*\\d{1,4}|,?\\s*(?:кв\\.?|квартира)\\s*\\d{1,4})?(?![\\d.,]?\\d|[ \\u00a0\\u202f]\\d{3}(?!\\d))';
 const ADDRESS_SHORT_SRC = `(?:${STREET_NAME}(?:\\s+${STREET_NAME})?\\s+${STREET_SHORT}|${STREET_SHORT}\\s*${STREET_NAME}(?:\\s+${STREET_NAME})?)${HOUSE_TAIL}`;
 // граница слева — без lookbehind: знак перед адресом входит в совпадение, адрес — группа 1
 const ADDRESS_SHORT_RE = new RegExp(`(?:^|[\\s,.;:(])(${ADDRESS_SHORT_SRC})`, 'g');
 /** Есть ли в адресе квартира: «7-15», «кв 15», «кв. 15». */
 const APARTMENT_RE = /\d\s*-\s*\d|кв\.?\s*\d|квартира/i;
+// платёж за жильё: адрес в его описании — адрес клиента, даже без квартиры («Квартплата Примерная ул. 7/15»)
+const HOUSING_BILL_RE = /(?:^|[^а-яё])(?:жку|жкх)(?![а-яё])|квартплат|коммунальн|капремонт|домофон|электроэнерг|водоснабж|теплоснаб|газоснабж|аренд\S*\s+(?:квартир|жиль)/i;
+// первое из двух слов перед «ул.» — часть адреса («Большая Садовая ул.»), если это не слово о товаре или услуге
+const ADDRESS_LEAD_RE = new RegExp(`^([${UP}][а-яё]+(?:-[${UP}]?[а-яё]+)?)\\s+(?=[${UP}])`);
+const ADDRESS_SHORT_WHOLE_RE = new RegExp(`^${ADDRESS_SHORT_SRC}$`);
 
 // Шаблоны с lookbehind ((?<!…)) создаются при первом импорте (rx), а не при загрузке модуля:
 // на движке без lookbehind приложение загружается и работает, а импорт отвечает «не поддерживается» (раздел 11 правил).
@@ -234,6 +243,10 @@ function weakNameOk(kind, value) {
 const NAME_CASE_RE = new RegExp(`^(?:[${UP}][${LO}]+(?:-[${UP}][${LO}]+)?|[${UP}]{2,}(?:-[${UP}]{2,})?)$`);
 // названия заведений с «фамильным» окончанием: «Кондитерская Анна», «Мастерская Ольга» — не фамилии
 const SHOP_WORD_RE = /^(?:кондитерск|парикмахерск|мастерск|пекарн|кофейн|булочн|магазин|аптек|салон|студи|ателье|химчистк|книжн|детск|школ|клиник|лавк|маркет|супермаркет|гипермаркет|столов|закусочн|пельменн|чебуречн|шашлычн|рюмочн|бургерн|пиццери)/i;
+
+// Слово с заглавной (или ЗАГЛАВНЫМИ) сразу после места и сразу перед ним — для имени и отчества рядом с фамилией владельца
+const NEXT_WORD_RE = new RegExp(`^(\\s+)([${UP}][${LO}]+(?:-[${UP}][${LO}]+)?|[${UP}]{2,}(?:-[${UP}]{2,})?)(?![${L}0-9.\\-])`);
+const PREV_WORD_RE = new RegExp(`(^|[^${L}0-9.\\-])([${UP}][${LO}]+(?:-[${UP}][${LO}]+)?|[${UP}]{2,}(?:-[${UP}]{2,})?)(\\s+)$`);
 
 /** Слово похоже на фамилию: с заглавной (или ЗАГЛАВНЫМИ), окончание фамилии, не служебное, не имя, не название заведения. */
 function surnameWord(w) {
@@ -481,7 +494,8 @@ export function createRedactor() {
     CATCH_ALL_RE, TRANSFER_KW_RE, NOISE6_RE, LABEL_TAIL_RE,
   } = rx();
   const counts = Object.fromEntries(PII_TYPES.map((t) => [t, 0]));
-  const id = { surnames: [], firsts: [], patronymics: [], latin: [] };
+  // firstInitial — первая буква имени владельца из шапки с инициалами («Иванова-Петрова М.С.» → «м»)
+  const id = { surnames: [], firsts: [], patronymics: [], latin: [], firstInitial: null };
   let identityRe = null;
   let lastHeaderAddress = false;
 
@@ -551,6 +565,82 @@ export function createRedactor() {
     buildIdentityRe();
   }
 
+  /** Имя рядом с фамилией владельца — его имя: совпадает с известным именем или с первым инициалом из шапки. */
+  function ownerFirstName(w) {
+    const f = foldText(w);
+    if (id.firsts.length) return id.firsts.some((st) => f.startsWith(st));
+    if (id.firstInitial) return f[0] === id.firstInitial;
+    return true;
+  }
+
+  /**
+   * Место ФИО владельца, найденное по фамилии, захватывает соседние имя из словаря и отчество (до двух слов
+   * с каждой стороны, вне кавычек): при шапке «Иванова-Петрова М.С.» описание «Мария Иванова абонемент»
+   * даёт «абонемент», а не «Мария абонемент». Соседнее имя, которое не совпадает с именем владельца
+   * (или с его первым инициалом), — другой человек с той же фамилией: место person_name, а перевод ему —
+   * перевод физлицу, а не «между своими счетами».
+   */
+  function extendOwnerSpans(raw, spans) {
+    if (!spans.some((s) => s.type === 'fio')) return;
+    const quotes = quoteRanges(raw);
+    const inQuotes = (i) => quotes.some(([a, b]) => i > a && i < b);
+    const free = (a, b) => !spans.some((x) => a < x.end && b > x.start);
+    const given = (w) => isFirstName(w) || isPatronymic(w);
+    // фамилия — только рядом с именем или отчеством: «ИП Гаврилова Юлия Глебовна» при отчестве владельца «Глебовна»
+    // удаляется целиком, а у одной фамилии владельца соседнее слово с «фамильным» окончанием не захватывается
+    const nameish = (w, anchored) => NAME_CASE_RE.test(w) && !NOT_A_NAME.test(w) && (given(w) || (anchored && surnameWord(w)));
+    for (const s of spans) {
+      if (s.type !== 'fio') continue;
+      let other = false;
+      let anchored = raw.slice(s.start, s.end).split(/\s+/).some((w) => given(w.replace(/[.,;:]+$/, '')));
+      const take = (w) => {
+        if (isFirstName(w) && !isPatronymic(w) && !ownerFirstName(w)) other = true;
+        if (given(w)) anchored = true;
+      };
+      for (let k = 0; k < 2; k++) {
+        const m = raw.slice(s.end).match(NEXT_WORD_RE);
+        if (!m || !nameish(m[2], anchored)) break;
+        const a = s.end + m[1].length;
+        const b = a + m[2].length;
+        if (inQuotes(a) || !free(a, b)) break;
+        take(m[2]);
+        s.end = b;
+      }
+      for (let k = 0; k < 2; k++) {
+        const m = raw.slice(0, s.start).match(PREV_WORD_RE);
+        if (!m || !nameish(m[2], anchored)) break;
+        const a = m.index + m[1].length;
+        const b = a + m[2].length;
+        if (inQuotes(a) || !free(a, b)) break;
+        take(m[2]);
+        s.start = a;
+      }
+      if (other) s.type = 'person_name';
+    }
+  }
+
+  /**
+   * Короткий адрес без «д.» («Примерная ул., 7-15», «ул. Мира 7 кв 15», «пр-т Мира, 12/3»). Первое из двух слов перед
+   * «ул.» остаётся в описании, если это слово о товаре или услуге: «Квартплата Примерная ул. 7/15» → «Квартплата»,
+   * «Аптека Ленинский пр-т, 12» → «Аптека» — по нему работает категория.
+   */
+  function addressShortSpans(raw, spans, isHome) {
+    ADDRESS_SHORT_RE.lastIndex = 0;
+    for (const m of raw.matchAll(ADDRESS_SHORT_RE)) {
+      let value = m[1];
+      let start = m.index + m[0].length - value.length;
+      const lead = value.match(ADDRESS_LEAD_RE);
+      const notStreet = (w) => NOT_A_NAME.test(w) || SHOP_WORD_RE.test(w) || categoryByText(w).confidence > 0;
+      if (lead && notStreet(lead[1]) && ADDRESS_SHORT_WHOLE_RE.test(value.slice(lead[0].length))) {
+        start += lead[0].length;
+        value = value.slice(lead[0].length);
+      }
+      const end = start + value.length;
+      if (spans.some((s) => start < s.end && end > s.start)) continue;
+      spans.push({ start, end, type: isHome(value) ? 'address' : 'noise', repl: ' ' });
+    }
+  }
+
   /** Места из готового списка [{ start, end }]; пересечения с уже найденным пропускаются (раньше найденное главнее). */
   function addSpans(spans, list, type) {
     for (const { start, end } of list) {
@@ -608,6 +698,7 @@ export function createRedactor() {
     collect(raw, SNILS_RE, 'snils', spans);
     collect(raw, INN_LABEL_RE, 'inn', spans, { test: (v, m) => m[1].length === 12 });
     collect(raw, INN_LABEL_RE, 'noise', spans);
+    collect(raw, LABELLED_CONTRACT_RE, 'account', spans, { group: 2, test: (v) => /\d{10,}/.test(v) });
     collect(raw, INN12_RE, 'inn', spans, { test: (v) => inn12Ok(v) });
     collect(raw, PASSPORT_RE, 'passport', spans);
     if (header) collect(raw, PASSPORT_BARE_RE, 'passport', spans);
@@ -619,15 +710,15 @@ export function createRedactor() {
     collect(raw, PHONE_9_RE, 'phone', spans);
     collect(raw, BIRTH_RE, 'birth_date', spans);
     collect(raw, BIRTH_YEAR_RE, 'birth_date', spans);
-    // в описании покупки адрес магазина — шум (удаляем без счёта); с квартирой («кв. 15», «7-15») — адрес клиента
-    const homeAddress = (v) => header || APARTMENT_RE.test(v);
+    // в описании покупки адрес магазина — шум (удаляем без счёта); с квартирой («кв. 15», «7-15») и в платеже
+    // за жильё — адрес клиента
+    const homeAddress = (v) => header || APARTMENT_RE.test(v) || HOUSING_BILL_RE.test(raw);
     collect(raw, ADDRESS_FULL_RE, 'address', spans, { test: homeAddress });
     collect(raw, ADDRESS_FULL_RE, 'noise', spans);
-    collect(raw, ADDRESS_SHORT_RE, 'address', spans, { group: 1, test: homeAddress });
-    collect(raw, ADDRESS_SHORT_RE, 'noise', spans, { group: 1 });
+    addressShortSpans(raw, spans, homeAddress);
     collect(raw, POSTCODE_CITY_RE, header ? 'address' : 'noise', spans);
     if (header && lastHeaderAddress && ADDRESS_CONT_RE.test(raw) && !spans.some((s) => s.type === 'address')) spans.push({ start: 0, end: raw.length, type: 'address', repl: ' ' });
-    if (identityRe) collect(raw, identityRe, 'fio', spans);
+    if (identityRe) { collect(raw, identityRe, 'fio', spans); extendOwnerSpans(raw, spans); }
     addSpans(spans, ipNameSpans(raw, IP_START_RE), 'person_name');
     // «Оплата П.И. КУЗНЕЦОВ»: «Оплата П.И.» — не «Фамилия И.О.» (слово операции), имя — «П.И. КУЗНЕЦОВ».
     // «Иванов И.И. Петров»: обе формы пересекаются, второе слово тоже похоже на фамилию — удаляем объединение;
@@ -714,7 +805,13 @@ export function createRedactor() {
       const m = text.match(LABEL);
       if (!m) continue;
       const nm = cleanText(m[m.length - 1]).match(NAME_AT_START);
-      if (nm) { addIdentity(nm[1].replace(/([А-ЯЁ])\.\s?/g, '')); learned = true; }
+      if (nm) {
+        // первый инициал — буква имени владельца: по ней имя рядом с фамилией в описаниях отличается от имени родственника
+        const ini = nm[1].match(/(?:^|\s)([А-ЯЁ])\./);
+        if (ini && !id.firstInitial && !id.firsts.length) id.firstInitial = foldText(ini[1]);
+        addIdentity(nm[1].replace(/([А-ЯЁ])\.\s?/g, ''));
+        learned = true;
+      }
     }
     if (!learned) {
       // подписи нет — ищем ФИО общими шаблонами в первых строках (формы 1–3 раздела 5.3: с отчеством, в обоих порядках)

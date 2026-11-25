@@ -60,7 +60,8 @@ JS_DEMO_CHECKS = r"""
       const r = el.getBoundingClientRect();
       if (r.width < 40 || r.height < 40) out.small_targets.push(desc(el) + ` ${Math.round(r.width)}×${Math.round(r.height)}`);
     }
-    if (ownText(el) && el.scrollWidth > el.clientWidth + 1 && /hidden|clip/.test(cs.overflowX) && cs.textOverflow !== 'ellipsis')
+    // .vh — текст только для экранного диктора: он намеренно сжат до 1 px, это не обрезанный текст (как в app_flows.py)
+    if (ownText(el) && !el.closest('.vh') && el.scrollWidth > el.clientWidth + 1 && /hidden|clip/.test(cs.overflowX) && cs.textOverflow !== 'ellipsis')
       out.clipped.push(desc(el) + ` ${el.scrollWidth}>${el.clientWidth}`);
   }
   for (const k of ['small_text', 'small_targets', 'clipped']) out[k] = [...new Set(out[k])].slice(0, 60);

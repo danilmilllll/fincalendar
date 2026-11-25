@@ -6,7 +6,8 @@
 // файлом выписки с Финкалендарём, оболочка вызывает window.FinApp.onSharedFile({ id, name, mime, size });
 // веб-часть один раз забирает байты по адресу оболочки /__shared__/<id>, после чего оболочка удаляет файл.
 // На ПК и в браузере FinNative нет: функции сообщают об этом, интерфейс показывает инструкцию,
-// загрузку файла и «Попробовать на примере».
+// загрузку файла и «Попробовать на примере». Здесь же — где открыта страница (platform, isLocalPage) и какие
+// параметры адреса действуют (launchParams): проверочные — только с диска и с локального адреса.
 //
 // Правила модуля: без побочных эффектов при загрузке (мост ставит installBridge()), без хранения файлов
 // и их имён, без журналирования содержимого. Окружение (window, fetch) передаётся параметрами —
@@ -56,6 +57,37 @@ export function platform(win = globalThis) {
     if (win.matchMedia && win.matchMedia('(display-mode: standalone)').matches) return 'pwa';
   } catch (e) { /* matchMedia недоступен — обычная вкладка */ }
   return 'web';
+}
+
+/** Адреса этого компьютера: на них работают сценарии проверки, CI и «npm start». */
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Страница открыта с диска (file:) или с локального адреса этого компьютера. */
+export function isLocalPage(loc = globalThis.location) {
+  if (!loc) return false;
+  if (loc.protocol === 'file:') return true;
+  return (loc.protocol === 'http:' || loc.protocol === 'https:') && LOCAL_HOSTS.has(String(loc.hostname || '').toLowerCase());
+}
+
+/**
+ * Параметры адреса. Проверочные — ?today=ГГГГ-ММ-ДД, ?api=fail, ?debug=1, ?offers=v1 — действуют только на странице
+ * с диска или с локального адреса (isLocalPage), где их используют сценарии проверки и CI; в Android-оболочке
+ * (https://appassets.androidplatform.net) и на любом другом адресе они не действуют. ?hints=0 — сессия
+ * юзабилити-теста: только скрывает подсказки и данных не меняет, поэтому действует везде.
+ */
+export function launchParams(loc = globalThis.location) {
+  let q;
+  try { q = new URLSearchParams(loc && typeof loc.search === 'string' ? loc.search : ''); } catch (e) { q = new URLSearchParams(''); }
+  const local = isLocalPage(loc);
+  const today = local ? q.get('today') : null;
+  return Object.freeze({
+    local,
+    today: today && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : null,
+    failApi: local && q.get('api') === 'fail',
+    debug: local && q.get('debug') === '1',
+    offersV1: local && q.get('offers') === 'v1',
+    noHints: q.get('hints') === '0',
+  });
 }
 
 /** Версия приложения из оболочки или null вне Android. */

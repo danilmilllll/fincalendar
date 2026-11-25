@@ -1,9 +1,9 @@
 # Непрерывная проверка Финкалендаря — на каждый push и pull request; отложенные выписки — ещё и раз в сутки.
 #
 #   web       синтаксис, тесты (npm test), сборка app/index.html и сверка с закоммиченным файлом, офлайн-режим
-#             (npm run check: политика CSP и ни одного внешнего адреса), разбор синтетических выписок против эталонов
-#             с поиском утечек персональных данных. Node 18, 20, 22 и 24 на Linux, 18 и 24 на Windows — те же команды,
-#             что в README для установки на ПК.
+#             (npm run check: политика CSP и ни одного внешнего адреса), разбор синтетических выписок против эталонов —
+#             каждая операция, регулярные, отчёт «Что мы удалили» и поиск утечек персональных данных (строгая сверка
+#             EVAL_GATE). Node 18, 20, 22 и 24 на Linux, 18 и 24 на Windows — те же команды, что в README для установки на ПК.
 #   browser   приложение в Google Chrome без сети: с диска (file://) и через локальный сервер (tools/serve.mjs, как
 #             npm start) — ни одного внешнего запроса и ни одной ошибки в консоли, сервер не отдаёт файлы вне app/ и
 #             отклоняет чужой Host; сценарии интерфейса (qa/tools/app_flows.py): импорт выписок, ошибки и пароль,
@@ -19,7 +19,10 @@
 #
 # Те же шаги на своём компьютере — npm run ci:local (tools/ci/local.mjs). Android-приложение (APK) собирает отдельный
 # конвейер android.yml. Действия GitHub закреплены полными хешами коммитов (версия — в комментарии), обновляет их
-# Dependabot (.github/dependabot.yml).
+# Dependabot (.github/dependabot.yml); пакеты Python ставятся с точными версиями.
+#
+# Текстовые файлы хранятся в репозитории так, как задаёт .gitattributes (LF). После изменения правил .gitattributes —
+# git add --renormalize . и отдельный коммит, иначе задание eol упадёт на первом шаге.
 name: CI
 
 on:
@@ -39,6 +42,32 @@ concurrency:
 defaults:
   run:
     shell: bash
+
+env:
+  # Строгая сверка разбора выписок с эталонами: node -e "$EVAL_GATE" <вывод statement-cli.mjs --eval>. Провал — любое
+  # расхождение: операция не найдена или лишняя, знак, тип, категория, контрагент, итоги, остатки, регулярные, названия
+  # организаций, отчёт «Что мы удалили», ожидаемая ошибка, утечка персональных данных. Выводятся файлы с расхождениями
+  # и сводка метрик.
+  EVAL_GATE: |
+    const fs = require('fs');
+    const { summary: s, files } = JSON.parse(fs.readFileSync(process.argv[process.argv.length - 1], 'utf8'));
+    const whole = (v) => { const [a, b] = String(v).split('/').map(Number); return a === b; };
+    let bad = 0;
+    for (const f of files) {
+      const issues = [...(f.errors || []), ...(f.misses || []), ...(f.extraOps || []).map((x) => `лишняя операция ${x}`),
+        ...(f.piiLeaks || []).map((l) => `утечка ПДн: ${l.type}`)];
+      const what = f.expectedOk ? `${f.matched}/${f.truthOps} операций` : `ошибка ${f.errorCode}`;
+      if (issues.length) { bad += 1; console.log(`✗ ${f.file} — ${what}: ${issues.slice(0, 12).join('; ')}`); }
+    }
+    console.log(JSON.stringify(s, null, 2));
+    const exact = [s.typeAccuracy, s.categoryAccuracy, s.counterpartyAccuracy].every((v) => v === null || v === 1);
+    const ok = !bad && s.recall === 1 && s.precision === 1 && s.wrongSign === 0 && exact && s.piiLeaks === 0
+      && s.recurringExtra === 0 && whole(s.recurring) && whole(s.negativesCorrect) && whole(s.filesWithoutErrors) && whole(s.namesKept);
+    if (!ok) {
+      console.log(`::error::Разбор расходится с эталонами: файлов с расхождениями ${bad} из ${s.files}, утечек ПДн ${s.piiLeaks}`);
+      process.exit(1);
+    }
+    console.log(`Разбор совпал с эталонами — проверок: ${s.files}, операций: ${s.matched} из ${s.operations}, утечек ПДн: 0`);
 
 jobs:
   web:
@@ -103,8 +132,10 @@ jobs:
       - name: Офлайн-режим — CSP и ни одного внешнего адреса (npm run check)
         run: npm run check
 
-      - name: Разбор выписок — эталоны, направление, суммы, категории, регулярные, ни одной утечки ПДн
-        run: node tools/statement-cli.mjs --eval --summary
+      - name: Разбор выписок — каждая операция против эталона, регулярные, отчёт об удалении, ни одной утечки ПДн
+        run: |
+          node tools/statement-cli.mjs --eval > "$RUNNER_TEMP/eval.json" || true
+          node -e "$EVAL_GATE" "$RUNNER_TEMP/eval.json"
 
   browser:
     name: Chrome без сети и сценарии интерфейса
@@ -160,7 +191,7 @@ jobs:
           python-version: '3.12'
 
       - name: Валидатор OpenAPI
-        run: python -m pip install --disable-pip-version-check --no-input openapi-spec-validator==0.9.0 "PyYAML>=6,<7"
+        run: python -m pip install --disable-pip-version-check --no-input openapi-spec-validator==0.9.0 PyYAML==6.0.4
 
       - name: docs/tech/openapi.yaml — валидный OpenAPI 3.0; примеры и data/mock-bank-api.json соответствуют схемам
         run: python -X utf8 tools/ci/check_contract.py
@@ -257,23 +288,28 @@ jobs:
       - name: Генератор выписок — PyMuPDF и шрифты DejaVu из matplotlib
         run: python -m pip install --disable-pip-version-check --no-input pymupdf==1.28.2 matplotlib==3.11.2
 
+      # Каждый набор — строгая сверка EVAL_GATE: файлы с расхождениями и сводка; шаг проверяет все наборы и падает в конце.
       - name: Отложенные наборы seed 2026–2032 — те же, по которым посчитаны метрики разбора
         run: |
           set -euo pipefail
+          failed=0
           for seed in 2026 2027 2028 2029 2030 2031 2032; do
             count=40
             if [ "$seed" = 2026 ]; then count=24; fi
             dir="$RUNNER_TEMP/holdout-$seed"
             python -X utf8 tools/fixtures/make_holdout.py --out "$dir" --seed "$seed" --count "$count" > /dev/null
             echo "seed $seed, файлов $count:"
-            node tools/statement-cli.mjs --eval "$dir" --summary | tail -n 22
+            node tools/statement-cli.mjs --eval "$dir" > "$dir.json" || true
+            node -e "$EVAL_GATE" "$dir.json" || failed=1
           done
+          exit "$failed"
 
       - name: Проба устойчивости к способу записи PDF — основной набор
         run: |
           set -euo pipefail
-          python -X utf8 tools/fixtures/make_glyph_probe.py app/samples/statements "$RUNNER_TEMP/probe"
-          node tools/statement-cli.mjs --eval "$RUNNER_TEMP/probe" --summary | tail -n 22
+          python -X utf8 tools/fixtures/make_glyph_probe.py app/samples/statements "$RUNNER_TEMP/probe" --seed 2030 > /dev/null
+          node tools/statement-cli.mjs --eval "$RUNNER_TEMP/probe" > "$RUNNER_TEMP/probe.json" || true
+          node -e "$EVAL_GATE" "$RUNNER_TEMP/probe.json"
 
       - name: Новый отложенный набор, seed — сегодняшняя дата (сигнал, не блокирует)
         continue-on-error: true
@@ -282,7 +318,8 @@ jobs:
           seed="$(date -u +%Y%m%d)"
           python -X utf8 tools/fixtures/make_holdout.py --out "$RUNNER_TEMP/holdout-new" --seed "$seed" --count 40 > /dev/null
           echo "seed $seed (повторить: make_holdout.py --seed $seed --count 40):"
-          if ! node tools/statement-cli.mjs --eval "$RUNNER_TEMP/holdout-new" --summary | tail -n 22; then
+          node tools/statement-cli.mjs --eval "$RUNNER_TEMP/holdout-new" > "$RUNNER_TEMP/holdout-new.json" || true
+          if ! node -e "$EVAL_GATE" "$RUNNER_TEMP/holdout-new.json"; then
             echo "::warning::Новый отложенный набор seed $seed разобран с расхождениями — разобрать и добавить случай в тесты"
             exit 1
           fi

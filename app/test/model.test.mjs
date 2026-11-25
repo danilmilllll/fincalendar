@@ -115,16 +115,17 @@ check('Первый разрыв найден: 1 ноября, −2 088 ₽; с�
 });
 
 // 8
-check('Стоимость лимита = лимит × 0,29 × дни / 365; лимит — дефицит вверх до 1 000 ₽ (13 000 ₽, 9 дней, ≈ 93 ₽)', () => {
+check('Стоимость лимита = лимит × 0,31 × дни / 365; лимит — дефицит вверх до 1 000 ₽ (13 000 ₽, 9 дней, ≈ 100 ₽)', () => {
   const lim = o0.byId['limit:2026-11-01'];
   assert.equal(lim.kind, 'credit');
   assert.equal(lim.limit, 13000);
   assert.equal(lim.limit % 1000, 0);
   assert.ok(lim.limit >= 12887 && lim.limit - 12887 < 1000);
   assert.equal(lim.days, 9);
-  assert.equal(lim.cost, Math.ceil((13000 * 0.29 * 9) / 365)); // 92,96 → 93
-  assert.equal(lim.cost, 93);
-  assert.equal(M.limitCost(15000, 0.29, 5), 60);
+  assert.equal(lim.rate, 0.31, 'ставка лимита в демо — 31 % годовых, как в финансовой модели (Ф3)');
+  assert.equal(lim.cost, Math.ceil((13000 * 0.31 * 9) / 365)); // 99,37 → 100
+  assert.equal(lim.cost, 100);
+  assert.equal(M.limitCost(15000, 0.31, 5), 64);
 });
 
 // 9
@@ -147,26 +148,27 @@ check('Принятие лимита убирает минус до выплат
   for (const d of fc1.days.filter((x) => x.date >= '2026-11-01' && x.date < '2026-11-10')) assert.ok(d.balance >= 0, `${d.date}: ${d.balance}`);
   assert.equal(M.balanceOn(fc1, '2026-11-09'), -12887 + 13000);
   const out = fc1.days[fc1.index['2026-11-10']].events.find((e) => e.src === 'limit_out');
-  assert.equal(out.amount, -(13000 + 93));
-  assert.equal(M.balanceOn(fc1, '2026-11-10'), M.balanceOn(o0.fc, '2026-11-10') - 93, 'после выплаты разница — только стоимость');
+  assert.equal(out.amount, -(13000 + 100));
+  assert.equal(M.balanceOn(fc1, '2026-11-10'), M.balanceOn(o0.fc, '2026-11-10') - 100, 'после выплаты разница — только стоимость');
   assert.ok(!M.findNeeds(s1, fc1).some((n) => n.id === 'gap:2026-11-01'), 'потребность решена');
 });
 
 // 11
-check('Рассрочка 3/6/12 месяцев: платёж и переплата — аннуитет по 29 % / 12 (A-4), первый платёж через месяц', () => {
+check('Рассрочка 3/6/12 месяцев: платёж и переплата — аннуитет по 31 % / 12 (A-4), первый платёж через месяц', () => {
   const inst = o0.byId['installment:2026-12-10'];
   assert.equal(inst.kind, 'credit');
   assert.deepEqual(inst.options, [3, 6, 12]);
   assert.equal(inst.months, 6, 'по умолчанию — средний срок');
-  near(M.annuity(120000, 0.29, 3), 41948.7, 0.05, '3 мес., точно');
-  near(M.annuity(120000, 0.29, 6), 21725.3, 0.05, '6 мес., точно');
-  near(M.annuity(120000, 0.29, 12), 11639.5, 0.05, '12 мес., точно');
-  assert.equal(inst.terms[3].monthly, 41949);
-  assert.equal(inst.terms[3].overpay, 5847);
-  assert.equal(inst.terms[6].monthly, 21725);
-  assert.equal(inst.terms[6].overpay, 10350);
-  near(inst.terms[12].monthly, 11640, 1, '12 мес. (граница округления)');
-  near(inst.terms[12].overpay, 19680, 12, '12 мес., переплата');
+  assert.equal(inst.rate, 0.31, 'ставка рассрочки — ставка лимита, 31 % (условно)');
+  near(M.annuity(120000, 0.31, 3), 42084.2, 0.05, '3 мес., точно');
+  near(M.annuity(120000, 0.31, 6), 21846.8, 0.05, '6 мес., точно');
+  near(M.annuity(120000, 0.31, 12), 11757.6, 0.05, '12 мес., точно');
+  assert.equal(inst.terms[3].monthly, 42084);
+  assert.equal(inst.terms[3].overpay, 6252);
+  assert.equal(inst.terms[6].monthly, 21847);
+  assert.equal(inst.terms[6].overpay, 11082);
+  near(inst.terms[12].monthly, 11758, 1, '12 мес.');
+  near(inst.terms[12].overpay, 21096, 12, '12 мес., переплата');
   assert.equal(inst.terms[6].first_date, '2027-01-10');
   assert.equal(inst.terms[6].last_date, '2027-06-10');
   const s1 = M.acceptOffer(s0, inst, { months: 12 });
@@ -226,12 +228,12 @@ check('Отпускные 17 декабря → только партнёрск�
 });
 
 // 15
-check('Копилка на обучение: полная (3 выплаты по 40 000 ₽, доход ≈ 1 427 ₽) уводит в минус — предлагается выполнимая по 600 ₽ (U-1); минус из-за копилки — без кредита', () => {
+check('Копилка на обучение: полная (3 выплаты по 40 000 ₽, доход ≈ 842 ₽) уводит в минус — предлагается выполнимая по 600 ₽ (U-1); минус из-за копилки — без кредита', () => {
   const sav = o0.byId['savings:2026-12-10'];
   assert.deepEqual(sav.dates, ['2026-10-23', '2026-11-10', '2026-11-25']);
   const full = fullSavings(sav);
   assert.equal(full.per, 40000);
-  assert.equal(full.interest, 1427);
+  assert.equal(full.interest, 842, 'ставка накопительного счёта — 8,26 % годовых');
   assert.deepEqual(M.savingsEffect(s0, full, o0.fc).effect, { ok: false, date: '2026-10-26' }, 'полная копилка добавляет минус 26 октября');
   // в «Предложениях» — наибольший взнос шагом 100 ₽, при котором новых дней с минусом нет; накопится меньше суммы платежа
   assert.equal(sav.partial, true);
@@ -333,7 +335,7 @@ check('Бесплатные варианты разрыва: перенос ар
 });
 
 // 19
-check('Лимит трат не закрывает чужой разрыв: у разрывов 20 и 26 декабря окно — после предыдущего минуса; без бесплатного варианта нет и лимита (C-17, C-36)', () => {
+check('Лимит трат не закрывает чужой разрыв: у разрывов 20 и 26 декабря окно — после предыдущего минуса; без бесплатного варианта нет и лимита (C-17, C-36); зарплата 10 января — 30 декабря', () => {
   const first = o0.needs.find((n) => n.id === 'gap:2026-11-01');
   assert.equal(M.cutWindowStart(s0, o0.fc, first), '2026-10-12', 'первый разрыв: окно с завтрашнего дня');
   assert.equal(o0.byId['cut:2026-11-01'].fromTomorrow, true);
@@ -346,10 +348,16 @@ check('Лимит трат не закрывает чужой разрыв: у �
   assert.equal(dec20.noFree, true);
   assert.deepEqual(o0.groups.find((g) => g.id === 'gap:2026-12-20').offers, [], 'ни бесплатных вариантов, ни лимита');
   assert.ok(!o0.byId['limit:2026-12-20'], 'лимита 15 000 ₽ без бесплатной альтернативы нет');
+  // зарплата 10 января 2027: 1–8 января — праздники (ст. 112 ТК РФ), 9–10 — выходные, 31 декабря 2026 — нерабочий день
+  // по календарю 2026, поэтому выплата — накануне, 30 декабря (ст. 136 ТК РФ); разрыв 26 декабря кончается 29-го
   const dec26 = o0.needs.find((n) => n.id === 'gap:2026-12-26');
+  assert.deepEqual([dec26.end, dec26.payday, dec26.payout, dec26.deficit], ['2026-12-29', '2026-12-30', 'salary', 7712]);
   assert.equal(dec26.cutInfo.from, '2026-12-25', 'после минуса 20–24 декабря — с аванса 25 декабря');
-  assert.equal(dec26.cutInfo.until, '2026-12-31', 'выплаты в горизонте нет — до 31 декабря (C-26)');
-  assert.equal(dec26.noFree, true);
+  assert.equal(dec26.cutInfo.until, '2026-12-29', 'до зарплаты 30 декабря');
+  assert.equal(dec26.cutInfo.available, false, 'даже при 300 ₽ в день минус остаётся');
+  assert.equal(dec26.noFree, false, 'бесплатный вариант — перенести аренду на 30 декабря');
+  assert.deepEqual(o0.groups.find((g) => g.id === 'gap:2026-12-26').offers.map((x) => x.type), ['limit', 'move']);
+  assert.equal(o0.byId['move:2026-12-26'].to, '2026-12-30');
   // кредит по-прежнему всегда рядом с бесплатной альтернативой
   for (const g of o0.groups) if (g.offers.some((x) => x.kind === 'credit')) assert.ok(g.offers.some((x) => x.kind === 'advice' || x.kind === 'savings'), g.id);
 });
@@ -372,16 +380,16 @@ check('Копилка — честно: «минуса не будет» тол�
 });
 
 // 21
-check('После «Откладывать по 500 ₽»: эффект копилки пересчитан (минус с 1 ноября — и без неё), лимит — без взноса в копилку: 13 000 ₽, ≈ 93 ₽ (C-39, C-40)', () => {
+check('После «Откладывать по 500 ₽»: эффект копилки пересчитан (минус с 1 ноября — и без неё), лимит — без взноса в копилку: 13 000 ₽, ≈ 100 ₽ (C-39, C-40)', () => {
   const s1 = M.acceptOffer(s0, fullSavings(o0.byId['savings:2026-12-10']));
   const red = Object.values(M.offers(s1).byId).find((x) => x.type === 'savings_reduce');
   const s2 = M.acceptOffer(s1, red);
   const p = s2.products.find((x) => x.type === 'savings');
   assert.equal(p.per, 500);
-  assert.equal(p.interest, 18, 'доход 500 × 0,14 × (48 + 30 + 15) / 365 ≈ 18 ₽');
+  assert.equal(p.interest, 11, 'доход 500 × 0,0826 × (48 + 30 + 15) / 365 ≈ 11 ₽');
   // снимок на 40 000 ₽ (минус 26 октября, минимум −118 022 ₽) больше не действует
   assert.deepEqual(p.effect, { ok: true, left: '2026-11-01' }, 'новых дней с минусом нет, минус 1 ноября есть и без копилки');
-  assert.equal(p.minAfter, -63456);
+  assert.equal(p.minAfter, -63463);
   assert.equal(M.balanceOn(M.forecast(s2), '2026-10-26'), 8912, '26 октября остаток в плюсе');
   const o2 = M.offers(s2);
   assert.deepEqual(o2.byId['savings:2026-12-10'].effect, { ok: true, left: '2026-11-01' }, 'в «Предложениях» — тот же эффект');
@@ -392,7 +400,7 @@ check('После «Откладывать по 500 ₽»: эффект копи
   assert.equal(gap.spendDeficit, 12887);
   const lim = o2.byId['limit:2026-11-01'];
   assert.equal(lim.limit, 13000);
-  assert.equal(lim.cost, 93);
+  assert.equal(lim.cost, 100);
   assert.equal(lim.partial, true);
   assert.equal(lim.partialWhy, 'savings');
   assert.equal(lim.minAfter, -387, '−13 387 + 13 000');

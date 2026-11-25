@@ -19,12 +19,16 @@
         android:usesCleartextTraffic="false"
         tools:targetApi="31">
 
-        <!-- Единственный компонент, доступный другим приложениям: запуск с рабочего стола и приём выписки -->
+        <!-- Единственный компонент, доступный другим приложениям: запуск с рабочего стола и приём выписки.
+             taskAffinity="" — у экрана нет привязки к задаче по имени пакета: чужое приложение с той же привязкой
+             не встроит свой экран в задачу Финкалендаря (подмена задачи, StrandHogg; docs/security/android-security.md, D-8).
+             Повторный запуск и «Поделиться» находят задачу по самому экрану (singleTask) и приходят в onNewIntent. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:launchMode="singleTask"
+            android:taskAffinity=""
             android:windowSoftInputMode="adjustResize">
 
             <intent-filter>

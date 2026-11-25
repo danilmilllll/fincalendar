@@ -60,9 +60,24 @@ test('отказ рядом с кредитом — «Пока не решать
   }
 });
 
-test('строки защиты данных (data-protection.md, 9.3–9.5) перенесены в copy.md дословно', () => {
+test('стоп-лист copy.md (раздел 16) — ни в одном тексте; рядом с кредитом и скорингом нет «точнее» и «выгоднее»', () => {
+  const fold = (s) => norm(s).toLowerCase().replace(/ё/g, 'е');
+  const word = (w) => (w === '!' ? /!/ : new RegExp(`(?:^|[^а-яa-z0-9])${fold(w)}`));
+  const stop = ['выгодно', 'выгоднее всего', 'лучшее предложение', 'успейте', 'только сегодня', 'спешите', 'не упустите', 'уникальн',
+    'эксклюзивн', 'специально для вас', 'мгновенно', 'всего за', 'гарантир', 'одобрено', 'одобрим', 'деньги до зарплаты', 'легко и быстро', '!',
+    'кассовый разрыв', 'дефицит', 'транзакц', 'баланс'];
+  for (const [key, text] of Object.entries(COPY)) for (const w of stop) assert.doesNotMatch(fold(text), word(w), `${key}: «${w}»`);
+  // рядом с кредитом «точнее» и «выгоднее» — обещание выгоды, которого модель не подтверждает (эффект скоринга в базе — 0)
+  const near = Object.keys(COPY).filter((k) => /^(?:score\.|offer\.(?:limit|inst)\.|month\.gap\.limit|month\.big\.inst|why\.limit|scenario\.(?:credit|card|inst)\.|scn\.terms\.)/.test(k));
+  assert.ok(near.length >= 100, `текстов рядом с кредитом: ${near.length}`);
+  for (const key of near) for (const w of ['точнее', 'выгоднее', 'выгодн']) assert.doesNotMatch(fold(COPY[key]), word(w), `${key}: «${w}»`);
+  assert.equal(COPY['score.caption_client'], 'Банк может учитывать эти признаки, когда вы подаёте заявку на кредит. Решение по кредиту банк принимает отдельно.');
+  assert.equal(COPY['score.caption_panel'], 'Банк может учитывать эти признаки, когда клиент подаёт заявку на кредит. Решение по кредиту банк принимает отдельно.');
+});
+
+test('тексты для клиента (data-protection.md, раздел 9: 9.1–9.6) перенесены в copy.md дословно', () => {
   const dp = readText('../../docs/analytics/data-protection.md');
-  const part = dp.slice(dp.indexOf('### 9.3.'), dp.indexOf('\n## 10.'));
+  const part = dp.slice(dp.indexOf('\n## 9.'), dp.indexOf('\n## 10.'));
   const rows = [];
   for (const line of part.split('\n')) {
     if (!line.startsWith('|')) continue;
@@ -70,12 +85,45 @@ test('строки защиты данных (data-protection.md, 9.3–9.5) п�
     const key = cells.map((c) => (c.match(/^`([a-z0-9_]+\.[a-z0-9_.]+)`$/) || [])[1]).filter(Boolean).pop();
     if (key) rows.push([key, cells[cells.length - 1]]);
   }
-  assert.ok(rows.length >= 100, `строк в 9.3–9.5: ${rows.length}`);
-  // scenario.credit.none.na: в тексте защиты данных — «сейчас», рядом с кредитом оно запрещено (СЦ-37); в copy.md — «пока»
-  const differs = rows.filter(([key, text]) => key !== 'scenario.credit.none.na' && norm(COPY[key] ?? '') !== norm(text));
+  // согласие на импорт (9.1), «Что мы удалили» и подписи типов (9.2), «Мои данные» (9.3), согласие на предложения (9.4),
+  // сценарии (9.5), учёт выписок в предложениях (9.6)
+  assert.ok(rows.length >= 170, `строк в разделе 9: ${rows.length}`);
+  for (const key of ['import.consent.legal', 'import.report.removed.title', 'import.removed.fio', 'mydata.where.text_bank', 'consent.offers.text', 'scenario.card.wait', 'offer.limit.bank_only']) {
+    assert.ok(rows.some(([k]) => k === key), `в разделе 9 нет ${key}`);
+  }
+  const differs = rows.filter(([key, text]) => norm(COPY[key] ?? '') !== norm(text));
   assert.deepEqual(differs.map(([key]) => key), []);
   assert.equal(norm(COPY['scenario.credit.none.na']), 'этот продукт пока недоступен в расчёте');
   assert.equal(norm(COPY['mydata.delete.all.confirm_text']), 'Удалим выписки, ваши правки и планы, согласия и настройки. Данные банка останутся в банке.');
+});
+
+test('P-10: каждое событие таблицы журнала (data-protection.md, §3) пишет интерфейс или модуль сценариев', () => {
+  const dp = readText('../../docs/analytics/data-protection.md');
+  const i = dp.indexOf('**Журнал событий для метрик**');
+  const j = dp.indexOf('\n## 4.', i);
+  assert.ok(i >= 0 && j > i, 'в §3 нет таблицы журнала событий');
+  const names = [];
+  for (const line of dp.slice(i, j).split('\n')) {
+    if (!line.startsWith('|') || /^\|\s*-+/.test(line)) continue;
+    for (const m of line.split('|')[1].matchAll(/`([a-z0-9_]+)`/g)) names.push(m[1]);
+  }
+  assert.ok(names.length >= 29, `событий в таблице: ${names.length}`);
+  const tracked = new Set([...appSrc.matchAll(/track\('([a-z0-9_]+)'/g)].map((m) => m[1]));
+  assert.deepEqual(names.filter((n) => !tracked.has(n) && !S.SCENARIO_EVENTS.includes(n)), [], 'события из §3, которых нет в журнале');
+});
+
+test('ТС-20 в интерфейсе: срок получения денег по лимиту — creditWaitHours по итоговому лимиту; у 13 000 ₽ строки нет', () => {
+  assert.match(appSrc, /const waitHours = \(limit\) => creditWaitHours\(limit\);/);
+  // строка лимита на главном, в «Предложениях» и в листе — со сроком по сумме самого лимита
+  assert.match(fnSource('variantRow'), /creditLegalRow\(\{ hours: waitHours\(v\.limit\) \}\)/);
+  assert.match(fnSource('itemHtml'), /hours: waitHours\(o\.limit\)/);
+  assert.match(fnSource('offerSheetHtml'), /hours: waitHours\(o\.limit\)/);
+  // строка срока — только при hours > 0: creditWaitHours(13 000) = 0
+  assert.match(fnSource('creditLegalRow'), /if \(o\.hours\) parts\.push\(t\('scenario\.card\.wait'/);
+  assert.match(fnSource('creditLegal'), /if \(o\.hours\) h \+= /);
+  assert.deepEqual([13000, 60000, 300000].map((x) => S.creditWaitHours(x)), [0, 4, 48]);
+  const lim = M.offers(demo()).groups.flatMap((g) => g.offers).filter((o) => o.type === 'limit');
+  assert.ok(lim.length >= 1 && lim.every((o) => S.creditWaitHours(o.limit) === 0), 'у лимитов демо-клиента срока нет');
 });
 
 // ---------------------------------------------------------------------

@@ -95,3 +95,21 @@ test('Файл из поля выбора: тот же вид, что из об�
   assert.equal(f.size, 4);
   await assert.rejects(B.readPickedFile({ name: 'big.pdf', size: B.MAX_FILE_BYTES + 1, arrayBuffer: async () => new ArrayBuffer(0) }), (e) => e.code === 'too_large');
 });
+
+test('Параметры адреса: проверочные (?today=, ?api=fail, ?debug=1, ?offers=v1) — только с диска и с локального адреса', () => {
+  const at = (href) => { const u = new URL(href); return { protocol: u.protocol, hostname: u.hostname, search: u.search }; };
+  const q = '?today=2026-01-05&api=fail&debug=1&offers=v1&hints=0';
+  for (const href of [`file:///C:/fincalendar/app/index.html${q}`, `http://127.0.0.1:8787/index.html${q}`, `http://localhost:8787/${q}`]) {
+    const p = B.launchParams(at(href));
+    assert.deepEqual({ ...p }, { local: true, today: '2026-01-05', failApi: true, debug: true, offersV1: true, noHints: true }, href);
+    assert.ok(Object.isFrozen(p), 'параметры не меняются после запуска');
+  }
+  // Android-оболочка и любой другой адрес: проверочные параметры не действуют, ?hints=0 (юзабилити-тест) — действует
+  for (const href of [`${B.SHELL_ORIGIN}/index.html${q}`, `https://example.org/fincalendar/${q}`, `http://127.0.0.1.example.org/${q}`]) {
+    assert.deepEqual({ ...B.launchParams(at(href)) }, { local: false, today: null, failApi: false, debug: false, offersV1: false, noHints: true }, href);
+  }
+  assert.equal(B.launchParams(at('file:///x/index.html?today=11.10.2026')).today, null, 'дата — только ГГГГ-ММ-ДД');
+  assert.equal(B.launchParams(at('file:///x/index.html')).noHints, false);
+  assert.equal(B.isLocalPage(null), false);
+  assert.equal(B.isLocalPage(at(`${B.SHELL_ORIGIN}/index.html`)), false);
+});

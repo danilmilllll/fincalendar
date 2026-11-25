@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createRedactor, luhnOk, inn12Ok, PII_TYPES } from '../src/statement/pii.js';
+import { createRedactor, luhnOk, inn12Ok, PII_TYPES, splitTransferMessage, messageHint } from '../src/statement/pii.js';
+import { FIRST_NAME_COUNT, isFirstName, latinToCyrillic } from '../src/statement/names.js';
 import { importStatement } from '../src/statement/index.js';
 import { PDFJS_OPTIONS } from '../src/statement/pdf.js';
 import { ERROR_MESSAGES } from '../src/statement/errors.js';
@@ -260,6 +261,177 @@ test('5.3 Индивидуальный предприниматель — чел
   ]);
 });
 
+/** CSV-выписка: строки [дата, описание, сумма] под шапкой (head — строки над таблицей, например ФИО владельца). */
+const statementCsv = (rows, head = []) => ['Выписка по счёту ••4410', ...head, 'Период: 01.07.2026 - 30.09.2026', 'Дата;Описание;Сумма',
+  ...rows.map(([d, desc, a]) => `${d};${desc};${a}`)].join('\n');
+const counterparties = (r) => r.operations.map((op) => op.counterparty).join(' | ');
+const countOf = (r, type) => (r.redaction.removed.find((x) => x.type === type) || { count: 0 }).count;
+
+test('5.3 Сообщение отправителя в переводе: кавычки и «сообщение:» не сохраняются, имя удаляется, категория — по белому списку слов', async () => {
+  // сообщение отделяется от описания; кавычки после правовой формы — название организации, а не сообщение
+  assert.deepEqual(splitTransferMessage('Перевод «подарок» Смирновой Анне'), { body: 'Перевод Смирновой Анне', message: 'подарок' });
+  assert.deepEqual(splitTransferMessage('Перевод «аренда» Кузнецову Петру'), { body: 'Перевод Кузнецову Петру', message: 'аренда' });
+  assert.equal(splitTransferMessage('Перевод Смирновой Анне, сообщение "С днём рождения"').body, 'Перевод Смирновой Анне');
+  assert.equal(splitTransferMessage('Перевод СБП Петрову Олегу. Сообщение: за квартиру').body, 'Перевод СБП Петрову Олегу');
+  assert.deepEqual(splitTransferMessage('Перевод в ООО «Ромашка»'), { body: 'Перевод в ООО «Ромашка»', message: '' });
+  assert.equal(messageHint('аренда'), 'аренда жилья');
+  assert.equal(messageHint('за квартиру'), 'аренда жилья');
+  assert.equal(messageHint('на уроки'), 'обучение');
+  assert.equal(messageHint('за наём'), 'аренда жилья');
+  assert.equal(messageHint('детский сад'), 'обучение');
+  for (const m of ['подарок', 'долг', 'за билеты', 'С днём рождения', 'вернул, спасибо']) assert.equal(messageHint(m), '', m);
+  // примеры из проверки: имя и сообщение исчезают, подпись нейтральная, каждое имя — место person_name в отчёте
+  const rows = [
+    ['03.07.2026', 'Перевод «подарок» Смирновой Анне', '-1000,00', LABELS.p2pOut, 'transfers'],
+    ['04.07.2026', 'Перевод по номеру телефона Смирнов Андрей «долг»', '-1500,00', LABELS.p2pOut, 'transfers'],
+    ['05.07.2026', 'Входящий перевод Смирнов Андрей «за билеты»', '2500,00', LABELS.p2pIn, 'income'],
+    ['06.07.2026', 'Перевод Смирновой Анне, сообщение "С днём рождения"', '-700,00', LABELS.p2pOut, 'transfers'],
+    ['07.07.2026', 'Перевод «аренда» Кузнецову Петру', '-30000,00', LABELS.p2pOut, 'utilities'],
+    ['07.08.2026', 'Перевод «аренда» Кузнецову Петру', '-30000,00', LABELS.p2pOut, 'utilities'],
+    ['07.09.2026', 'Перевод «аренда» Кузнецову Петру', '-30000,00', LABELS.p2pOut, 'utilities'],
+    ['10.07.2026', 'Перевод «на уроки» Ивановой Ольге', '-2400,00', LABELS.p2pOut, 'education'],
+    ['11.07.2026', 'Перевод СБП Петрову Олегу. Сообщение: за квартиру', '-25000,00', LABELS.p2pOut, 'utilities'],
+    ['12.07.2026', 'Перевод в ООО «Ромашка» по счёту', '-4500,00', 'ООО «Ромашка»', 'other'],
+    ['13.07.2026', 'Перевод ТСЖ «Наш дом»', '-3200,00', 'ТСЖ «Наш дом»', 'utilities'],
+    ['14.07.2026', 'Оплата по QR СБП «Кофейня Ветка»', '-350,00', '«Кофейня Ветка»', 'cafe'],
+  ];
+  const r = await importStatement({ text: statementCsv(rows.map(([d, desc, a]) => [d, desc, a])) }, { today: '2026-09-30' });
+  assert.equal(r.ok, true);
+  const byDate = new Map(r.operations.map((op) => [op.date, op]));
+  for (const [d, desc, , cp, cat] of rows) {
+    const iso = d.split('.').reverse().join('-');
+    assert.equal(byDate.get(iso).counterparty, cp, desc);
+    assert.equal(byDate.get(iso).category, cat, desc);
+    if (cp === LABELS.p2pOut || cp === LABELS.p2pIn) assert.equal(byDate.get(iso).type, 'transfer', desc);
+  }
+  assert.equal(byDate.get('2026-07-14').type, 'card', 'оплата по QR-коду — покупка, а не перевод');
+  // ежемесячная аренда — регулярный перевод без имени получателя и без текста сообщения
+  const rent = r.recurring.find((c) => c.amount === -30000);
+  assert.ok(rent, 'нет регулярного перевода за аренду');
+  assert.equal(rent.title, 'Регулярный перевод физлицу');
+  assert.equal(rent.category, 'utilities');
+  assert.equal(countOf(r, 'person_name'), 9, JSON.stringify(r.redaction));
+  assert.ok(!/смирн|кузнецов|петру|анне|андрей|ивановой|ольге|петрову|олегу|подар|долг|билет|рожден|аренд|урок|квартир/i.test(JSON.stringify(r)), counterparties(r));
+});
+
+test('5.3 Имя без отчества: «Имя Фамилия» и «Фамилия Имя» в любом падеже — имя человека; одно имя и имя в кавычках у магазина остаются', async () => {
+  assert.ok(FIRST_NAME_COUNT >= 300, `имён в словаре ${FIRST_NAME_COUNT}`);
+  for (const w of ['Анне', 'Анну', 'Петру', 'Ольгой', 'АННА', 'Алёна', 'Алене', 'Льва', 'Марии', 'Игоря', 'Любовью', 'Маше']) assert.ok(isFirstName(w), w);
+  for (const w of ['Август', 'Лада', 'Спартак', 'Пекарня', 'Смирнова', 'Оплата']) assert.ok(!isFirstName(w), w);
+  const red = createRedactor();
+  runAll(red, [
+    { text: 'Оплата репетитору Анне Смирновой', found: ['person_name'], gone: ['Анне', 'Смирнов'], out: 'Оплата репетитору' },
+    { text: 'Оплата Смирнова Анна репетитор', found: ['person_name'], gone: ['Анна', 'Смирнов'], out: 'Оплата репетитор' },
+    { text: 'Оплата услуг няни Смирновой Анне', found: ['person_name'], gone: ['Анне', 'Смирнов'], out: 'Оплата услуг няни' },
+    { text: 'Оплата мастеру Ольге Котовой маникюр', found: ['person_name'], gone: ['Ольге', 'Котов'], out: 'Оплата мастеру маникюр' },
+    { text: 'Оплата СМИРНОВА АННА репетитор', found: ['person_name'], gone: ['анна', 'смирнов'], out: 'Оплата репетитор' },
+    { text: 'Оплата Анне С. за уроки', found: ['person_name'], gone: ['Анне'], out: 'Оплата за уроки' },
+    { text: 'Пекарня Анна', found: [], out: 'Пекарня Анна' },
+    { text: 'Кафе «Мария»', found: [], out: 'Кафе «Мария»' },
+    { text: 'Салон «Анна Петрова»', found: [], out: 'Салон «Анна Петрова»' },
+    { text: 'Кофейня «Вера и Надежда»', found: [], out: 'Кофейня «Вера и Надежда»' },
+  ]);
+  // три месяца оплаты репетитору: регулярный платёж «репетитору», категория «Образование», имени нет нигде
+  const r = await importStatement({ text: statementCsv(['08.07.2026', '08.08.2026', '08.09.2026'].map((d) => [d, 'Оплата репетитору Анне Смирновой', '-2000,00'])) },
+    { today: '2026-09-30' });
+  assert.equal(r.ok, true);
+  for (const op of r.operations) {
+    assert.equal(op.counterparty, 'репетитору');
+    assert.equal(op.category, 'education');
+  }
+  assert.deepEqual(r.recurring.map((c) => [c.title, c.category, c.occurrences]), [['репетитору', 'education', 3]]);
+  assert.deepEqual(r.redaction.removed, [{ type: 'person_name', count: 3 }]);
+  assert.ok(!/анн|смирнов/i.test(JSON.stringify(r)));
+});
+
+test('5.2 ФИО владельца в нестандартной шапке: «Имя Отчество Фамилия» с двойной фамилией, латиница, «ё», только инициалы', async () => {
+  // обратная транслитерация по схемам загранпаспорта: ia/ya, iu/yu, yo/e
+  assert.ok(latinToCyrillic('MARIIA').includes('мария'));
+  assert.ok(latinToCyrillic('ALYONA').includes('алёна'));
+  assert.ok(latinToCyrillic('KOROLYOVA').includes('королёва'));
+  assert.ok(latinToCyrillic('IULIIA').includes('юлия'));
+  const run = (head, list) => importStatement({ text: ['Выписка по счёту ••4410', head, 'Период: 01.09.2026 - 30.09.2026', 'Дата;Описание;Сумма',
+    ...list.map(([d, a], i) => `${String(i + 1).padStart(2, '0')}.09.2026;${d};${a}`)].join('\n') }, { today: '2026-09-30' });
+  const rows = [
+    ['Перевод от Ивановой-Петровой Марии', '1500,00'],
+    ['Мария Иванова абонемент', '-140,00'],
+    ['Петрова курсы', '-110,00'],
+    ['Оплата PETROVA', '-120,00'],
+    ['Перевод за Иванову-Петрову Марию', '-130,00'],
+    ['Перевод Ивановой Анне', '-185,00'],
+  ];
+  for (const head of ['Владелец счёта: Мария Сергеевна Иванова-Петрова', 'Cardholder: MARIIA IVANOVA-PETROVA', 'Клиент: Иванова-Петрова М.С.',
+    'Клиент: М.С. Иванова-Петрова']) {
+    const r = await run(head, rows);
+    assert.equal(r.ok, true, head);
+    const [toSelf, gym, courses, latin, forSelf, relative] = r.operations;
+    // перевод себе — «между своими счетами» с отметкой ownTransfer: прогноз не считает его доходом
+    assert.equal(toSelf.counterparty, LABELS.own, head);
+    assert.equal(toSelf.ownTransfer, true, head);
+    assert.equal(forSelf.ownTransfer, true, head);
+    assert.equal(gym.counterparty, 'абонемент', head);
+    assert.equal(courses.counterparty, 'курсы', head);
+    assert.equal(latin.counterparty, LABELS.pay, head);
+    // однофамилица с другим именем — другой человек: перевод физлицу, а не себе
+    assert.equal(relative.counterparty, LABELS.p2pOut, head);
+    assert.equal(relative.ownTransfer, undefined, head);
+    assert.ok(!/иванов|петров|мари|анн|ivanov|petrov|mari/i.test(counterparties(r)), `${head}: ${counterparties(r)}`);
+  }
+  const yoRows = [['Оплата KOROLYOVA ALYONA', '-150,00'], ['Оплата KOROLEVA ALENA', '-160,00'], ['Перевод от Королёвой Алёны', '1700,00'],
+    ['Перевод Королевой А.С.', '-170,00'], ['Перевод Королёвой Ольге', '-187,00']];
+  for (const head of ['Клиент: Королёва Алёна Семёновна', 'Cardholder: ALYONA KOROLYOVA']) {
+    const r = await run(head, yoRows);
+    assert.deepEqual(r.operations.map((op) => op.counterparty), [LABELS.pay, LABELS.pay, LABELS.own, LABELS.own, LABELS.p2pOut], head);
+    assert.ok(!/корол|алён|ален|ольг|koroly|korolev|alyon|alen/i.test(counterparties(r)), `${head}: ${counterparties(r)}`);
+  }
+});
+
+test('5.6 Адрес в коротком формате: «Примерная ул., 7-15», «ул Примерная 7 кв 15», «пр-т Мира, 12-34»; слово о товаре перед улицей остаётся', async () => {
+  const red = createRedactor();
+  runAll(red, [
+    { text: 'Оплата ЖКУ Примерная ул., 7-15', found: ['address'], gone: ['Примерная', '7-15'], out: 'Оплата ЖКУ' },
+    { text: 'Оплата ЖКУ ул Примерная 7 кв 15', found: ['address'], gone: ['Примерная', 'кв 15'], out: 'Оплата ЖКУ' },
+    { text: 'Квартплата Примерная ул. 7/15', found: ['address'], gone: ['Примерная', '7/15'], out: 'Квартплата' },
+    { text: 'Оплата ЖКУ пр-т Мира, 12-34', found: ['address'], gone: ['Мира', '12-34'], out: 'Оплата ЖКУ' },
+    { text: 'Оплата ЖКУ, Садовая ул., д.7, кв 15', found: ['address'], gone: ['Садовая', 'кв 15'], keep: ['Оплата ЖКУ'] },
+    { text: 'Большая Садовая ул., 10-5', found: ['address'], gone: ['Садовая', '10-5'] },
+    // адрес магазина без квартиры — шум: удаляется без счёта; сумма с разрядами — не номер дома
+    { text: 'Аптека Ленинский пр-т, 12', found: [], out: 'Аптека' },
+    { text: 'Магазин «Ромашка», ул. Мира, 12/3', found: [], gone: ['Мира', '12/3'], keep: ['Магазин «Ромашка»'] },
+    { text: 'Магазин ул. Мира 1 200,00', found: [], keep: ['1 200,00'] },
+  ]);
+  const r = await importStatement({ text: statementCsv([['11.07.2026', 'Оплата ЖКУ Примерная ул., 7-15', '-5300,00'], ['12.07.2026', 'Квартплата Примерная ул. 7/15', '-5400,00'],
+    ['13.07.2026', 'Оплата ЖКУ ул. Примерная, д. 7, кв. 15', '-5500,00']]) }, { today: '2026-09-30' });
+  assert.deepEqual(r.operations.map((op) => [op.counterparty, op.type, op.category]), [['ЖКУ', 'payment', 'utilities'], ['Квартплата', 'payment', 'utilities'],
+    ['ЖКУ', 'payment', 'utilities']]);
+  assert.deepEqual(r.redaction.removed, [{ type: 'address', count: 3 }]);
+  assert.ok(!/примерн|7-15|7\/15/i.test(JSON.stringify(r)));
+});
+
+test('5.3, 5.10 ИП без имени и e-mail словами: «ИП Ким Л.», «ИП Анна (уроки)», (at), [at], «собака»; оплата ИП по QR — покупка', async () => {
+  const red = createRedactor();
+  runAll(red, [
+    { text: 'Оплата ИП Ким Л.', found: ['person_name'], gone: ['Ким'], out: 'Оплата ИП' },
+    { text: 'Оплата ИП Анна (уроки)', found: ['person_name'], gone: ['Анна'], out: 'Оплата ИП (уроки)' },
+    { text: 'Оплата ИП Котов (Вася)', found: ['person_name'], gone: ['Котов', 'Вася'], out: 'Оплата ИП' },
+    { text: 'Оплата ИП Котов (ремонт обуви)', found: ['person_name'], gone: ['Котов'], out: 'Оплата ИП (ремонт обуви)' },
+    { text: 'Оплата по QR СБП ИП Кузнецов Пётр Иванович', found: ['person_name'], gone: ['Кузнецов', 'Иванович'], out: 'Оплата по QR СБП ИП' },
+    { text: 'Чек на ivan.petrov(at)example.org', found: ['email'], gone: ['ivan.petrov', 'example'] },
+    { text: 'Чек ivan [at] example [dot] org', found: ['email'], gone: ['ivan', 'example'], out: 'Чек' },
+    { text: 'Чек ivan собака example точка ru', found: ['email'], gone: ['ivan', 'example'], out: 'Чек' },
+    { text: 'Чек IVAN(AT)EXAMPLE(DOT)ORG', found: ['email'], gone: ['ivan', 'example'], out: 'Чек' },
+    { text: 'SHOP AT MARKET.COM', found: [], out: 'SHOP AT MARKET.COM' },
+  ]);
+  // оплата ИП остаётся оплатой: тип покупки, категория по MCC, а без MCC — по описанию; в подписи — «ИП» без имени
+  const text = ['Выписка по счёту ••4410', 'Период: 01.09.2026 - 30.09.2026', 'Дата;Описание;MCC;Сумма', '01.09.2026;Оплата по QR СБП ИП Кузнецов Пётр Иванович;5812;-930,00',
+    '02.09.2026;Оплата по QR СБП ИП Кузнецов Пётр Иванович;;-940,00', '03.09.2026;Оплата ИП Анна (уроки);;-900,00', '04.09.2026;Оплата ИП Ким Л.;5411;-800,00'].join('\n');
+  const r = await importStatement({ text }, { today: '2026-09-30' });
+  assert.deepEqual(r.operations.map((op) => [op.counterparty, op.type, op.category]), [['ИП', 'card', 'cafe'], ['ИП', 'card', 'other'], ['ИП (уроки)', 'card', 'education'],
+    ['ИП', 'card', 'groceries']]);
+  assert.equal(countOf(r, 'person_name'), 4);
+  assert.ok(!/кузнецов|иванович|анна|ким л/i.test(JSON.stringify(r)));
+});
+
 test('5.3, 5.13 Точность: названия магазинов и организаций с именами, номера магазинов, суммы, MCC и слова операций остаются', () => {
   const red = createRedactor();
   red.learn(['Клиент: Зорина Вера Тихоновна']);
@@ -416,7 +588,14 @@ test('5.12 Счета, договоры, лицевые счета, страхо
     { text: 'Оплата заказа 1234-5678-9012', found: ['account'], gone: ['1234-5678-9012'] },
     { text: 'Оплата товаров и услуг. Продукты «Северный двор» 12345678 МОСКВА RUS', found: [], gone: ['12345678'], keep: ['Продукты «Северный двор»'] },
     { text: 'Выдача наличных ATM 00123456', found: [], gone: ['00123456'] },
+    // номер после «договор №» и «лицевой счёт» — номер договора или счёта, даже если 12 цифр случайно сходятся
+    // по контрольной сумме ИНН или 10 цифр похожи на мобильный номер; абонентский номер связи — телефон
+    { text: 'Погашение кредита по договору № 325135630014', found: ['account'], gone: ['325135630014'] },
+    { text: 'Оплата ЖКУ, лицевой счёт 9281287097', found: ['account'], gone: ['9281287097'], keep: ['ЖКУ, лицевой счёт'] },
+    { text: 'Оплата услуг связи, абонентский номер 9161234567', found: ['phone'], gone: ['9161234567'] },
+    { text: 'ИНН 325135630014', mode: 'header', found: ['inn'], gone: ['325135630014'] },
   ]);
+  assert.equal(inn12Ok('325135630014'), true, 'пример проверяет именно случайное совпадение с контрольной суммой ИНН');
 });
 
 test('6. Контрагент: подписи по разделу 6, не длиннее 64 знаков, без разметки, управляющих символов и меток', async () => {

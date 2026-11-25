@@ -118,14 +118,23 @@ function largestOk(lo, hi, step, ok) {
 // ---------------------------------------------------------------------
 // Производственный календарь (A-13)
 // ---------------------------------------------------------------------
+/**
+ * Нерабочие праздничные дни по ч. 1 ст. 112 ТК РФ — для лет, производственного календаря которых в данных нет:
+ * 1–8 января, 23 февраля, 8 марта, 1 и 9 мая, 12 июня, 4 ноября (ММ-ДД). Без переносов выходных: их на каждый год
+ * задаёт постановление Правительства, и пока календаря года нет в data/, перенесённых дней модель не знает.
+ */
+export const STATUTORY_HOLIDAYS = Object.freeze(['01-01', '01-02', '01-03', '01-04', '01-05', '01-06', '01-07', '01-08',
+  '02-23', '03-08', '05-01', '05-09', '06-12', '11-04']);
+const STATUTORY = new Set(STATUTORY_HOLIDAYS);
 /** Готовит календарь из data/production-calendar-2026.json. */
 export function makeCalendar(json) {
   return { year: json.year, holidays: new Set(json.holidays_on_weekdays || []), months: json.months || [], source: json.source || '' };
 }
-export const isHoliday = (date, cal) => cal.holidays.has(date);
-/** Нерабочий день: суббота, воскресенье или праздник из списка (для дат вне года календаря — только выходные). */
-export const isOffDay = (date, cal) => weekday(date) >= 5 || cal.holidays.has(date);
 export const inCalendar = (month, cal) => +month.slice(0, 4) === cal.year;
+/** Праздник: праздники ст. 112 ТК РФ и, в году календаря, его нерабочие будни с переносами (в другие годы — без переносов). */
+export const isHoliday = (date, cal) => STATUTORY.has(date.slice(5, 10)) || (inCalendar(date, cal) && cal.holidays.has(date));
+/** Нерабочий день: суббота, воскресенье или праздник (isHoliday). */
+export const isOffDay = (date, cal) => weekday(date) >= 5 || isHoliday(date, cal);
 
 /** Рабочие дни месяца 'YYYY-MM': всего и с 1 по 15 число. */
 export function workingDays(month, cal) {
@@ -186,7 +195,7 @@ export function payouts(ctx, from, to, sched = {}) {
 }
 
 // ---------------------------------------------------------------------
-// Регулярные платежи — распознаются по операциям (§3), без ИИ
+// Регулярные платежи — распознаются по операциям правилами (§3)
 // ---------------------------------------------------------------------
 const intervalKind = (days) =>
   days >= RULES.monthly[0] && days <= RULES.monthly[1] ? 'monthly'
@@ -283,13 +292,14 @@ export function spendCharacter(history, date) {
 
 /**
  * Характер дня с приоритетом подписи (9.3.2): не хватит → доход → платёж → много трат → тихо → отдых → без подписи.
- * ctx: {future, balance, payout, payment, off, manual}. Без ctx — только характер трат по истории.
+ * Если в день выплаты платежи от 50 000 ₽ или больше поступления (paymentFirst, U-19), «платёж» важнее «дохода».
+ * ctx: {future, balance, payout, payment, off, manual, paymentFirst}. Без ctx — только характер трат по истории.
  */
 export function dayCharacter(history, date, ctx = {}) {
   const spend = history && !ctx.manual ? spendCharacter(history, date) : null;
   let key = 'normal';
   if (ctx.future && ctx.balance != null && ctx.balance < 0) key = 'short';
-  else if (ctx.payout) key = 'payout';
+  else if (ctx.payout && !(ctx.paymentFirst && ctx.payment)) key = 'payout';
   else if (ctx.payment) key = 'payment';
   else if (spend && spend.key !== 'normal' && !(spend.key === 'quiet' && history.sparse)) key = spend.key;
   else if (ctx.off) key = 'off';
@@ -796,12 +806,14 @@ function limitOption(state, need, aux = {}) {
   const cl = state.ctx.preapproved.credit_limit;
   if (!cl || !need.payday) return null;
   if (aux.bank && state.statementOffers !== true) {
-    // без согласия «Учитывать выписки в предложениях банка» лимит тот же, что без выписки: повод, сумма, срок и стоимость —
-    // по прогнозу только данных банка (решение 1; data-protection.md, §3). Нехватки по данным банка нет — лимита нет
-    const bn = (aux.bank.needs || []).find((x) => x.trigger === 'gap' && x.cause !== 'savings' && x.start <= need.end && x.end >= need.start);
-    const p = bn ? limitOption(aux.bank.state, bn) : null;
-    if (!p) return null;
-    return { ...p, id: `limit:${need.date}`, group: need.id, groupDate: need.date, minBefore: need.min.balance, bankOnly: true, basis: 'bank' };
+    // без согласия «Учитывать выписки в предложениях банка» лимит тот же, что без выписки (решение 1; data-protection.md,
+    // §5; DP-12): повод, сумма, срок и стоимость — из предложений по прогнозу только данных банка (aux.bank.limits).
+    // К этой нехватке встаёт лимит той нехватки банка, которая с ней пересекается и ещё не получила свой лимит;
+    // нет такой — у этой нехватки лимита нет. Лимит без пары остаётся отдельной группой «по данным банка» (offers)
+    const b = (aux.bank.limits || []).find((x) => !aux.bank.used.has(x.group) && x.need.start <= need.end && x.need.end >= need.start);
+    if (!b) return null;
+    aux.bank.used.add(b.group);
+    return { ...b.limit, id: `limit:${need.date}`, group: need.id, groupDate: need.date, minBefore: need.min.balance, bankOnly: true, basis: 'bank' };
   }
   const days = diffDays(need.date, need.payday);
   // лимит — на минус от трат и платежей; взносы в копилку в его сумму не входят (9.4.3, C-39)
@@ -997,6 +1009,15 @@ export function offers(state, fc = forecast(state)) {
     const bs = bankOnly(state);
     const fb = forecast(bs);
     aux = { bank: { fc: fb, series: negativeSeries(fb), state: bs, needs: findNeeds(bs, fb) } };
+    if (state.statementOffers !== true && isApi(state)) {
+      // без согласия «Учитывать выписки» кредитные лимиты — ровно те, что без выписки (решение 1, DP-12): нехватки банка
+      // с живым лимитом, посчитанные так же, как без выписки, — с её бесплатными вариантами и тем же правилом C-17
+      const ob = offers(bs, fb);
+      aux.bank.used = new Set();
+      aux.bank.limits = ob.groups.filter((g) => g.need && g.trigger === 'gap' && g.need.cause !== 'savings')
+        .map((g) => ({ group: g.id, need: g.need, offers: g.offers, limit: g.offers.find((o) => o.type === 'limit' && o.status !== 'accepted') }))
+        .filter((x) => x.limit);
+    }
   }
   if (isApi(state)) {
     for (const need of needs) {
@@ -1004,6 +1025,16 @@ export function offers(state, fc = forecast(state)) {
       const credit = list.find((o) => o.kind === 'credit');
       need.creditOfferId = credit ? credit.id : null;
       groups.push({ id: need.id, trigger: need.trigger, date: need.date, need, offers: list });
+    }
+    // лимит по данным банка, которому в календаре с выпиской не нашлось нехватки с бесплатным вариантом (с выпиской денег
+    // хватает или нехватка другая), не пропадает (DP-12): отдельная группа «по данным банка» — как без выписки, с теми же
+    // бесплатными вариантами. В потребности календаря она не входит: на главном экране её нет, только в «Предложениях»
+    for (const b of (aux.bank && aux.bank.limits) || []) {
+      if (aux.bank.used.has(b.group)) continue;
+      const id = `bank_${b.group}`;
+      const list = b.offers.filter((o) => o.status !== 'accepted' && (o.kind === 'credit' || o.kind === 'advice'))
+        .map((o) => ({ ...o, group: id, bankOnly: true, bankGap: true, basis: 'bank' }));
+      groups.push({ id, trigger: 'gap', date: b.need.date, need: { ...b.need, id, bankOnly: true }, offers: list, bankOnly: true });
     }
     groups.push(...incomeGroups(state, fc));
     const busy = busyGroup(state);
@@ -1257,13 +1288,19 @@ export function dayInfo(state, date, fc, events) {
   const evs = events.filter((e) => e.date === date);
   // регулярное поступление из выписки (подработка) — тоже «доход» в сетке (4.7.7)
   const stIn = (e) => (e.src === 'st_rec' || e.src === 'st_hist') && e.amount > 0 && !!e.recurringId;
-  const payout = evs.find((e) => isPayoutEv(e) || stIn(e)) || null;
+  const incomes = evs.filter((e) => isPayoutEv(e) || stIn(e));
+  const payout = incomes[0] || null;
   // «платёж» — обязательный платёж ≥ 5 000 ₽: регулярный, из планов, из выписки или добавленный вручную (не продукты и не разовые покупки)
-  const payment = evs.find((e) => e.dir === 'out' && -e.amount >= RULES.paymentChar &&
-    (e.src === 'planned' || e.src === 'manual' || e.src === 'st_rec' || (e.src === 'st_hist' && e.recurringId) || (e.src === 'recurring' && (!e.category || OBLIGATORY.has(e.category))))) || null;
+  const payments = evs.filter((e) => e.dir === 'out' && -e.amount >= RULES.paymentChar &&
+    (e.src === 'planned' || e.src === 'manual' || e.src === 'st_rec' || (e.src === 'st_hist' && e.recurringId) || (e.src === 'recurring' && (!e.category || OBLIGATORY.has(e.category)))));
+  const payment = payments.reduce((m, e) => (!m || e.amount < m.amount ? e : m), null);
+  // выплата и платёж в один день (U-19): платежи от 50 000 ₽ или больше поступления — в сетке «платёж», а не «доход»
+  const paidOut = payments.reduce((s, e) => s - e.amount, 0);
+  const paidIn = incomes.reduce((s, e) => s + e.amount, 0);
+  const paymentFirst = !!payout && !!payment && (paidOut >= RULES.bigPayment || paidOut > paidIn);
   const off = isOffDay(date, ctx.cal);
   const history = bankMode(state) ? ctx.history : isStatementsMode(state) ? statementHistory(state) : null;
-  const char = dayCharacter(history, date, { future, balance, payout, payment, off, manual: !history });
+  const char = dayCharacter(history, date, { future, balance, payout, payment, off, manual: !history, paymentFirst });
   return { date, future, balance, events: evs, payout, payment, off, holiday: isHoliday(date, ctx.cal), char };
 }
 
@@ -1329,7 +1366,7 @@ export function codeOf(str) {
 
 /**
  * Контекст режима «Мои выписки» (4.10): «сегодня» — дата устройства, горизонт — 60 дней (Д-3), данных банка нет.
- * Вне года производственного календаря выходные — суббота и воскресенье, праздники не учитываются (isOffDay).
+ * Вне года производственного календаря нерабочие — суббота, воскресенье и праздники ст. 112 ТК РФ без переносов (isOffDay).
  */
 export function buildStatementsContext(calendarJson, today) {
   const cal = makeCalendar(calendarJson);
@@ -1845,14 +1882,15 @@ const ALL_DATES = /\d{4}-\d{2}-\d{2}/g;
 const ONE_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * Параметры события, когда в данных есть выписка другого банка. how: 'statements' — режим «Мои выписки»: суммы — null;
- * 'bank_statement' — демо-клиент с выпиской в прогнозе: суммы — корзиной band(|сумма|); в обоих случаях дата — null,
- * дата внутри кода (offer_id, group) — «d». how = null — данные только банка, параметры как есть.
+ * 'bank_statement' — демо-клиент с выпиской в прогнозе: суммы — корзиной band(|сумма|), а ноль остаётся числом 0 —
+ * у бесплатных вариантов, а у кредита проверка «аккуратно» видит неназванную стоимость (metrics.md, п. 5.3, 5.6);
+ * в обоих случаях дата — null, дата внутри кода (offer_id, group) — «d». how = null — данные только банка, параметры как есть.
  */
 export function scrubParams(params, how, band = () => null) {
   if (!how) return params;
   const out = {};
   for (const [k, v] of Object.entries(params || {})) {
-    if (JOURNAL_SUMS.has(k) && typeof v === 'number') out[k] = how === 'bank_statement' ? band(Math.abs(v)) : null;
+    if (JOURNAL_SUMS.has(k) && typeof v === 'number') out[k] = how !== 'bank_statement' ? null : v === 0 ? 0 : band(Math.abs(v));
     else if (typeof v === 'string' && ANY_DATE.test(v)) out[k] = ONE_DATE.test(v) ? null : v.replace(ALL_DATES, 'd');
     else out[k] = v;
   }

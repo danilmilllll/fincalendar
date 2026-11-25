@@ -4,19 +4,22 @@
 Что проверяется:
   * все XML в android/ разбираются парсером;
   * AndroidManifest.xml: ни одного разрешения, allowBackup=false, usesCleartextTraffic=false, правила
-    резервного копирования, наружу открыта только главная activity, приём PDF и CSV через ACTION_SEND и ACTION_VIEW;
+    резервного копирования, наружу открыта только главная activity, у неё taskAffinity="" (защита от подмены
+    задачи), приём PDF и CSV через ACTION_SEND и ACTION_VIEW;
   * ресурсы: каждая ссылка R.* из Java и @string/... из XML определена;
   * тексты strings.xml: русский язык, типографские кавычки, неразрывный пробел перед единицами измерения;
   * Java: пакет и имя класса по пути файла, баланс скобок, импорты, настройки WebView и мост (ровно три метода),
-    нет записи на диск, чтения списка приложений и журнала вне отладочной сборки;
+    нет записи на диск, чтения списка приложений и журнала вне отладочной сборки; подделанный Intent не роняет
+    приложение, а чтение файла ограничено по времени (Future с пределом READ_TIMEOUT_MS);
   * контракт с веб-частью (docs/tech/contracts.md, раздел 5) — сверка с app/src/bridge.js и app/src/app.js:
     адрес оболочки, путь /__shared__/ и формат id, предел размера, accept поля выбора файла, методы FinNative,
     функции FinApp, которые вызывает оболочка (onSharedFile, onBack, onSharedFileError), очередь
     window.__finSharedQueue, вызовы installBridge() и openBankApps() в интерфейсе, CSP собранного app/index.html;
   * Gradle: AGP 8.5, compileSdk/targetSdk 34, minSdk 26, версия 3.0.0, нет сторонних зависимостей,
     обёртка Gradle 8.7 и контрольные суммы её дистрибутива и gradle-wrapper.jar;
-  * демо-ключ подписи и его отпечаток (если доступен keytool из JDK);
-  * .github/workflows/android.yml: структура (разбор YAML), версии действий, нет curl и wget.
+  * демо-ключ подписи: SHA-256 файла и отпечаток сертификата (если доступен keytool из JDK);
+  * .github/workflows/android.yml: структура (разбор YAML), действия закреплены хешами коммитов с версией
+    в комментарии, нет curl и wget.
 
 Использование:
   python tools/android/check_shell.py                 # исходники оболочки
@@ -51,7 +54,8 @@ BRIDGE_JS = ROOT / "app" / "src" / "bridge.js"
 APP_JS = ROOT / "app" / "src" / "app.js"
 WEB_INDEX = ROOT / "app" / "index.html"
 KEYSTORE = ANDROID / "keystore" / "fincalendar-demo.p12"
-KEYSTORE_FP = ANDROID / "keystore" / "fincalendar-demo.sha256"
+# Отпечаток сертификата и SHA-256 файла демо-ключа (не формат sha256sum: это не контрольная сумма .p12)
+KEYSTORE_FP = ANDROID / "keystore" / "fincalendar-demo.cert-sha256.txt"
 
 A = "{http://schemas.android.com/apk/res/android}"
 PACKAGE = "ru.kaizen.fincalendar"
@@ -76,6 +80,8 @@ KNOWN_CLASSES = {
     "ServiceWorkerController", "ServiceWorkerWebSettings", "Set", "StandardCharsets", "SuppressLint", "SystemClock",
     "Toast", "Uri", "ValueCallback", "View", "ViewGroup", "WeakReference", "WebChromeClient", "WebResourceRequest",
     "WebResourceResponse", "WebSettings", "WebView", "WebViewClient", "WindowManager", "Arrays", "Objects",
+    "AssetFileDescriptor", "CancellationSignal", "Callable", "CancellationException", "Closeable", "ExecutionException",
+    "Future", "RejectedExecutionException", "TimeUnit", "TimeoutException",
 }
 JAVA_LANG = {
     "String", "StringBuilder", "Math", "System", "Object", "Integer", "Long", "Boolean", "Character", "Byte",
@@ -220,6 +226,13 @@ def check_manifest(rep: Report, tree: ET.ElementTree, label: str, merged: bool =
     main = exported[0]
     rep.check(main.get(A + "launchMode") == "singleTask",
               f"{label}: MainActivity — launchMode singleTask, чтобы выписка не открывала второй экран", warn=True)
+    # D-8: без привязки к задаче по имени пакета чужая activity с тем же taskAffinity не встроится в задачу
+    # Финкалендаря (StrandHogg); значение на <application> не считается — оно меняется у всех экранов сразу
+    rep.check(main.get(A + "taskAffinity") == "",
+              f"{label}: у MainActivity нужен android:taskAffinity=\"\" — защита от подмены задачи "
+              "(StrandHogg, docs/security/android-security.md, D-8)")
+    rep.check(app.get(A + "allowTaskReparenting") in (None, "false") and main.get(A + "allowTaskReparenting") in (None, "false"),
+              f"{label}: allowTaskReparenting не нужен — экран не переносится в чужую задачу")
 
     def actions(f):
         return _names(f.findall("action"))
@@ -457,6 +470,7 @@ def check_java(rep: Report) -> dict[pathlib.Path, str]:
     rep.check(len(re.findall(r"\baddJavascriptInterface\(", all_code)) == 1, "java: мост добавляется ровно один раз")
 
     check_navigation_and_names(rep, sources)
+    check_incoming_robustness(rep, sources)
 
     bridge = JAVA_DIR.joinpath(*PACKAGE.split("."), "NativeBridge.java")
     if rep.check(bridge in sources, "java: нет NativeBridge.java"):
@@ -512,6 +526,49 @@ def check_navigation_and_names(rep: Report, sources: dict[pathlib.Path, str]) ->
     body = method_body(strip_java(sources.get(incoming, ""), keep_strings=True), "nameFor")
     rep.check(body is not None and re.sub(r"\s+", "", body) == "returnMIME_PDF.equals(mime)?NAME_PDF:NAME_CSV;",
               "IncomingFiles.nameFor: имя — только по типу содержимого")
+
+
+def check_incoming_robustness(rep: Report, sources: dict[pathlib.Path, str]) -> None:
+    """Экран открыт другим приложениям: подделанный Intent не роняет приложение, а зависший источник файла
+    не держит приём бесконечно — по истечении READ_TIMEOUT_MS страница получает ошибку read_failed."""
+    main = JAVA_DIR.joinpath(*PACKAGE.split("."), "MainActivity.java")
+    incoming = JAVA_DIR.joinpath(*PACKAGE.split("."), "IncomingFiles.java")
+    main_code = strip_java(sources.get(main, ""))
+    in_code = strip_java(sources.get(incoming, ""))
+    handle = method_body(main_code, "handleIntent")
+    compact = re.sub(r"\s+", "", handle or "")
+    # Разбор extras (getParcelableExtra, getCharSequenceExtra) — только внутри try с catch (RuntimeException)
+    guarded = re.search(r"try\{[^{}]*IncomingFiles\.sourceOf\(intent\);\}catch\(RuntimeException\w+\)\{"
+                        r"[^{}]*reportShareError\(IncomingFiles\.ERROR_READ_FAILED\);return;\}", compact)
+    rep.check(handle is not None and guarded is not None and compact.count("IncomingFiles.sourceOf(") == 1,
+              "MainActivity.handleIntent: IncomingFiles.sourceOf(intent) — внутри try/catch (RuntimeException) "
+              "с reportShareError(read_failed): подделанный Intent (BadParcelableException) не роняет приложение")
+    rep.check("IncomingFiles.readWithin(io,getContentResolver(),source,IncomingFiles.READ_TIMEOUT_MS)" in compact
+              and "IncomingFiles.read(" not in compact,
+              "MainActivity.handleIntent: файл читается через IncomingFiles.readWithin(…, READ_TIMEOUT_MS) — с пределом времени")
+    # handleIntent ждёт readWithin внутри задачи того же пула: в пуле на один поток вложенное чтение не начнётся,
+    # и каждый файл кончался бы ошибкой read_failed по истечении срока
+    pool = re.search(r"\bExecutorService\s+io\s*=\s*Executors\.(\w+)\(", main_code)
+    rep.check(pool is not None and pool.group(1) == "newCachedThreadPool",
+              "MainActivity.io — Executors.newCachedThreadPool(): чтение файла — вложенная задача того же пула, "
+              f"пулу на один поток её не выполнить, сейчас {pool.group(1) if pool else 'не найдено'}")
+    timeout = java_const(sources, "IncomingFiles", "READ_TIMEOUT_MS")
+    rep.check(isinstance(timeout, int) and 5_000 <= timeout <= 120_000,
+              f"IncomingFiles.READ_TIMEOUT_MS — от 5 до 120 секунд, сейчас {timeout}")
+    within = re.sub(r"\s+", "", method_body(in_code, "readWithin") or "")
+    rep.check("pool.submit(reading)" in within and "task.get(timeoutMs,TimeUnit.MILLISECONDS)" in within,
+              "IncomingFiles.readWithin: чтение — задачей пула, ожидание — Future.get(timeoutMs, MILLISECONDS)")
+    on_timeout = re.search(r"catch\(TimeoutException\w+\)\{([^{}]*)\}", within)
+    rep.check(on_timeout is not None and "reading.abort();" in on_timeout.group(1)
+              and "returnResult.fail(ERROR_READ_FAILED);" in on_timeout.group(1),
+              "IncomingFiles.readWithin: по истечении срока — abort() (закрыть файл, отменить запросы) и ошибка read_failed")
+    abort = re.sub(r"\s+", "", method_body(in_code, "abort") or "")
+    rep.check("signal.cancel();" in abort and "closeQuietly(open);" in abort,
+              "IncomingFiles.Reading.abort: отменяет запросы к провайдеру (CancellationSignal) и закрывает открытый файл")
+    read = re.sub(r"\s+", "", method_body(in_code, "read") or "")
+    rep.check("reading.signal" in read and "openAssetFileDescriptor(uri,\"\",reading.signal)" in read
+              and "reading.track(file)" in read and "openInputStream(" not in read,
+              "IncomingFiles.read: запрос имени и открытие файла — с CancellationSignal, открытый файл известен abort()")
 
 
 # ----------------------------------------------------------------------------------------------
@@ -788,12 +845,30 @@ def find_keytool() -> str | None:
     return shutil.which("keytool")
 
 
+def demo_key_digests(path: pathlib.Path | None = None) -> tuple[str, str]:
+    """Из fincalendar-demo.cert-sha256.txt: (SHA-256 сертификата, SHA-256 файла .p12) — по 64 строчных
+    шестнадцатеричных знака; пустая строка, если значения нет."""
+    path = path or KEYSTORE_FP
+    if not path.exists():
+        return "", ""
+    text = path.read_text(encoding="utf-8")
+    cert = re.search(r"SHA-256 сертификата:\s*((?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2})\b", text)
+    file = re.search(r"SHA-256 файла fincalendar-demo\.p12:\s*([0-9A-Fa-f]{64})\b", text)
+    return (cert.group(1).replace(":", "").lower() if cert else "", file.group(1).lower() if file else "")
+
+
 def check_keystore(rep: Report) -> None:
     if not rep.check(KEYSTORE.exists() and KEYSTORE.stat().st_size > 1000, f"{rel(KEYSTORE)}: нет демо-ключа подписи"):
         return
-    fp_text = KEYSTORE_FP.read_text(encoding="utf-8").split()[0].lower() if KEYSTORE_FP.exists() else ""
-    if not rep.check(re.fullmatch(r"[0-9a-f]{64}", fp_text) is not None, f"{rel(KEYSTORE_FP)}: нет отпечатка SHA-256 сертификата"):
+    legacy = KEYSTORE.with_name("fincalendar-demo.sha256")
+    rep.check(not legacy.exists(), f"{rel(legacy)}: файл в формате sha256sum с отпечатком сертификата сбивает сверку "
+                                   f"(sha256sum -c даёт FAILED) — отпечаток хранится в {rel(KEYSTORE_FP)}")
+    fp_text, file_sum = demo_key_digests()
+    if not rep.check(len(fp_text) == 64, f"{rel(KEYSTORE_FP)}: нет строки «SHA-256 сертификата: XX:XX:…»"):
         return
+    rep.check(file_sum == sha256(KEYSTORE),
+              f"{rel(KEYSTORE_FP)}: SHA-256 файла {KEYSTORE.name} {file_sum or 'не указан'} не совпадает с файлом ({sha256(KEYSTORE)})")
+    rep.check(fp_text != sha256(KEYSTORE), f"{rel(KEYSTORE_FP)}: отпечаток сертификата не может совпадать с суммой файла")
     keytool = find_keytool()
     if not keytool:
         rep.warn("keytool не найден: отпечаток демо-ключа не сверялся (нужен JDK 17)")
@@ -997,14 +1072,29 @@ def check_workflow(rep: Report, strict: bool) -> None:
     release = jobs.get("release") or {}
     rep.check(bool(apk.get("steps")), f"{rel(WORKFLOW)}: нет задания apk со шагами")
     uses = [s.get("uses") for job in jobs.values() for s in (job.get("steps") or []) if isinstance(s, dict) and s.get("uses")]
+    rep.check(bool(uses), f"{rel(WORKFLOW)}: не найдено ни одного шага uses:")
+    # Тег можно передвинуть, хеш коммита — нет: действия закреплены 40-значным хешем, версия — в комментарии
     for u in uses:
-        rep.check(re.fullmatch(r"[\w.-]+/[\w./-]+@v\d+(\.\d+){0,2}", u) is not None,
-                  f"{rel(WORKFLOW)}: действие {u} должно быть закреплено на версии @vN")
+        rep.check(re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", u) is not None,
+                  f"{rel(WORKFLOW)}: действие {u} должно быть закреплено полным хешем коммита (@<40 знаков>), а не тегом")
+    raw_uses = [line.strip() for line in text.splitlines() if re.match(r"\s*(-\s+)?uses:", line)]
+    rep.check(len(raw_uses) == len(uses), f"{rel(WORKFLOW)}: строк uses: {len(raw_uses)}, шагов с uses: {len(uses)}")
+    for line in raw_uses:
+        rep.check(re.search(r"@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\s*$", line) is not None,
+                  f"{rel(WORKFLOW)}: у «{line}» после хеша нужен комментарий с версией: # vX.Y.Z")
+    pins: dict[str, set[str]] = {}
+    for u in uses:
+        name, _, ref = u.partition("@")
+        pins.setdefault(name, set()).add(ref)
+    rep.check(all(len(refs) == 1 for refs in pins.values()),
+              f"{rel(WORKFLOW)}: одно действие закреплено разными хешами: {sorted(n for n, r in pins.items() if len(r) > 1)}")
     for needed in ("actions/checkout@", "actions/setup-java@", "actions/upload-artifact@"):
         rep.check(any(u.startswith(needed) for u in uses), f"{rel(WORKFLOW)}: нет шага {needed.rstrip('@')}")
     runs = "\n".join(s.get("run", "") for job in jobs.values() for s in (job.get("steps") or []) if isinstance(s, dict))
     rep.check("tools/android/build_apk.py" in runs, f"{rel(WORKFLOW)}: APK собирается командой tools/android/build_apk.py")
     rep.check("tools/android/check_shell.py" in runs, f"{rel(WORKFLOW)}: статическая проверка оболочки")
+    rep.check("tools/android/check_shell_selftest.py" in runs,
+              f"{rel(WORKFLOW)}: самопроверка статической проверки на испорченных копиях (check_shell_selftest.py)")
     rep.check(re.search(r"(^|[\s;|&(])(curl|wget)\s", runs) is None, f"{rel(WORKFLOW)}: curl и wget не используются")
     rep.check(release.get("needs") == "apk" and "refs/tags/v" in str(release.get("if", "")),
               f"{rel(WORKFLOW)}: релиз — только по тегу v* и после задания apk")

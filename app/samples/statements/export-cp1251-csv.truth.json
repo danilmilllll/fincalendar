@@ -7,10 +7,14 @@
  },
  "statement": {
   "periodFrom": "2026-10-01",
-  "periodTo": "2026-10-09"
+  "periodTo": "2026-10-09",
+  "openingBalance": 1500.0,
+  "closingBalance": 26583.25,
+  "balanceSource": "column"
  },
  "totals": {
   "totalsMatch": true,
+  "balanceChain": true,
   "income": 41000,
   "expense": 15916.75
  },

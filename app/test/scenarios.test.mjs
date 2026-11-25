@@ -18,6 +18,9 @@ const readText = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const api = readJson('../../data/mock-bank-api.json');
 const calJson = readJson('../../data/production-calendar-2026.json');
 const ctx = M.buildContext(api, calJson);
+// ставки демо — как в базе финансовой модели (условно): накопительный счёт 8,26 % (Д11), лимит и рассрочка 31 % (Ф3)
+const SAV = ctx.saveAccount.rate;
+const LIM = ctx.preapproved.credit_limit.rate_apr;
 const sample = (name) => new Uint8Array(readFileSync(new URL(`../samples/statements/${name}`, import.meta.url)));
 const storyCsv = await importStatement({ bytes: sample('story-other-bank.csv'), name: 'a.csv' }, { today: ctx.asOf, knownOps: ctx.transactions });
 
@@ -220,9 +223,9 @@ test('Доход 180 000 ₽: 10 ноября и 25 ноября карточк�
   assert.equal(nov10.limitedBy, 'later', '10 ноября сумму держит платёж 10 декабря, а не «свободно до аванса»');
   assert.ok(nov10.free > nov10.canSave + 20000);
   assert.notEqual(nov10.sharePct, nov25.sharePct, 'доля — из прогноза, а не фиксированная');
-  // доход на счёте до следующей зарплаты при ставке счёта 14 %, начисление на остаток каждого дня (условно)
+  // доход на счёте до следующей зарплаты при ставке счёта 8,26 %, начисление на остаток каждого дня (условно)
   assert.equal(nov10.interest.until, '2026-12-10');
-  assert.equal(nov10.interest.amount, Math.round((nov10.suggested * 0.14 * 30) / 365));
+  assert.equal(nov10.interest.amount, Math.round((nov10.suggested * SAV * 30) / 365));
   assert.equal(nov10.interest.conditional, true);
   assert.equal(nov10.returnAnytime, true);
   assert.deepEqual(variant(nov10, 'save').lines, ['scenario.save.share', 'scenario.save.rate', 'scenario.save.accrual.daily', 'scenario.save.withdraw', 'scenario.save.action']);
@@ -233,7 +236,7 @@ test('Ползунок: сумма клиента — от 0 до «можно �
   const r = S.payoutSavingsAmount(sc, 15500);
   assert.equal(r.amount, 15000);
   assert.equal(r.sharePct, Math.round((100 * 15000) / sc.payout.amount));
-  assert.equal(r.interest.amount, S.depositInterest(15000, '2026-11-10', '2026-12-10', { rate: 0.14, accrual: 'daily' }));
+  assert.equal(r.interest.amount, S.depositInterest(15000, '2026-11-10', '2026-12-10', { rate: SAV, accrual: 'daily' }));
   assert.equal(r.leftOnCard, sc.start - 15000);
   assert.equal(r.lowLater.balance, sc.later.min - 15000);
   assert.equal(r.lowest.balance, sc.lowest.min - 15000);
@@ -258,7 +261,7 @@ test('Пример дизайна сценариев (11.4–11.5): клиент
   assert.deepEqual([sc.later.date, sc.later.min], ['2026-11-09', 83113]);
   assert.deepEqual([sc.canSave, sc.limitedBy], [58000, 'payout']);
   assert.deepEqual(sc.upcomingLow, { until: '2026-12-17', date: '2026-12-16', min: 32526, payment: { date: '2026-12-10', amount: 120000 } });
-  assert.deepEqual([sc.suggested, sc.suggestedBy, sc.sharePct, sc.interest.perMonth], [29000, 'upcoming', 49, 334]);
+  assert.deepEqual([sc.suggested, sc.suggestedBy, sc.sharePct, sc.interest.perMonth], [29000, 'upcoming', 49, 197]);
   assert.deepEqual(sc.upcoming.map((x) => [x.date, x.amount]), [['2026-12-10', 120000]]);
   assert.ok(sc.lines.includes('scenario.save.upcoming'));
   assert.deepEqual(variant(sc, 'keep').lowest, { until: '2026-12-17', date: '2026-12-16', balance: 32526 });
@@ -267,7 +270,7 @@ test('Пример дизайна сценариев (11.4–11.5): клиент
   const at40 = S.payoutSavingsAmount(sc, 40000);
   assert.deepEqual([at40.lowest.date, at40.lowest.balance, at40.aboveSuggested], ['2026-12-16', -7474, true]);
   const vac = payday(reserve(), '2026-12-17');
-  assert.deepEqual([vac.suggested, vac.limitedBy, vac.interest.perMonth], [34000, 'vacation_half', 391]);
+  assert.deepEqual([vac.suggested, vac.limitedBy, vac.interest.perMonth], [34000, 'vacation_half', 231]);
   // покупка 50 000 ₽ к 10 декабря: своих денег хватит с отпускных 17 декабря; если купить 10-го — 16-го минус
   const p = purchase(reserve(), 50000, '2026-12-10');
   const mv = variant(p, 'move');
@@ -278,7 +281,8 @@ test('Пример дизайна сценариев (11.4–11.5): клиент
   const pin = S.purchaseScenarioInput(reserve(), { amount: 50000, date: '2026-12-10' });
   assert.deepEqual([variant(p, 'keep').until, variant(p, 'keep').low], [pin.days[pin.days.length - 1].date, { date: '2026-12-16', balance: 32526 }]);
   assert.equal(variant(p, 'keep').low.balance - mv.atTarget.balance, 50000, 'разница с «если купить 10 декабря» — сама покупка');
-  assert.equal(p.typicalFree, 18638);
+  // обычно свободно — медиана шести месяцев прогноза; зарплата 10 января 2027 — накануне праздников, 30 декабря (T-10)
+  assert.equal(p.typicalFree, 20088);
 });
 
 test('Числа демо из docs/tech/scenarios.md, раздел 10', () => {
@@ -287,15 +291,16 @@ test('Числа демо из docs/tech/scenarios.md, раздел 10', () => {
   assert.equal(b23.free, -15887);
   assert.deepEqual([b10.free, b10.later.date, b10.later.min], [14325, '2026-12-10', -54724]);
   const n10 = payday(rich(), '2026-11-10'), n25 = payday(rich(), '2026-11-25');
-  assert.deepEqual([n10.payout.amount, n10.canSave, n10.suggested, n10.sharePct, n10.interest.amount], [78300, 20000, 11000, 14, 127]);
+  assert.deepEqual([n10.payout.amount, n10.canSave, n10.suggested, n10.sharePct, n10.interest.amount], [78300, 20000, 11000, 14, 75]);
   assert.deepEqual([n25.payout.amount, n25.suggested, n25.sharePct], [70470, 11000, 16]);
   const p = purchase(rich(), 60000, '2026-11-20');
   const card = variant(p, 'credit_card');
   assert.deepEqual(card.plan.payments, [{ date: '2026-11-25', amount: 11700 }, { date: '2026-12-17', amount: 48300 }]);
-  assert.deepEqual([card.graceEnd, card.overpay, card.late.overpay, card.minPayment, card.wait.hours], ['2027-01-08', 0, 2384, 3000, 4]);
-  assert.deepEqual(variant(p, 'installment').options.map((o) => [o.months, o.monthly, o.overpay]), [[3, 20974, 2922], [6, 10863, 5178], [12, 5820, 9840]]);
+  // карта: ставка — средняя полная стоимость кредита по картам, 50,5 % (финансовая модель, Д26), условно
+  assert.deepEqual([card.rateApr, card.graceEnd, card.overpay, card.late.overpay, card.minPayment, card.wait.hours], [0.505, '2027-01-08', 0, 4151, 3000, 4]);
+  assert.deepEqual(variant(p, 'installment').options.map((o) => [o.months, o.monthly, o.overpay]), [[3, 21042, 3126], [6, 10923, 5538], [12, 5879, 10548]]);
   const s80 = variant(purchase(rich(), 80000, '2027-01-15'), 'save');
-  assert.deepEqual([s80.perPayout, s80.payouts, s80.from, s80.interest], [26700, 3, '2026-12-17', 584]);
+  assert.deepEqual([s80.perPayout, s80.payouts, s80.from, s80.interest], [26700, 3, '2026-12-17', 399]);
 });
 
 // ---------------------------------------------------------------------
@@ -678,6 +683,17 @@ test('ТС-20: срок передачи денег по карте — по л�
   assert.ok(S.checkScenario(wrong).includes('wait:credit_card'));
 });
 
+test('ТС-20, СЦ-37: срок передачи денег по лимиту — меньше 50 000 ₽ строки нет, 13 000 → 0, 60 000 → 4 часа, 300 000 → 48 часов', () => {
+  for (const [limit, hours] of [[13000, 0], [49999, 0], [50000, 4], [60000, 4], [200000, 4], [200001, 48], [300000, 48], [0, 0], [null, 0], ['', 0]]) {
+    assert.equal(S.creditWaitHours(limit), hours, String(limit));
+  }
+  // демо: кредитный лимит к нехватке 1–9 ноября — 13 000 ₽, срока нет; у карты к покупке лимит 80 000 ₽ — 4 часа
+  const lim = M.offers(demo()).groups.flatMap((g) => g.offers).find((o) => o.type === 'limit');
+  assert.equal(lim.limit, 13000);
+  assert.equal(S.creditWaitHours(lim.limit), 0);
+  assert.equal(S.creditWaitHours(ctx.preapproved.credit_card.amount), 4);
+});
+
 test('Демо-покупка 60 000 ₽ к 20 ноября: при минусе в прогнозе кредита нет; с доходом 180 000 ₽ — карта и рассрочка рядом со своими деньгами', () => {
   const base = purchase(demo(), 60000, '2026-11-20');
   assert.deepEqual(base.credit.gate, ['forecast_shortfall'], 'минус 1 ноября');
@@ -696,7 +712,7 @@ test('Демо-покупка 60 000 ₽ к 20 ноября: при минусе
   assert.equal(card.overpay, 0);
   assert.ok(card.load <= 0.5);
   assert.equal(inst.options[0].months, 3);
-  assert.equal(inst.options[0].monthly, M.installmentTerms(60000, 0.29, 3, '2026-11-20').monthly);
+  assert.equal(inst.options[0].monthly, M.installmentTerms(60000, LIM, 3, '2026-11-20').monthly);
   assert.deepEqual(S.checkScenario(sc), []);
   assert.equal(hidden(purchase(rich(), 150000, '2026-11-20'), 'credit_card').reasons[0], 'over_limit', 'больше лимита 80 000 ₽');
   assert.deepEqual(hidden(purchase(rich(), 80000, '2027-01-15'), 'credit_card').reasons, ['own_enough']);
@@ -709,18 +725,18 @@ test('ТС-5: доход на счёте — по правилу начисле�
   assert.equal(S.depositInterest(20000, '2026-11-10', '2026-12-10', { rate: 0.14, accrual: 'daily' }), Math.round((20000 * 0.14 * 30) / 365));
   assert.equal(S.depositInterest(20000, '2026-11-10', '2026-12-10', { rate: 0.14, accrual: 'monthly_min' }), 0, 'ноябрь неполный, декабрь не закончился');
   assert.equal(S.depositInterest(20000, '2026-11-10', '2027-01-31', { rate: 0.14, accrual: 'monthly_min' }), Math.round((20000 * 0.14 * 62) / 365));
-  assert.equal(api.accounts.find((a) => a.type === 'savings_account').rate, 0.14);
+  assert.equal(api.accounts.find((a) => a.type === 'savings_account').rate, 0.0826, 'ставка демо — база финансовой модели (Д11), условно');
   const daily = payday(rich(), '2026-11-10');
   const save = variant(daily, 'save');
   assert.ok(save.lines.includes('scenario.save.accrual.daily') && save.lines.includes('scenario.save.withdraw'));
-  assert.equal(save.interest.rate, 0.14);
+  assert.equal(save.interest.rate, SAV);
   const min = payday(rich(), '2026-11-10', { savings: { accrual: 'monthly_min', withdrawAnytime: true } });
   const sm = variant(min, 'save');
   assert.ok(sm.lines.includes('scenario.save.accrual.min'));
   assert.ok(!sm.lines.includes('scenario.save.withdraw'), 'снятие уменьшает проценты');
   assert.equal(min.returnAnytime, false);
   assert.equal(sm.interest.amount, 0);
-  assert.equal(sm.interest.perMonth, Math.round((min.suggested * 0.14 * 31) / 365), 'за первый полный месяц — декабрь');
+  assert.equal(sm.interest.perMonth, Math.round((min.suggested * SAV * 31) / 365), 'за первый полный месяц — декабрь');
   assert.equal(sm.interest.conditional, false, 'правило начисления пришло из условий продукта');
   const noWithdraw = variant(payday(rich(), '2026-11-10', { savings: { withdrawAnytime: false } }), 'save');
   assert.ok(!noWithdraw.lines.includes('scenario.save.withdraw'));
@@ -767,14 +783,14 @@ test('ТС-10 и СЦ-24: свой счёт — без согласия; нов�
 });
 
 test('ТС-17 и СЦ-35: долг в банке дороже накопительного счёта — сценария выплаты нет (costly_debt)', () => {
-  const debt = payday(rich(), '2026-11-10', { debts: [{ kind: 'limit', balance: 10000, rateApr: 0.29 }] });
+  const debt = payday(rich(), '2026-11-10', { debts: [{ kind: 'limit', balance: 10000, rateApr: LIM }] });
   assert.equal(debt.show, false);
   assert.ok(debt.reasons.includes('costly_debt'));
-  assert.equal(payday(rich(), '2026-11-10', { debts: [{ kind: 'installment', balance: 10000, rateApr: 0.1 }] }).show, true, 'долг дешевле счёта');
+  assert.equal(payday(rich(), '2026-11-10', { debts: [{ kind: 'installment', balance: 10000, rateApr: 0.05 }] }).show, true, 'долг дешевле счёта: 5 % против 8,26 %');
   // без продукта банка отложенное ничего не приносит — дороже любой долг с процентами
   assert.ok(payday(rich({ offersConsent: false }), '2026-11-10', { savings: { has: false, balance: 0, rate: 0.14 }, debts: [{ kind: 'installment', balance: 10000, rateApr: 0.1 }] }).reasons.includes('costly_debt'));
   // принятая рассрочка на обучение 10 декабря: с этого дня выплаты сценария нет
-  const inst = { id: 'installment:2026-12-10', type: 'installment', billId: 'education', date: '2026-12-10', amount: 120000, rate: 0.29, ...M.installmentTerms(120000, 0.29, 6, '2026-12-10') };
+  const inst = { id: 'installment:2026-12-10', type: 'installment', billId: 'education', date: '2026-12-10', amount: 120000, rate: LIM, ...M.installmentTerms(120000, LIM, 6, '2026-12-10') };
   const st = { ...rich(), products: [inst] };
   for (const d of ['2026-12-10', '2026-12-17', '2026-12-25']) assert.ok(payday(st, d).reasons.includes('costly_debt'), d);
   const nov = payday(st, '2026-11-25');
@@ -884,10 +900,11 @@ test('ТС-11 и СЦ-30: с выпиской «можно отложить» н
 test('ТС-9: 60 дней с выплатами — карточка раз в день, только в окне выплаты, после решения не повторяется; пауза; «Не показывать»', () => {
   const st = rich();
   const days = Array.from({ length: 61 }, (_, i) => M.addDays('2026-11-01', i));
-  const run = (policy, hook = () => null) => {
+  const run = (policy, hook = () => null, until = days[days.length - 1]) => {
     let guard = S.scenarioGuard();
     const log = [];
     for (const d of days) {
+      if (d > until) break;
       const h = hook(d, guard);
       if (h) guard = h;
       const inp = S.payoutScenarioInput(st, { date: d, guard });
@@ -915,12 +932,17 @@ test('ТС-9: 60 дней с выплатами — карточка раз в �
   const decline = run(() => 'later');
   assert.deepEqual(decline.log.slice(0, 2).map((x) => x.date), ['2026-11-10', '2026-11-25']);
   assert.ok(decline.log.every((x) => !(x.date > '2026-11-25' && x.date <= '2026-12-25')), 'пауза до 25 декабря включительно');
-  assert.equal(decline.guard.types.payday.pausedUntil, '2026-12-25');
-  assert.deepEqual(S.scenarioStatus(decline.guard, '2026-12-01'), [{ type: 'payday', off: false, paused: true, pausedUntil: '2026-12-25' }]);
+  const declineNov = run(() => 'later', undefined, '2026-12-01');
+  assert.equal(declineNov.guard.types.payday.pausedUntil, '2026-12-25');
+  assert.deepEqual(S.scenarioStatus(declineNov.guard, '2026-12-01'), [{ type: 'payday', off: false, paused: true, pausedUntil: '2026-12-25' }]);
+  // после паузы — аванс 25 декабря (ещё в окне выплаты 26-го) и зарплата 10 января, выплаченная накануне праздников
+  // 30 декабря (T-10): два новых отказа — новая пауза на 30 дней
+  assert.deepEqual(decline.log.slice(2).map((x) => x.date), ['2026-12-26', '2026-12-30']);
+  assert.equal(decline.guard.types.payday.pausedUntil, '2027-01-29');
   // «Не показывать»: карточек нет до включения в «Мои данные»
   const optin = (d, g) => (d === '2026-12-16' ? S.scenarioAction(g, null, { action: 'opt_in', scenario: 'payday', date: d }).guard : null);
   const off = run((sc, d) => (d === '2026-11-10' ? 'opt_out' : 'transfer'), optin);
-  assert.deepEqual(off.log.map((x) => x.date), ['2026-11-10', '2026-12-17', '2026-12-25']);
+  assert.deepEqual(off.log.map((x) => x.date), ['2026-11-10', '2026-12-17', '2026-12-25', '2026-12-30']);
   assert.equal(off.guard.types.payday.off, false);
   // расчёт покупки по кнопке — при любом состоянии частоты
   for (const g of [decline.guard, run(() => 'opt_out').guard]) assert.deepEqual(S.scenarioEligibility(g, { type: 'purchase', key: 'purchase', date: '2026-12-01', trigger: 'user' }), { ok: true, reasons: [] });

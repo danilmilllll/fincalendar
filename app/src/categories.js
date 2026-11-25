@@ -185,13 +185,22 @@ const TEXT_RULES = Object.freeze([
   ['other', /маркетплейс|marketplace|интернет-магазин|онлайн-магазин|пункт выдачи|налог|штраф|госпошлин|почт|цвет[ыо]/, 0.6],
 ]);
 
-/** Описание операции → { id, confidence }. Ничего не подошло → { id: 'other', confidence: 0 }. */
-export function categoryByText(text) {
+/** Описание → { id, confidence } без правил из skip (Set id). Ничего не подошло → { id: 'other', confidence: 0 }. */
+function textCategory(text, skip) {
   const t = foldForMatch(text);
   if (!t) return { id: 'other', confidence: 0 };
-  for (const [id, re, confidence] of TEXT_RULES) if (re.test(t)) return { id, confidence };
+  for (const [id, re, confidence] of TEXT_RULES) if (!(skip && skip.has(id)) && re.test(t)) return { id, confidence };
   return { id: 'other', confidence: 0 };
 }
+
+/** Описание операции → { id, confidence }. Ничего не подошло → { id: 'other', confidence: 0 }. */
+export function categoryByText(text) {
+  return textCategory(text, null);
+}
+
+// Покупка и платёж — не перевод: «Оплата по QR СБП «Кофейня Ветка»», «Перевод в ТСЖ «Наш дом»» получают категорию
+// по названию (кафе, ЖКУ), а слова «перевод» и «СБП» в их описании категорию «Переводы» не дают
+const NOT_TRANSFER_TEXT = new Set(['transfers']);
 
 // Категории из данных банка (data/mock-bank-api.json) → категории трат. «everyday» — смешанная, решает MCC.
 const BANK_CATEGORY = Object.freeze({
@@ -258,7 +267,7 @@ export function explainCategory(op, rules) {
   }
   if (mccId && mccId !== 'other') return { id: mccId, source: 'mcc', confidence: 0.95 };
   if (bank && bank !== INCOME_CATEGORY.id) return { id: bank, source: 'bank', confidence: 0.9 };
-  const byText = categoryByText(text);
+  const byText = textCategory(text, o.type === 'card' || o.type === 'payment' ? NOT_TRANSFER_TEXT : null);
   if (byText.confidence > 0) return { id: byText.id, source: 'text', confidence: byText.confidence };
   if (mccId) return { id: mccId, source: 'mcc', confidence: 0.6 };
   if (o.type === 'payment') return { id: 'other', source: 'default', confidence: 0.3 };

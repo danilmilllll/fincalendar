@@ -13,7 +13,8 @@
    для программ без пересчёта, совпадают с вычисленными.
 6. finmodel.md и finmodel-brief.md построены из JSON; нет служебных слов, локальных
    путей, обычных пробелов перед ₽ и %; ссылки — только https.
-7. Инварианты продукта: правило «аккуратно», И-4, два гейта, контрольная группа.
+7. Инварианты продукта: правило «аккуратно», импорт выписок не увеличивает кредит, гейты по продуктам,
+   ячейки сценариев на раскатке, контрольная группа.
 """
 import json
 import os
@@ -36,7 +37,7 @@ TOL_REL = 1e-9
 TOL_ABS = 1e-6
 TEXT_NONE = ("более 60", "не достигается", "не набирается за 60 мес.")
 
-# Версия 24.11.2026 до финансовой проверки (из finmodel-data.json той версии).
+# Версия 24.11.2026 до уточнений (из finmodel-data.json той версии).
 REF_V24 = {
     "pess": {"npv": -178.64872557886918, "npv_5y": -229.34512474499596, "payback": None},
     "base": {"npv": -87.7698459533731, "npv_5y": -10.709948064130936, "payback": 51},
@@ -166,8 +167,10 @@ def main():
         e = data["scenarios"][sc]
         cmp(sc + ".npv", e["npv_3y_mln_rub"], r["npv"] / 1e6)
         cmp(sc + ".npv5", e["npv_5y_mln_rub"], r["npv_5y"] / 1e6)
-        cmp(sc + ".npv_pre", e["npv_3y_pre_tax_mln_rub"], r["npv_pre"] / 1e6)
+        # NPV до налога не публикуется; NPV после налога = (1 − налог) × NPV потока до налога.
         cmp(sc + ".npv_tax", e["npv_3y_mln_rub"], (1 - book_inputs[sc]["tax"]) * r["npv_pre"] / 1e6)
+        if "npv_3y_pre_tax_mln_rub" in e or "npv_5y_pre_tax_mln_rub" in e:
+            bad.append((sc + ".npv_pre_published", True, False))
         cmp(sc + ".roi", e["roi_3y"], r["roi"])
         cmp(sc + ".payback", e["payback_month"], r["payback"])
         cmp(sc + ".disc_payback", e["discounted_payback_month"], r["disc_payback"])
@@ -208,8 +211,24 @@ def main():
         for k, v in r["pilot"]["cell"].items():
             cmp(sc + ".cell." + k, cell[B.CELL_JSON[k]], v / 1e6 if k in B.CELL_MLN else v)
         g2 = data["gate2"][sc]
-        cmp(sc + ".gate2.month", g2["cohort_month"], r["pilot"]["cohort_month"])
-        cmp(sc + ".gate2.calc", g2["credit_for_all_month_calc"], r["pilot"]["m_monet_calc"])
+        rp = r["pilot"]
+        cmp(sc + ".gate2.month", g2["cohort_month"], rp["cohort_month"])
+        cmp(sc + ".gate2.calc", g2["credit_for_all_month_calc"], rp["m_monet_calc"])
+        # Гейт 2 по каждому продукту: «мостик», рассрочка (с рассрочкой из расчёта покупки), карта.
+        cmp(sc + ".gate2.bridge.cohort", g2["bridge"]["cohort_month"], rp["cohort_month"])
+        cmp(sc + ".gate2.bridge.calc", g2["bridge"]["gate_month_calc"], rp["m_monet_calc"])
+        cmp(sc + ".gate2.bridge.month", g2["bridge"]["gate_month"], rp["m_monet"])
+        cmp(sc + ".gate2.inst.cohort", g2["installment"]["cohort_month"], rp["cohort_i_month"])
+        cmp(sc + ".gate2.inst.calc", g2["installment"]["gate_month_calc"], rp["m_monet_inst_calc"])
+        cmp(sc + ".gate2.inst.month", g2["installment"]["gate_month"], rp["m_monet_inst"])
+        cmp(sc + ".gate2.card.month", g2["purchase_card"]["cards_month"], rp["cards_month"])
+        cmp(sc + ".gate2.card.calc", g2["purchase_card"]["gate_month_calc"], rp["m_monet_card_calc"])
+        cmp(sc + ".gate2.card.gate", g2["purchase_card"]["gate_month"], rp["m_monet_card"])
+        cmp(sc + ".gate2.card.n", g2["purchase_card"]["cards_before_gate2"], rp["cards_before_monet"])
+        cmp(sc + ".timeline.inst", e["pilot"]["installment_for_all_month"], rp["m_monet_inst"])
+        cmp(sc + ".timeline.card", e["pilot"]["purchase_card_for_all_month"], rp["m_monet_card"])
+        cmp(sc + ".timeline.review1", e["pilot"]["review1_month"], rp["review1_month"])
+        cmp(sc + ".timeline.review2", e["pilot"]["review2_month"], rp["review2_month"])
         pw = M.power(book_inputs[sc])
         for k, v in pw.items():
             cmp(sc + ".power." + k, data["power"][sc][k], v)
@@ -221,7 +240,33 @@ def main():
         cmp("gate.60." + key, gj["thresholds"]["five_years"][key], g[kind + "_60"])
     cmp("gate.low", gj["forward_npv_decision_low_activity_mln_rub"], g["fwd_dec_active_low"] / 1e6)
     go = M.gate(vo, act_low=vp["active_share"])
-    cmp("gate.option", gj["option_break_even_probability"], -g["pv_to_gate"] / go["fwd_dec"])
+    cmp("gate.option.full", gj["option_break_even_probability_full_world"], -g["pv_to_gate"] / go["fwd_dec"])
+    gopt = M.gate_option(vb, vo)
+    cmp("gate.option.full2", gj["option_break_even_probability_full_world"], gopt["p_full"])
+    cmp("gate.option.visible", gj["option_break_even_probability_gate_visible"], gopt["p_visible"])
+    cmp("gate.option.fwd_visible", gj["forward_npv_decision_gate_visible_mln_rub"], gopt["fwd_dec_visible"] / 1e6)
+    cmp("gate.price", gj["pilot_price_mln_rub"], res["base"]["pilot"]["loss_stop_gate"] / 1e6)
+    # Мир слабых эффектов: подключение и активность — база, эффекты — пессимистичные (полный пересчёт).
+    we = M.weak_effects(vb, vp)
+    fw = data["sensitivity"]["full_recalc"]["weak_effects"]
+    cmp("weak.npv", fw["npv_3y_mln_rub"], we["npv"] / 1e6)
+    cmp("weak.npv5", fw["npv_5y_mln_rub"], we["npv_5y"] / 1e6)
+    cmp("weak.fwd", fw["forward_npv_decision_mln_rub"], we["fwd_dec"] / 1e6)
+    cmp("weak.cum1", fw["cum_pre_tax_review1_mln_rub"], we["cum_review1"] / 1e6)
+    cmp("weak.cum2", fw["cum_pre_tax_review2_mln_rub"], we["cum_review2"] / 1e6)
+    cmp("weak.loss1", gj["weak_effects_loss_to_review1_mln_rub"], -we["cum_review1"] / 1e6)
+    cmp("weak.loss2", gj["weak_effects_loss_to_review2_mln_rub"], -we["cum_review2"] / 1e6)
+    # MAU приложения и ставка дисконтирования: полный пересчёт и пороги, которые обнуляют NPV за 5 лет.
+    scl = M.scale_checks(vb)
+    frj = data["sensitivity"]["full_recalc"]
+    for key in ("mau_mid", "mau_lo", "disc_lo", "disc_hi"):
+        cmp("scale.%s.npv" % key, frj[key]["npv_3y_mln_rub"], scl[key]["npv"] / 1e6)
+        cmp("scale.%s.npv5" % key, frj[key]["npv_5y_mln_rub"], scl[key]["npv_5y"] / 1e6)
+        cmp("scale.%s.pb" % key, frj[key]["payback_month"], scl[key]["payback"])
+    cmp("scale.mau_zero", frj["mau_npv5_zero_mln"], scl["mau_npv5_zero"])
+    cmp("scale.disc_zero", frj["discount_rate_npv5_zero"], scl["disc_npv5_zero"])
+    cmp("scale.mau_zero_full", M.summarize(M.with_(vb, mau=scl["mau_npv5_zero"]))["npv_5y"] / 1e6, 0.0)
+    cmp("scale.disc_zero_full", M.summarize(M.with_(vb, disc_rate=scl["disc_npv5_zero"]))["npv_5y"] / 1e6, 0.0)
     gl = M.gate(vb, salary_mau_override=lead_salary, leader=True)
     cmp("gate.leader.dec", gj["forward_npv_mln_rub"]["leader"]["decision"], gl["fwd_dec"] / 1e6)
     # Порог на горизонте решения действительно обнуляет NPV вперёд (полный пересчёт).
@@ -281,8 +326,8 @@ def main():
         cmp("casc.%s.gate" % row["key"], j["loss_if_stopped_at_gate_mln_rub"], row["loss_stop_gate"] / 1e6)
     hist = M.history(vb, vp, vo)
     o = data["before_after"]["other"]
-    cmp("other.pess_gate.without", o["pess_gate"]["without"], hist["pess"]["loss_stop_gate_no_f20"] / 1e6)
-    cmp("other.leader.without", o["leader_npv"]["without"], hist["leader"]["npv_no_f12"] / 1e6)
+    cmp("other.pess_gate.without", o["pess_gate"]["without"], hist["pess"]["loss_stop_gate_no_shift"] / 1e6)
+    cmp("other.leader.without", o["leader_npv"]["without"], hist["leader"]["npv_no_cost_scaling"] / 1e6)
     cmp("other.cell.v24", o["cell_shows"]["v24"], hist["cell"]["shows_3m"])
     lev = M.levers(vb, vp, vo)
     for i, x in enumerate(data["levers"]):
@@ -324,6 +369,9 @@ def main():
     gate2 = [(sc, book_inputs[sc]["m_monet"], res[sc]["pilot"]["m_monet_calc"]) for sc in P.SCEN]
     rep.check("гейт 2 во входах (С10) = расчёт по объёму когорты, все сценарии",
               all(a == b_ for _, a, b_ in gate2), repr(gate2))
+    gate2p = [(sc, k, book_inputs[sc][k], M.gate2_months(book_inputs[sc])[k]) for sc in P.SCEN for k in M.GATE2_KEYS]
+    rep.check("гейт 2 по каждому продукту: С10, С18, С20 во входах = расчёт по когортам «мостика», рассрочки и карт",
+              all(a == b_ for _, _, a, b_ in gate2p), repr([x for x in gate2p if x[2] != x[3]]))
 
     # 5. Сводные листы = JSON; записанные значения = вычисленные.
     bad = []
@@ -389,14 +437,36 @@ def main():
                 found.append((name, pat))
     rep.check("нет служебных слов, заглушек и локальных путей (md, brief, json, xlsx)", not found,
               repr(found) if found else "")
+    # Коды внутреннего рецензирования и служебные имена — не для внешнего читателя.
+    internal = [r"\b[FEJ]-\d", r"\bИ-\d", r"финансов\w* пров[е]рк", r"\bЗамеч[а]ни", r"metrics_h[a]ndoff",
+                r"\bпр[а]вк[аиу]\b"]
+    found = []
+    for name, text in texts.items():
+        for pat in internal:
+            if name == "finmodel-data.json" and "h[a]ndoff" in pat:
+                continue  # прежнее имя блока оставлено ключом-синонимом для ссылок паспорта метрик
+            if re.search(pat, text, re.I):
+                found.append((name, pat, re.search(pat, text, re.I).group(0)))
+    rep.check("нет кодов внутреннего рецензирования и служебных имён (md, brief, json, xlsx)", not found,
+              repr(found[:5]) if found else "")
+    rep.check("metrics_inputs и прежнее имя блока совпадают",
+              data.get("metrics_inputs") is not None and data.get("metrics_inputs") == data.get("metrics_handoff"))
     typo_bad = []
     for name in ("finmodel.md", "finmodel-brief.md"):
         t = texts[name]
         typo_bad += [(name, x) for x in re.findall(r".{0,20}\d(?: | )(?:%|₽).{0,5}", t)]
         typo_bad += [(name, x) for x in re.findall(r".{0,20}(?:млн|тыс\.|млрд|трлн) ₽", t)]
         typo_bad += [(name, x) for x in re.findall(r".{0,20}\d(?:%|₽)", t)]
-    rep.check("типографика md: неразрывный пробел (&nbsp;) перед ₽ и %", not typo_bad,
+    for name in ("finmodel.md", "finmodel-brief.md"):
+        t = texts[name]
+        typo_bad += [(name, "U+00A0") for _ in re.findall("\u00a0", t)][:1]
+        typo_bad += [(name, x) for x in re.findall(r".{0,20}№ \d", t)]
+    rep.check("типографика md: неразрывный пробел (&nbsp;) перед ₽ и %, после №; без символа U+00A0", not typo_bad,
               repr(typo_bad[:5]) if typo_bad else "")
+    props = wb.properties
+    rep.check("свойства книги: автор и название — команда проекта",
+              props.creator == "Команда Kaizen" and props.title == "Финансовая модель Финкалендаря",
+              "%s / %s" % (props.creator, props.title))
     links = re.findall(r"\]\(([^)]+)\)", md + brief)
     rep.check("ссылки в md — только на страницы в интернете", all(x.startswith("https://") for x in links),
               "%d ссылок" % len(links))
@@ -416,10 +486,41 @@ def main():
             lim = d["pilot_active"] + d["credit_share"] * s["act"][i] + 1e-6
             ok &= s["act_credit"][i] <= lim and close(s["act_credit"][i], s["cred_pre"][i])
     rep.check("до гейта 2 кредитные предложения — только тестовая группа пилота и кредитная доля раскатки", ok)
-    ok = all(close(s_sc * a, ac * a_s) for sc in P.SCEN
-             for s_sc, a, ac, a_s in zip(res[sc]["s"]["act_scen_credit"], res[sc]["s"]["act"],
-                                         res[sc]["s"]["act_credit"], res[sc]["s"]["act_scen"]))
-    rep.check("кредитные варианты расчёта покупки — та же доля, что у кредитных предложений календаря", ok)
+    ok = True
+    for sc in P.SCEN:
+        d, s = res[sc]["d"], res[sc]["s"]
+        mc = int(d["m_monet_card"])
+        for i in range(M.N):
+            a, a_s = s["act"][i], s["act_scen"][i]
+            ok &= close(s["act_scen_credit_inst"][i] * a, s["act_credit_inst"][i] * a_s)
+            card_base = s["cred_pre"][i] if i + 1 < mc else a
+            ok &= close(s["act_scen_credit_card"][i] * a, card_base * a_s)
+    rep.check("кредитные варианты расчёта покупки — та же доля, что у кредитных предложений календаря, "
+              "до гейта 2 своего продукта", ok)
+    ok = True
+    for sc in P.SCEN:
+        d, s = res[sc]["d"], res[sc]["s"]
+        mi = int(d["m_monet_inst"])
+        for t in range(1, min(mi, M.N + 1)):
+            i = t - 1
+            lim = d["pilot_active"] + d["credit_share"] * s["act"][i] + 1e-6
+            ok &= s["act_credit_inst"][i] <= lim and close(s["act_credit_inst"][i], s["cred_pre"][i])
+    rep.check("до гейта 2 рассрочки (С18) рассрочку видят только тестовая группа пилота и кредитная доля раскатки", ok)
+    ok = True
+    for sc in P.SCEN:
+        d, s = res[sc]["d"], res[sc]["s"]
+        ms, ce = int(d["m_scale"]), int(d["m_scale"] + d["scen_cell_months"])
+        on = 1.0 if book_inputs[sc]["pay_new"] >= d["pay_be_new"] else 0.0
+        ok &= d["pay_on"] == on
+        for t in range(ms, M.N + 1):
+            i = t - 1
+            if t < ce:
+                ok &= close(s["act_scen"][i], s["act"][i] * d["scen_share_roll"]) and close(s["act_pay"][i],
+                                                                                               s["act_scen"][i])
+            else:
+                ok &= close(s["act_scen"][i], s["act"][i]) and close(s["act_pay"][i], s["act"][i] * on)
+    rep.check("сценарии на раскатке — ячейка «вкл» (Д37) на Д38 месяцев, затем у всех; сценарий выплаты после "
+              "ячеек — только при Д12 ≥ Д14 (Д39)", ok)
     rep.check("интерчейндж до начала раскатки не учитывается",
               all(max(res[sc]["s"]["R5"][:int(res[sc]["d"]["m_scale"]) - 1]) == 0 for sc in P.SCEN))
     rep.check("гейт 1 раньше раскатки, раскатка не раньше гейта 1 + 1 месяц",
@@ -438,7 +539,8 @@ def main():
         _, hi = M.run(M.with_(v, imp_share=max(book_inputs["opt"]["imp_share"], 0.5)))
         for k in ("R1", "R2", "R10", "R11", "R12", "R13", "R14"):
             i4 &= all(close(a, b_) for a, b_ in zip(lo[k], hi[k]))
-    rep.check("правило И-4: импорт выписок не меняет кредитные и сценарные драйверы (R1, R2, R10–R14)", i4)
+    rep.check("импорт выписок не меняет кредитные и сценарные драйверы (R1, R2, R10–R14): выписка может только "
+              "уменьшить или убрать кредитное предложение", i4)
     rep.check("сценарии до пилота не работают, в пилоте — только ячейка «вкл»",
               all(max(res[sc]["s"]["act_scen"][:int(res[sc]["d"]["m_pilot"]) - 1]) == 0
                   and all(res[sc]["s"]["act_scen"][t - 1] <= res[sc]["s"]["act"][t - 1] * res[sc]["d"]["scen_share"] + 1e-9

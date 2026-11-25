@@ -1,6 +1,6 @@
 {
  "file": "layout-lines.pdf",
- "title": "Строки без шапки таблицы: дата, описание и сумма со знаком",
+ "title": "Строки без шапки таблицы: дата, описание и сумма со знаком, подвал с исполнителем под последней операцией",
  "today": "2026-10-11",
  "expect": {
   "ok": true
@@ -11,7 +11,7 @@
  },
  "totals": {
   "income": 9800,
-  "expense": 8138.4
+  "expense": 8450.8
  },
  "operations": [
   {
@@ -69,12 +69,20 @@
    "type": "transfer",
    "category": "transfers",
    "counterparty": "Перевод между своими счетами"
+  },
+  {
+   "date": "2026-10-10",
+   "amount": -312.4,
+   "type": "card",
+   "category": "health",
+   "counterparty": "Аптека «Зелёный лист»"
   }
  ],
  "recurring": [],
  "redaction": {
   "fio": 2,
-  "snils": 1
+  "snils": 1,
+  "person_name": 1
  },
  "pii": [
   {
@@ -91,6 +99,10 @@
   {
    "type": "snils",
    "value": "223-334-556 01"
+  },
+  {
+   "type": "person_name",
+   "value": "Петрова Анна"
   }
  ],
  "keep": [

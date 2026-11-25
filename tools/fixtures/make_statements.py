@@ -931,6 +931,8 @@ def layout6():
                     (D(2026, 10, 7), 'pharmacy', 455.9), (D(2026, 10, 8), 'groceries', 2044)]:
         o.buy(d, k, a, desc_fmt='{m}')
     o.add(D(2026, 10, 9), 'Перевод Ким Д.О. на свой счёт', -3000, 'transfer', 'transfers', 'Перевод между своими счетами', pii={'fio': 1})
+    # последняя строка перед подвалом — покупка: если подвал приклеится к ней, имя исполнителя попадёт в название магазина
+    o.buy(D(2026, 10, 10), 'pharmacy', 312.4, desc_fmt='{m}')
     ops = o.sorted()
     pdf = Pdf()
     pdf.new_page()
@@ -1410,9 +1412,7 @@ def csv_currency():
         lines.append(';'.join([ddmmyyyy(d), desc, amt, cur, num(bal) if shown else '']))
         if type_:
             o.add(d, desc, rub, type_, cat, cp, pii=pii)
-    (OUT / 'export-currency-column.csv').write_text('﻿' + '
-'.join(lines) + '
-', encoding='utf-8', newline='')
+    (OUT / 'export-currency-column.csv').write_text('\ufeff' + '\r\n'.join(lines) + '\r\n', encoding='utf-8', newline='')
     ops = o.sorted()
     truth = base_truth('export-currency-column.csv', 'CSV: одна колонка суммы и колонка «Валюта» — доллары и евро при рублёвом остатке; '
                        'сумма в рублях — по разнице остатков, операция в валюте без остатка не добавляется',
@@ -1597,8 +1597,7 @@ def build_only(names):
             last_same = max([i for i, m in enumerate(manifest) if m['file'].startswith(kind)], default=len(manifest) - 1)
             manifest.insert(last_same + 1, entry)
         print(f'{entry["file"]:40} {(OUT / entry["file"]).stat().st_size:>8}')
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '
-', encoding='utf-8')
+    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 
 
 def build_all(use_chrome):
@@ -1642,8 +1641,7 @@ def build_all(use_chrome):
     for t in truths:
         if t['file'] not in [m['file'] for m in manifest]:
             manifest.append(manifest_entry(t))
-    (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '
-', encoding='utf-8')
+    (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 
 
 def digests(folder):

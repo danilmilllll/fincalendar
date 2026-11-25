@@ -161,7 +161,7 @@ isOwnTransfer(op)        // перевод между своими счетам�
 | `npm run check` | офлайн-режим собранного файла: политика CSP и ни одного внешнего адреса |
 | `npm run verify` | `npm test`, `npm run build` и `npm run check` подряд — перед коммитом |
 | `npm run ci:local` | шаги CI на своём компьютере (`--quick` — без Chrome, `--log <файл.md>` — журнал прогона) |
-| `node tools/statement-cli.mjs --eval --summary` | разбор синтетических выписок против эталонов и поиск утечек персональных данных |
+| `node tools/statement-cli.mjs --eval --summary` | разбор синтетических выписок против эталонов и поиск утечек персональных данных (`npm run statement -- --eval --summary`). В CI вывод `--eval` дополнительно проходит строгую сверку `EVAL_GATE` из `ci.yml`: провал — любое расхождение операции с эталоном (не найдена или лишняя, знак, тип, категория, контрагент), а не только итогов |
 | `npm run android` | `tools/android/build_apk.py` (python3, python или `py -3`): копирует `app/index.html` в оболочку и собирает `release/Finkalendar-<версия>.apk`; `npm run android -- --check-fresh` — APK собран из текущего `app/index.html` |
 
 Переводы строк задаёт `.gitattributes`: текст — LF в любом клоне, `app/index.html` и примеры выписок — байты как есть. Поэтому сборка, APK и контрольные суммы совпадают побайтно на Windows, Linux и macOS; CI проверяет это заданием `eol`.

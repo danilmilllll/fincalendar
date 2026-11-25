@@ -410,12 +410,23 @@ public final class MainActivity extends Activity {
     // ------------------------------------------------------------------
 
     private void handleIntent(Intent intent) {
-        final IncomingFiles.Source source = IncomingFiles.sourceOf(intent);
+        final IncomingFiles.Source source;
+        try {
+            source = IncomingFiles.sourceOf(intent);
+        } catch (RuntimeException e) {
+            // Экран открыт другим приложениям: подделанный Intent (например, Parcelable неизвестного класса
+            // в extras — BadParcelableException) не роняет приложение, а страница получает ошибку приёма файла
+            reportShareError(IncomingFiles.ERROR_READ_FAILED);
+            return;
+        }
         if (source == null) {
             return;
         }
         io.execute(() -> {
-            IncomingFiles.Result result = IncomingFiles.read(getContentResolver(), source);
+            // Чтение — отдельной задачей с пределом времени: источник, который не отдаёт данные, не держит приём
+            // бесконечно — по истечении срока файл закрывается, и страница получает ошибку read_failed
+            IncomingFiles.Result result = IncomingFiles.readWithin(io, getContentResolver(), source,
+                    IncomingFiles.READ_TIMEOUT_MS);
             ui.post(() -> onIncomingFile(result));
         });
     }

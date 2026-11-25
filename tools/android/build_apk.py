@@ -11,14 +11,16 @@
 
 Шаги:
   1. веб-часть: node app/build.mjs --check сверяет app/index.html с исходниками app/src; если файл устарел —
-     node app/build.mjs пересобирает его (пропуск шага: --skip-web-build);
+     node app/build.mjs пересобирает его (пропуск шага: --skip-web-build). Если в файле переводы строк CRLF
+     (клон с core.autocrlf=true), они приводятся к LF: в APK всегда идут байты с LF, как в репозитории;
   2. Gradle :app:assembleRelease (или assembleDebug): задача copyWebApp кладёт app/index.html в assets/www;
   3. копия в release/Finkalendar-3.0.0.apk и файл контрольной суммы release/Finkalendar-3.0.0.apk.sha256;
   4. проверка APK: пакет, версия, minSdk/targetSdk, ни одного разрешения, allowBackup=false,
-     usesCleartextTraffic=false, наружу открыта только главная activity; подпись (apksigner) и отпечаток
-     демо-ключа; выравнивание (zipalign); в архиве только код, ресурсы и assets/www/index.html, размер;
-     assets/www/index.html совпадает с app/index.html; мост FinNative в коде; странице уходит только
-     имя statement.pdf или statement.csv; адресов для внешнего браузера в коде нет.
+     usesCleartextTraffic=false, наружу открыта только главная activity, у неё taskAffinity=""; подпись
+     (apksigner) и отпечаток демо-ключа; выравнивание (zipalign); в архиве только код, ресурсы
+     и assets/www/index.html, размер; assets/www/index.html совпадает с app/index.html (переводы строк
+     CRLF в рабочей копии не считаются отличием); мост FinNative в коде; странице уходит только имя
+     statement.pdf или statement.csv; адресов для внешнего браузера в коде нет.
 
 Инструменты ищутся по порядку: ключи --java-home/--sdk-dir → android/.toolchain/android-toolchain.json
 (пишет setup_toolchain.py) → переменные JAVA_HOME и ANDROID_HOME → стандартные папки установки.
@@ -46,7 +48,6 @@ ANDROID = ROOT / "android"
 WEB_APP = ROOT / "app" / "index.html"
 RELEASE_DIR = ROOT / "release"
 DEFAULT_STATE_DIR = ANDROID / ".toolchain"
-DEMO_FINGERPRINT = ANDROID / "keystore" / "fincalendar-demo.sha256"
 PACKAGE = "ru.kaizen.fincalendar"
 VERSION = "3.0.0"
 VERSION_CODE = "30000"
@@ -81,6 +82,25 @@ def sha256(path: pathlib.Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def lf(data: bytes) -> bytes:
+    """Переводы строк — только LF, как в node app/build.mjs --check (CRLF и одиночный CR → LF)."""
+    return re.sub(rb"\r\n?", b"\n", data)
+
+
+def same_web(apk_web: bytes, repo_web: bytes) -> tuple[bool, str]:
+    """Веб-часть в APK и app/index.html: (содержимое совпадает, пояснение). Различие только в переводах строк
+    не считается отличием: браузер приводит CRLF к LF ещё до разбора страницы, и build.mjs --check тоже."""
+    if apk_web == repo_web:
+        return True, ""
+    if lf(apk_web) != lf(repo_web):
+        return False, ""
+    if b"\r" in repo_web and b"\r" not in apk_web:
+        return True, ("app/index.html с переводами строк CRLF (клон с core.autocrlf=true) — содержимое совпадает; "
+                      "в APK байты с LF, как в репозитории")
+    return True, ("веб-часть в APK с переводами строк CRLF — содержимое совпадает с app/index.html; "
+                  "пересоберите APK, чтобы в нём были байты с LF, как в репозитории")
 
 
 # ----------------------------------------------------------------------------------------------
@@ -271,10 +291,11 @@ def verify_apk(apk: pathlib.Path, sdk: pathlib.Path, env: dict, debug: bool, exp
     checks.ok(len(web) > 10_000 and b"<html" in web[:4096].lower(),
               f"веб-часть в APK: {len(web)} байт" + (f", в архиве сжата до {web_info.compress_size} байт" if web_info else ""))
     if WEB_APP.exists():
-        same = hashlib.sha256(web).hexdigest() == sha256(WEB_APP)
-        checks.ok(same, "assets/www/index.html совпадает с app/index.html" if same else
-                  "assets/www/index.html отличается от текущего app/index.html (APK собран из другой версии)",
+        same, note = same_web(web, WEB_APP.read_bytes())
+        checks.ok(same, ("assets/www/index.html совпадает с app/index.html" + (f" по содержимому: {note}" if note else ""))
+                  if same else "assets/www/index.html отличается от текущего app/index.html (APK собран из другой версии)",
                   warn=not compare_web)
+        checks.ok(b"\r" not in web, "в веб-части APK переводы строк LF, как в репозитории", warn=not compare_web)
     for needle, what in [(b"Lru/kaizen/fincalendar/NativeBridge;", "класс моста NativeBridge"),
                          (b"Landroid/webkit/JavascriptInterface;", "аннотации @JavascriptInterface"),
                          (b"openBankApps", "метод openBankApps"), (b"FinNative", "имя объекта FinNative"),
@@ -309,6 +330,10 @@ def verify_apk(apk: pathlib.Path, sdk: pathlib.Path, env: dict, debug: bool, exp
         components = [e for e in elements if e["tag"] in ("activity", "activity-alias", "service", "receiver", "provider")]
         exported = [e["attrs"].get("name") for e in components if e["attrs"].get("exported") == "true"]
         checks.ok(exported == [PACKAGE + ".MainActivity"], f"наружу открыта только MainActivity: {exported}")
+        main_activity = next((e for e in components if e["attrs"].get("name") == PACKAGE + ".MainActivity"), None)
+        affinity = main_activity["attrs"].get("taskAffinity") if main_activity else None
+        checks.ok(affinity == "", "у MainActivity taskAffinity=\"\" — защита от подмены задачи (StrandHogg)"
+                  if affinity == "" else f"у MainActivity нет taskAffinity=\"\": {affinity!r}")
         checks.ok(not any(e["tag"] in ("service", "receiver", "provider") for e in components),
                   "нет служб, приёмников и провайдеров данных")
         mimes = {e["attrs"].get("mimeType") for e in elements if e["tag"] == "data" and e["attrs"].get("mimeType")}
@@ -323,11 +348,12 @@ def verify_apk(apk: pathlib.Path, sdk: pathlib.Path, env: dict, debug: bool, exp
               "подпись APK Signature Scheme v2 проверена (apksigner)")
     m = re.search(r"Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})", signer)
     digest = m.group(1) if m else "?"
-    demo = DEMO_FINGERPRINT.read_text(encoding="utf-8").split()[0] if DEMO_FINGERPRINT.exists() else ""
+    demo = check_shell.demo_key_digests()[0]
     if debug:
         checks.ok(bool(m), f"отладочная подпись: {digest}")
     elif expect_demo_key:
-        checks.ok(digest == demo, f"подписан демо-ключом android/keystore/fincalendar-demo.p12: {digest}")
+        checks.ok(bool(demo) and digest == demo, f"подписан демо-ключом android/keystore/fincalendar-demo.p12: {digest}"
+                  + ("" if demo else " (нет отпечатка в android/keystore/fincalendar-demo.cert-sha256.txt)"))
     else:
         checks.ok(bool(m) and digest != demo, f"подписан продакшен-ключом: {digest}")
     dn = re.search(r"Signer #1 certificate DN: (.+)", signer)
@@ -347,7 +373,8 @@ def web_in_apk(apk: pathlib.Path) -> bytes | None:
 
 
 def check_fresh(apk: pathlib.Path) -> int:
-    """APK собран из текущего app/index.html? Без JDK и Android SDK: сравниваются байты веб-части."""
+    """APK собран из текущего app/index.html? Без JDK и Android SDK: сравнивается веб-часть; различие только
+    в переводах строк (клон с core.autocrlf=true) отставанием не считается."""
     if not apk.exists():
         print(f"нет файла {apk}: соберите APK командой npm run android")
         return 1
@@ -358,9 +385,15 @@ def check_fresh(apk: pathlib.Path) -> int:
     if not WEB_APP.exists():
         print("нет app/index.html: соберите веб-часть командой npm run build")
         return 1
-    apk_sha, web_sha = hashlib.sha256(web).hexdigest(), sha256(WEB_APP)
-    if apk_sha == web_sha:
+    repo = WEB_APP.read_bytes()
+    apk_sha, web_sha = hashlib.sha256(web).hexdigest(), hashlib.sha256(repo).hexdigest()
+    same, note = same_web(web, repo)
+    if same and not note:
         print(f"{apk.name} собран из текущего app/index.html (SHA-256 {web_sha})")
+        return 0
+    if same:
+        print(f"{apk.name} собран из текущего app/index.html: {note}. SHA-256 веб-части в APK {apk_sha}, "
+              f"app/index.html {web_sha}, с переводами строк LF — {hashlib.sha256(lf(repo)).hexdigest()}")
         return 0
     print(f"{apk.name} отстал от app/index.html: в APK веб-часть с SHA-256 {apk_sha}, в репозитории — {web_sha}. "
           "Пересоберите APK: npm run android")
@@ -435,10 +468,20 @@ def main() -> int:
                 fail("не найден Node.js 18+ для сборки app/index.html; установите его или запустите с --skip-web-build")
             if web_build_needed(node):
                 run([node, str(ROOT / "app" / "build.mjs")], env, ROOT)
+            elif WEB_APP.exists() and b"\r" in WEB_APP.read_bytes():
+                # build.mjs --check не видит разницы в переводах строк, а в APK должны идти байты с LF
+                log("app/index.html совпадает с исходниками, но с переводами строк CRLF (клон с core.autocrlf=true) — "
+                    "пересобираю его, чтобы в APK шли байты с LF")
+                run([node, str(ROOT / "app" / "build.mjs")], env, ROOT)
             else:
                 log("app/index.html совпадает с исходниками app/src (node app/build.mjs --check) — пересборка не нужна")
         if not WEB_APP.exists() or WEB_APP.stat().st_size == 0:
             fail("нет app/index.html: соберите веб-часть командой node app/build.mjs")
+        if b"\r" in WEB_APP.read_bytes():
+            # --skip-web-build: содержимое не трогаем, меняем только переводы строк — те же байты, что пишет build.mjs
+            WEB_APP.write_bytes(lf(WEB_APP.read_bytes()))
+            log("в app/index.html были переводы строк CRLF (клон с core.autocrlf=true): приведены к LF, содержимое "
+                "не менялось — в APK идут байты с LF")
         log(f"веб-часть: app/index.html, {WEB_APP.stat().st_size} байт, SHA-256 {sha256(WEB_APP)}")
         gradle = pick_gradle(args, state, env)
         task = f":app:assemble{variant.capitalize()}"

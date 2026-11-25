@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { importStatement, statementMonths, LOW_CONFIDENCE, STATEMENT_PARSER_VERSION } from '../src/statement/index.js';
 import { LIMITS, ERROR_MESSAGES } from '../src/statement/errors.js';
 import { PII_TYPES } from '../src/statement/pii.js';
@@ -319,4 +320,69 @@ test('Маленькая CSV-выписка: категории по описа�
   assert.equal(types.person_name, 3);
   assert.equal(types.phone, 1);
   assert.equal(types.card, 1);
+});
+
+test('Остатки: входящий и исходящий — из колонки остатка, если цепочка сходится; напечатанные главнее; при разрыве не выводятся', async () => {
+  const head = ['Выписка по счёту ••4410', 'Период: 01.10.2026 - 07.10.2026', 'Дата;Описание;Сумма;Остаток'];
+  const rows = [
+    ['01.10.2026', 'Зарплата ООО «Вектор»', '50000,00', '51500,00'],
+    ['03.10.2026', 'Кофейня «Ветка»', '-350,00', '51150,00'],
+    ['05.10.2026', 'Аптека «Зелёный лист»', '-1200,50', '49949,50'],
+    ['07.10.2026', 'Такси «Попутчик»', '-410,00', '49539,50'],
+  ];
+  const run = (lines) => importStatement({ text: lines.join('\n') }, { today: TODAY });
+  const balances = (r) => [r.statement.openingBalance, r.statement.closingBalance, r.statement.balanceSource];
+  // старые операции сверху и новые сверху: входящий — остаток до первой по времени операции, исходящий — после последней
+  for (const [label, list] of [['старые сверху', rows], ['новые сверху', [...rows].reverse()]]) {
+    const r = await run([...head, ...list.map((x) => x.join(';'))]);
+    assert.equal(r.ok, true, label);
+    assert.equal(r.checks.balanceChain, true, label);
+    assert.deepEqual(balances(r), [1500, 49539.5, 'column'], label);
+    assert.deepEqual(r.operations.map((op) => op.date), ['2026-10-01', '2026-10-03', '2026-10-05', '2026-10-07'], label);
+  }
+  // остатки напечатаны в шапке — берём их, источник «printed»
+  const printed = await run([...head.slice(0, 2), 'Входящий остаток: 1 500,00', 'Исходящий остаток: 49 539,50', head[2], ...rows.map((x) => x.join(';'))]);
+  assert.deepEqual(balances(printed), [1500, 49539.5, 'printed']);
+  // цепочка остатков разорвана — выводить остатки не из чего
+  const broken = await run([...head, ...rows.map((x, i) => (i === 2 ? [x[0], x[1], x[2], '40000,00'] : x).join(';'))]);
+  assert.equal(broken.checks.balanceChain, false);
+  assert.deepEqual(balances(broken), [null, null, null]);
+  // эталоны: у двух выгрузок остатки выведены из колонки, у сюжета — напечатаны в выписке
+  for (const [file, source] of [['export-cp1251.csv', 'column'], ['export-comma-overdraft.csv', 'column'], ['story-other-bank.pdf', 'printed']]) {
+    const truth = TRUTHS.find((t) => t.file === file);
+    assert.ok(truth, file);
+    assert.equal(truth.statement.balanceSource, source, `${file}: эталон`);
+    const r = await resultOf(truth);
+    assert.equal(r.statement.balanceSource, source, file);
+    assert.equal(r.statement.closingBalance, truth.statement.closingBalance, file);
+  }
+});
+
+test('Выписка без таблицы: строка подвала «Исполнитель: …» не приклеивается к описанию последней операции', async () => {
+  const truth = TRUTHS.find((t) => t.file === 'layout-lines.pdf');
+  const r = await resultOf(truth);
+  assert.equal(r.ok, true);
+  assert.equal(r.statement.layout, 'pdf:lines:both');
+  const last = r.operations[r.operations.length - 1];
+  assert.deepEqual([last.date, last.amount, last.counterparty], ['2026-10-10', -312.4, 'Аптека «Зелёный лист»']);
+  assert.equal(last.category, 'health');
+  for (const op of r.operations) assert.ok(!/Исполнитель|Петров/.test(op.counterparty), op.counterparty);
+});
+
+test('Тестовые PDF воспроизводимы: постоянные /ID и даты в метаданных, без XMP с датой и идентификатором печати', () => {
+  // зашифрованный пример пересоздаётся только по явному ключу генератора, испорченный — обрезок другого файла
+  const skip = new Set(['encrypted-2468.pdf', 'negative-damaged.pdf']);
+  const files = readdirSync(SAMPLES_DIR).filter((n) => n.endsWith('.pdf') && !skip.has(n)).sort();
+  assert.ok(files.length >= 14, `PDF ${files.length}`);
+  for (const name of files) {
+    const raw = readFileSync(join(SAMPLES_DIR, name)).toString('latin1');
+    const h = createHash('md5').update(name, 'utf8').digest('hex').toUpperCase();
+    const id = raw.match(/\/ID\s*\[\s*<([0-9A-F]+)>\s*<([0-9A-F]+)>\s*\]/i);
+    assert.ok(id, `${name}: нет /ID`);
+    assert.deepEqual([id[1].toUpperCase(), id[2].toUpperCase()], [h, h.split('').reverse().join('')], `${name}: /ID не из имени файла`);
+    assert.ok(raw.includes("/CreationDate(D:20261001000000+03'00')"), `${name}: дата создания`);
+    assert.ok(raw.includes("/ModDate(D:20261001000000+03'00')"), `${name}: дата изменения`);
+    assert.ok(raw.includes('/Producer(fixtures)'), `${name}: программа записи`);
+    assert.ok(!raw.includes('xmpmeta'), `${name}: XMP`);
+  }
 });

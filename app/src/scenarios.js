@@ -51,7 +51,7 @@ export const SCENARIO_RULES = Object.freeze({
   chronicMonths: 3,       // хроническая нехватка: списаний больше поступлений в двух из трёх последних месяцев
   chronicShort: 2,
   waitMin: 50000,         // меньше 50 000 ₽ срока ожидания нет (правовая рамка, 2.5); у карты к покупке лимит не меньше creditMinAmount
-  waitLimit: 200000,      // деньги по новой карте: лимит до 200 000 ₽ включительно — через 4 часа, больше — через 48 (СЦ-37)
+  waitLimit: 200000,      // от waitMin до 200 000 ₽ включительно — через 4 часа, больше — через 48 (СЦ-37, creditWaitHours)
   waitHoursSmall: 4,
   waitHoursLarge: 48,
   // частота (СЦ-14 – СЦ-17)
@@ -264,6 +264,18 @@ export function makeVariant(id, fields = {}) {
   if (!SCENARIO_VARIANTS.includes(id)) throw new Error(`Сценарий: варианта «${String(id)}» нет в каталоге`);
   for (const f of FORBIDDEN_FLAGS) if (hasOwn(fields, f)) throw new Error(`Сценарий: у варианта «${id}» не может быть признака «${f}»`);
   return { ...fields, id, kind: VARIANT_KIND[id], available: fields.available !== false };
+}
+
+/**
+ * Срок, раньше которого деньги по кредитному лимиту или новой карте не будут доступны (ст. 7 ч. 9.3–9.4 закона
+ * о потребительском кредите; правовая рамка, 2.5; СЦ-37): лимит меньше 50 000 ₽ — срока нет (0, строки нет);
+ * от 50 000 до 200 000 ₽ включительно — 4 часа; больше 200 000 ₽ — 48 часов. Считается по итоговому лимиту.
+ */
+export function creditWaitHours(limit, rules = SCENARIO_RULES) {
+  const R = { ...SCENARIO_RULES, ...(rules || {}) };
+  const v = num(limit, NaN);
+  if (!(v >= R.waitMin)) return 0;
+  return v <= R.waitLimit ? R.waitHoursSmall : R.waitHoursLarge;
 }
 
 // ---------------------------------------------------------------------
@@ -931,7 +943,7 @@ function cardVariant(view, views, amount, card, gate, R, typicalFree) {
   return { variant: makeVariant('credit_card', {
     product: productOf('credit_card'), amount, ...c, typicalFree,
     // срок передачи денег — по лимиту карты из условий продукта, а не по сумме покупки (СЦ-37)
-    wait: { hours: c.limit <= R.waitLimit ? R.waitHoursSmall : R.waitHoursLarge },
+    wait: { hours: creditWaitHours(c.limit, R) },
     decision: 'after_application', lines: cardLines(c),
   }) };
 }
@@ -947,7 +959,7 @@ function cardVariant(view, views, amount, card, gate, R, typicalFree) {
  *   save — копить к дате: сколько откладывать с каждой выплаты и в месяц — если план выходит к желаемой дате; иначе
  *     варианта нет: к выплате после даты план выходит, только когда хватает и своих денег, — он повторял бы move;
  *     свой счёт — без согласия, новый — с согласием, без продукта банка — «откладывать» на карте (scenario.save.reserve);
- *   keep — пока не решать: самый низкий остаток с желаемой даты до дня перед выплатой после неё;
+ *   keep — пока не решать: самый низкий остаток с желаемой даты до конца прогноза — на том же отрезке, что own и move;
  *   installment — рассрочка: сроки списком, ничего не выбрано заранее; credit_card — кредитная карта: до какой даты
  *     вернуть без переплаты, переплата, если не вернуть, как изменятся свободные деньги по месяцам.
  * Кредитный вариант показываем только при всех условиях СЦ-27; иначе он в hidden — с причинами в порядке показа.
@@ -1164,8 +1176,8 @@ export function checkScenario(sc, rules = SCENARIO_RULES) {
       const costs = CARD_COST_LINES.filter((k) => L.includes(k));
       if (costs.length !== 1 || costs[0] !== cost) out.push('cost_line:credit_card');
       if (within ? !(x.late && x.late.overpay > 0 && L.includes('scenario.card.late')) : !(x.interest && x.interest.overpay > 0)) out.push('late_cost:credit_card');
-      const hours = num(x.limit) <= R.waitLimit ? R.waitHoursSmall : R.waitHoursLarge;
-      if (!(x.wait && x.wait.hours === hours)) out.push('wait:credit_card');
+      const hours = creditWaitHours(x.limit, R);
+      if (!(hours > 0 && x.wait && x.wait.hours === hours)) out.push('wait:credit_card');
     } else {
       const opts = x.options || [];
       if (!opts.some((o) => o.ok) || !opts.every((o) => validRange(o.pskRange) && Number.isFinite(o.overpay) && o.monthly > 0)) out.push('cost:installment');

@@ -1,0 +1,14 @@
+Демо-ключ подписи Финкалендаря — android/keystore/fincalendar-demo.p12. Ключ открытый и нужен только
+для демо-сборок (docs/tech/android.md, раздел «Подпись»).
+
+SHA-256 сертификата: F8:FE:5A:C6:0B:22:F7:C0:FF:70:B6:A1:0F:75:85:E8:1B:8C:2B:16:E8:2F:0A:9A:1F:A8:B0:54:73:7C:4C:0C
+Это отпечаток сертификата, а не контрольная сумма файла. Где его увидеть:
+  keytool -list -v -keystore fincalendar-demo.p12 -storetype PKCS12 -storepass fincalendar-demo
+      строка «SHA256:»
+  apksigner verify --print-certs Finkalendar-3.0.0.apk
+      строка «Signer #1 certificate SHA-256 digest:» — те же цифры строчными буквами, без двоеточий
+
+SHA-256 файла fincalendar-demo.p12: d51a637b453411918ec719d347b9a1954f5456d5880c28ad17de58181c70048c
+  Linux:   sha256sum fincalendar-demo.p12
+  macOS:   shasum -a 256 fincalendar-demo.p12
+  Windows: certutil -hashfile fincalendar-demo.p12 SHA256

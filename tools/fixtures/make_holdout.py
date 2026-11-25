@@ -216,7 +216,61 @@ def build_ops(rnd, sp, owner, start, end):
     p_pii = [dict(type='person_name', value=f'{p["sur"]} {p["first"]}', tokens=[p['sur']]) for p in (p1, p3)]
     p_pii += [dict(type='person_name', value=f'{p2["first"]} {p2["sur"][0]}.', tokens=[]), dict(type='phone', value=phone4)]
     p_pii += [dict(type='account', value=loan_no), dict(type='account', value=ls_no)]
+    p_pii += extra_ops(add, owner, start, end)
     return o.sorted(), recurring, pii, p_pii, [s[0] for s in shops]
+
+
+# Сообщение отправителя в переводе и категория, которую оно подсказывает (остальные сообщения — «Переводы»)
+MESSAGES = [('подарок', 'transfers'), ('долг', 'transfers'), ('за билеты', 'transfers'), ('аренда', 'utilities'), ('за обучение', 'education'),
+            ('С днём рождения', 'transfers')]
+SHORT_STREETS = ['Садовая ул.', 'Полевая ул.', 'пр-т Мира', 'Заречная ул.', 'Тихий пер.']
+
+
+def dat_first(first, g):
+    """Имя в дательном падеже: Алина → Алине, Дарья → Дарье, Лидия → Лидии; Арсений → Арсению, Богдан → Богдану, Савва → Савве."""
+    if g == 'f':
+        return first[:-1] + ('и' if first.endswith('ия') else 'е')
+    if first.endswith(('ий', 'ей')):
+        return first[:-1] + 'ю'
+    if first.endswith('а'):
+        return first[:-1] + 'е'
+    return first + 'у'
+
+
+def dat_sur(sur, g):
+    """Фамилия в дательном падеже: Котова → Котовой, Фомин → Фомину."""
+    return sur[:-1] + 'ой' if g == 'f' else sur + 'у'
+
+
+def extra_ops(add, owner, start, end):
+    """Операции, которых не было в первых прогонах отложенного набора (добавлены 25.11.2026): сообщение отправителя
+    в кавычках и после «сообщение:», оплата человеку без отчества, оплата ИП по QR-коду, короткий адрес в квартплате.
+    Свой генератор случайных чисел: основная последовательность и остальные операции файла не меняются."""
+    rnd = random.Random(f'{owner["fio"]}|{start.isoformat()}|{end.isoformat()}|extra')
+    span = (end - start).days
+    day = lambda: start + dt.timedelta(days=rnd.randint(0, span))  # noqa: E731
+    people = []
+    while len(people) < 5:
+        p = person(rnd)
+        if p['sur'][:4] != owner['sur'][:4] and p['first'] != owner['first'] and all(p['sur'][:4] != q['sur'][:4] for q in people):
+            people.append(p)
+    q1, q2, q3, q4, ip = people
+    (m1, c1), (m2, _), (m3, c3) = rnd.sample(MESSAGES, 3)
+    add(day(), f'Перевод по номеру телефона {q1["sur"]} {q1["first"]} «{m1}»', -round(rnd.uniform(300, 6000), -1), 'transfer', c1, None, kinds=('person_name',))
+    add(day(), f'Входящий перевод {q2["sur"]} {q2["first"]} «{m2}»', round(rnd.uniform(300, 6000), -1), 'transfer', 'income', None, kinds=('person_name',))
+    add(day(), f'Перевод {dat_first(q3["first"], q3["g"])} {dat_sur(q3["sur"], q3["g"])}, сообщение: {m3}', -round(rnd.uniform(300, 6000), -1), 'transfer', c3, None,
+        kinds=('person_name',))
+    if rnd.random() < 0.5:
+        add(day(), f'Оплата репетитору {dat_first(q4["first"], q4["g"])} {dat_sur(q4["sur"], q4["g"])}', -round(rnd.uniform(800, 3000), -2), 'card', 'education',
+            'репетитор', kinds=('person_name',))
+    else:
+        add(day(), f'Оплата {q4["sur"]} {q4["first"]} репетитор', -round(rnd.uniform(800, 3000), -2), 'card', 'education', 'репетитор', kinds=('person_name',))
+    add(day(), f'Оплата по QR СБП ИП {ip["sur"]} {ip["first"]} {ip["pat"]}', -round(rnd.uniform(150, 2500), 2), 'card', 'other', 'ИП', kinds=('person_name',))
+    street = f'{rnd.choice(SHORT_STREETS)}, {rnd.randint(1, 120)}-{rnd.randint(1, 300)}'
+    add(day(), f'Квартплата {street}', -round(rnd.uniform(3000, 6500), 2), 'payment', 'utilities', 'Квартплата', kinds=('address',))
+    out = [dict(type='person_name', value=f'{p["sur"]} {p["first"]}', tokens=[p['sur'][:-1] if p['g'] == 'f' else p['sur']]) for p in (q1, q2, q3, q4)]
+    out += [dict(type='person_name', value=f'{ip["sur"]} {ip["first"]} {ip["pat"]}'), dict(type='address', value=street)]
+    return out
 
 
 def header_of(sp, owner, start, end, opening):

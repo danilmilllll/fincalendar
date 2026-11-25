@@ -105,3 +105,27 @@ test('Полная сборка в памяти: CSP совпадает с хе�
   assert.ok(html.includes("'bridge.js': __fc_bridge_js"), 'мост встроен, хотя интерфейс его ещё не вызывает');
   assert.ok(Array.isArray(warnings));
 });
+
+test('Лицензии открытого ПО: полные тексты Apache-2.0 (pdf.js) и SIL OFL 1.1 (Manrope) встроены в app/index.html', () => {
+  const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const norm = (s) => s.replace(/\r\n?/g, '\n').trim();
+  const apache = norm(B.readText(join(ROOT, 'app', 'vendor', 'pdfjs', 'LICENSE')));
+  const ofl = norm(B.readText(join(ROOT, 'app', 'vendor', 'fonts', 'OFL.txt')));
+  assert.match(apache, /Apache License\s+Version 2\.0/);
+  assert.match(ofl, /SIL OPEN FONT LICENSE Version 1\.1/);
+  const built = B.build({ root: ROOT }).html;
+  // и сборка в памяти, и файл в репозитории (его же копирует Android-оболочка)
+  for (const [where, html] of [['сборка', built], ['app/index.html', B.readText(join(ROOT, 'app', 'index.html'))]]) {
+    const tpl = (html.match(/<template id="licenses">([\s\S]*?)<\/template>/) || [])[1];
+    assert.ok(tpl, `${where}: есть <template id="licenses">`);
+    const pre = (lib) => unescape((tpl.match(new RegExp(String.raw`<pre data-lib="${lib}"[^>]*>([\s\S]*?)</pre>`)) || [])[1] || '');
+    assert.ok(pre('pdfjs').includes(apache), `${where}: полный текст Apache-2.0`);
+    assert.match(pre('pdfjs'), /^Copyright \d{4} Mozilla Foundation/, `${where}: уведомление pdf.js с copyright`);
+    assert.match(tpl, /<pre data-lib="pdfjs" data-version="\d+\.\d+\.\d+">/, `${where}: версия pdf.js`);
+    assert.equal(pre('manrope').trim(), ofl, `${where}: полный текст OFL.txt`);
+  }
+  assert.ok(built.indexOf('<template id="licenses">') < built.indexOf('<script type="module">'), 'тексты лицензий — разметка, не код');
+  assert.equal(B.pdfjsNotice('/* без лицензии */ var a = 1;'), '');
+  assert.equal(B.licensesBlock([{ lib: 'x', version: '1.0', text: 'a < b & c' }]), '<template id="licenses"><pre data-lib="x" data-version="1.0">a &lt; b &amp; c</pre></template>');
+  assert.throws(() => B.licensesBlock([{ lib: 'x"><script>', version: '', text: '' }]), B.BuildError);
+});

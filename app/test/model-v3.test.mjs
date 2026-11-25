@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import * as M from '../src/model.js';
 import { importStatement } from '../src/statement/index.js';
 import { loadPdfjs } from '../../tools/statement-cli.mjs';
+import { amountBand } from '../src/scenarios.js';
+import { hash32, hashLetters } from '../src/statement/text.js';
 
 const readJson = (rel) => JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8'));
 const api = readJson('../../data/mock-bank-api.json');
@@ -108,7 +110,7 @@ test('И-4: выписка может только уменьшить или у�
   // без этого согласия (по умолчанию) выписка на кредит не влияет: лимит — тот же, что без выписки, с basis bank
   for (const so of [undefined, null, false]) {
     const plain = Object.values(M.offers(M.addStatement({ ...demo(), statementOffers: so }, story)).byId).find((o) => o.type === 'limit');
-    if (!plain) continue;
+    assert.ok(plain, `${String(so)}: лимит есть и с выпиской`);
     for (const k of ['limit', 'cost', 'days', 'payday', 'rate']) assert.equal(plain[k], limBefore[k], `${String(so)}: ${k}`);
     assert.equal(plain.basis, 'bank');
     assert.equal(plain.bankOnly, true);
@@ -128,6 +130,57 @@ test('И-4: выписка может только уменьшить или у�
   const sctx = M.buildStatementsContext(calJson, '2026-10-11');
   const st = M.offers(M.addStatement(M.initialState(sctx, { offersConsent: true }), story));
   assert.equal(Object.values(st.byId).filter((o) => o.kind === 'credit' || o.kind === 'partner').length, 0);
+});
+
+/** Кредитные и партнёрские предложения — повод, сумма, срок и стоимость, без идентификаторов (DP-12). */
+const creditSig = (res) => Object.values(res.byId).filter((o) => (o.kind === 'credit' || o.kind === 'partner') && o.status !== 'accepted')
+  .map((o) => [o.type, o.trigger, o.limit ?? o.amount ?? 0, o.cost_rub ?? 0, o.days ?? '', o.payday ?? '', o.rate ?? '', o.months ?? '', o.overpay ?? ''].join('|')).sort();
+const csvSample = (name) => importStatement({ bytes: sample(name), name }, { today: ctx.asOf, knownOps: ctx.transactions });
+
+test('DP-12: без согласия «Учитывать выписки» предложения банка — как без выписки, даже если с выпиской денег хватает', async () => {
+  const before = M.offers(demo());
+  const sigBefore = creditSig(before);
+  assert.ok(sigBefore.filter((x) => x.startsWith('limit|')).length >= 2, 'у демо-клиента два лимита к нехватке');
+  // выписка с остатком: с ней денег хватает в дни нехватки по данным банка (export-currency-column.csv — 1 ноября,
+  // export-comma-overdraft.csv — 1 ноября и 26 декабря), сама нехватка другая или её нет
+  const rich = await csvSample('export-comma-overdraft.csv');
+  const fx = await csvSample('export-currency-column.csv');
+  for (const [name, res] of [['story-other-bank.pdf', story], ['story-other-bank.csv', storyCsv], ['export-comma-overdraft.csv', rich], ['export-currency-column.csv', fx]]) {
+    assert.ok(res.ok, name);
+    for (const so of [undefined, null, false]) {
+      const s = M.addStatement({ ...demo(), statementOffers: so }, res);
+      const after = M.offers(s);
+      assert.deepEqual(creditSig(after), sigBefore, `${name}, ${String(so)}: кредитные и партнёрские предложения — как без выписки`);
+      for (const g of after.groups) {
+        const credit = g.offers.filter((o) => o.kind === 'credit' && o.status === 'new');
+        if (!credit.length) continue;
+        // кредит — только рядом с бесплатным вариантом той же группы (C-17), лимит подписан «по данным банка»
+        assert.ok(g.offers.some((o) => (o.kind === 'advice' || o.kind === 'savings') && o.status === 'new'), `${name}: ${g.id} — бесплатный вариант рядом`);
+        for (const o of credit.filter((x) => x.type === 'limit')) { assert.equal(o.bankOnly, true, `${name}: ${o.id}`); assert.equal(o.basis, 'bank'); }
+      }
+      // группа «по данным банка» — не потребность календаря: на главном экране её нет
+      const extra = after.groups.filter((g) => g.bankOnly);
+      for (const g of extra) {
+        assert.ok(!after.needs.some((n) => n.id === g.id), `${name}: ${g.id} не в потребностях`);
+        assert.ok(g.offers.every((o) => o.group === g.id && o.bankGap === true && o.basis === 'bank'));
+        assert.ok(!M.monthView(s, '2026-10', after).cards.some((c) => c.id === g.id));
+      }
+      if (name === 'export-comma-overdraft.csv') assert.equal(extra.length, 2, 'оба лимита — в группах «по данным банка»');
+    }
+  }
+  // с согласием выписка, с которой денег хватает, убирает лимит; больше, чем без выписки, лимит не становится
+  const withConsent = M.offers(M.addStatement({ ...demo(), statementOffers: true }, fx));
+  const lims = Object.values(withConsent.byId).filter((o) => o.type === 'limit');
+  assert.ok(lims.length < sigBefore.filter((x) => x.startsWith('limit|')).length, 'с согласием лимит к 1 ноября убран');
+  for (const l of lims) assert.ok(l.limit <= Math.max(...Object.values(before.byId).filter((o) => o.type === 'limit').map((o) => o.limit)));
+  assert.ok(!withConsent.groups.some((g) => g.bankOnly), 'с согласием групп «по данным банка» нет');
+  // принятый лимит группы «по данным банка» — подключённый продукт: группа уходит, лимит — в принятых
+  const s1 = M.addStatement(demo(), fx);
+  const bankLimit = M.offers(s1).groups.find((g) => g.bankOnly).offers.find((o) => o.type === 'limit');
+  const s2 = M.acceptOffer(s1, bankLimit);
+  const o2 = M.offers(s2);
+  assert.equal(o2.byId[bankLimit.id].status, 'accepted');
+  assert.ok(!o2.groups.some((g) => g.bankOnly && g.offers.some((o) => o.type === 'limit' && o.status === 'new' && o.payday === bankLimit.payday)), 'тот же лимит второй раз не предлагается');
 });
 
 test('Переводы между своими счетами — не траты и не регулярные операции; повторный импорт не дублирует операции (4.5.1, 4.7.9)', () => {
@@ -248,7 +301,51 @@ test('«Мои выписки»: «сегодня» — дата устройс�
   assert.equal(fc2.estimated, true);
   assert.ok(fc2.days.some((d) => d.events.some((e) => e.payout === true)), 'регулярные поступления выписки — выплаты');
   assert.ok(M.statementHistory(pdf), 'история выписки длиннее 4 недель');
-  assert.equal(M.isOffDay('2027-01-04', sctx.cal), false, 'вне производственного календаря праздники не учитываются');
+  // вне года производственного календаря — праздники ст. 112 ТК РФ без переносов (T-10)
+  assert.equal(M.isOffDay('2027-01-04', sctx.cal), true, '4 января 2027 — новогодние каникулы');
+  assert.equal(M.inCalendar('2027-01', sctx.cal), false);
+});
+
+test('Стык 2026 и 2027 годов: праздники ст. 112 ТК РФ без переносов, выплата с праздников — накануне (T-10)', () => {
+  const cal = M.makeCalendar(calJson);
+  // январь 2027: 1–8 — праздники, 9–10 — выходные, 11-е — первый рабочий день
+  const jan = M.monthDays('2027-01').slice(0, 12).map((d) => M.isOffDay(d, cal));
+  assert.deepEqual(jan, [true, true, true, true, true, true, true, true, true, true, false, false]);
+  for (const d of ['2027-02-23', '2027-03-08', '2027-05-01', '2027-05-09', '2027-06-12', '2027-11-04']) assert.equal(M.isHoliday(d, cal), true, d);
+  // без переносов: понедельники после праздников на выходных — рабочие, пока календаря 2027 нет в данных
+  for (const d of ['2027-05-03', '2027-05-10', '2027-06-14']) assert.equal(M.isOffDay(d, cal), false, d);
+  // в 2026 году — только календарь из данных: 31 декабря — нерабочий по постановлению, 9 мая (суббота) — не в списке будней
+  assert.equal(M.isOffDay('2026-12-31', cal), true);
+  assert.equal(M.isOffDay('2026-12-30', cal), false);
+  assert.deepEqual([M.isHoliday('2026-03-08', cal), M.isHoliday('2026-03-09', cal)], [true, true], '8 марта 2026 — воскресенье, выходной перенесён на 9 марта');
+  // 10 января 2027 — воскресенье после каникул: выплата накануне, 30 декабря 2026
+  assert.equal(M.payDate('2027-01', 10, cal), '2026-12-30');
+  assert.equal(M.payDate('2027-01', 25, cal), '2027-01-25');
+  // «Мои выписки» 20 декабря: горизонт 60 дней заходит в 2027 год, январские каникулы — нерабочие
+  const sctx = M.buildStatementsContext(calJson, '2026-12-20');
+  const st = M.initialState(sctx);
+  const fc = M.forecast(st);
+  const info = M.dayInfo(st, '2027-01-05', fc, M.monthEvents(st, '2027-01', fc));
+  assert.deepEqual([info.off, info.holiday], [true, true]);
+});
+
+test('Подпись дня: выплата и платёж от 50 000 ₽ или больше поступления в один день — «платёж», иначе «доход» (U-19)', () => {
+  // клиент с запасом: 10 декабря зарплата 64 598 ₽ и оплата обучения 120 000 ₽, остаток в плюсе
+  const reserve = M.initialState({ ...ctx, balance: 120000 });
+  const fc = M.forecast(reserve);
+  const ev = M.monthEvents(reserve, '2026-12', fc);
+  const dec10 = M.dayInfo(reserve, '2026-12-10', fc, ev);
+  assert.ok(dec10.balance > 0 && dec10.payout && dec10.payment);
+  assert.equal(dec10.char.key, 'payment');
+  assert.equal(-dec10.payment.amount, 120000, 'в листе дня — самый крупный платёж');
+  // в день аванса без крупных платежей — «доход»
+  assert.equal(M.dayInfo(reserve, '2026-10-23', fc, M.monthEvents(reserve, '2026-10', fc)).char.key, 'payout');
+  const h = ctx.history;
+  const inc = { amount: 58725 }, small = { amount: -9000 }, big = { amount: -60000 }, more = { amount: -59000 };
+  assert.equal(M.dayCharacter(h, '2026-12-08', { payout: inc, payment: small, paymentFirst: false }).key, 'payout');
+  assert.equal(M.dayCharacter(h, '2026-12-08', { payout: inc, payment: big, paymentFirst: true }).key, 'payment');
+  assert.equal(M.dayCharacter(h, '2026-12-08', { payout: inc, payment: more, paymentFirst: true }).key, 'payment');
+  assert.equal(M.dayCharacter(h, '2026-12-08', { future: true, balance: -1, payout: inc, payment: big, paymentFirst: true }).key, 'short', '«не хватит» важнее всего');
 });
 
 test('Редкие траты по выпискам: подписи «тихо» нет, «много трат» остаётся; плотная история — как раньше (4.10)', () => {
@@ -292,6 +389,96 @@ test('auditEvents: коды, числа, даты и флаги проходят
   assert.equal(M.auditEvents(bad).length, 5);
 });
 
+test('P-6: журнал при выписке — коды сеанса r1, r2…, корзины сумм и размера файла, без дат и значений из данных выписки', () => {
+  const s = M.addStatement(demo(), story);
+  assert.ok(s.stRec.length >= 2, 'в примере есть регулярные операции выписки');
+  // всё, что вычислено из данных выписки: идентификаторы, маска, описания, контрагенты, суммы
+  const secret = new Set();
+  const add = (v) => { if (v != null && v !== '') secret.add(String(v)); };
+  for (const r of s.stRec) { add(r.id); add(r.name); add(r.title); add(r.counterparty); add(r.amount); add(Math.abs(r.amount)); }
+  for (const o of s.stOps) { add(o.id); add(o.description); add(o.counterparty); add(o.amount); add(Math.abs(o.amount)); }
+  for (const a of s.accounts) { add(a.id); add(a.mask); add(String(a.mask || '').replace(/\D/g, '')); }
+  const codes = new Map();
+  const params = s.stRec.map((r) => M.recurringEventParams(r, 'statement', codes));
+  params.forEach((p, i) => {
+    assert.equal(p.id, `r${i + 1}`, 'порядковый код сеанса, а не идентификатор из выписки');
+    assert.equal(p.source, 'statement');
+    for (const [k, v] of Object.entries(p)) if (v != null) assert.ok(!secret.has(String(v)), `${k}=${v} совпадает с данными выписки`);
+  });
+  // тот же платёж — тот же код; другой сеанс — коды заново, из данных выписки не вычисляются
+  assert.equal(M.recurringEventParams(s.stRec[1], 'statement', codes).id, 'r2');
+  assert.equal(M.recurringEventParams(s.stRec[1], 'statement', new Map()).id, 'r1');
+  assert.deepEqual(M.recurringEventParams({ id: 'rec-rent' }, 'bank', codes), { id: 'rec-rent', source: 'bank' });
+  assert.deepEqual(M.auditEvents(params.map((p) => ({ name: 'recurring_confirm', ts: '2026-10-11T10:00:00.000Z', ...p }))), []);
+  // демо-клиент с выпиской в прогнозе: суммы — корзинами, отдельные даты — null; «Мои выписки» — суммы тоже null
+  const raw = { offer_id: 'limit:2026-11-01', amount: 13000, cost_rub: 120, deficit: 5000, min_balance: -300, date: '2026-11-01', kind: 'credit', basis: 'bank_statement' };
+  const bs = M.scrubParams(raw, 'bank_statement', amountBand);
+  assert.equal(bs.amount, amountBand(13000));
+  assert.equal(bs.cost_rub, amountBand(120));
+  assert.equal(bs.min_balance, amountBand(300));
+  assert.equal(bs.date, null);
+  assert.equal(bs.offer_id, 'limit:d', 'дата внутри кода заменена');
+  assert.equal(bs.kind, 'credit');
+  const st = M.scrubParams(raw, 'statements', amountBand);
+  for (const k of ['amount', 'cost_rub', 'deficit', 'min_balance', 'date']) assert.equal(st[k], null, k);
+  assert.equal(M.scrubParams(raw, null, amountBand), raw, 'без выписки журнал не меняется');
+  // ноль в корзину не переводится и остаётся числом 0 (metrics.md, п. 5.3): у бесплатного варианта стоимость 0, а у
+  // кредита с нулевой стоимостью проверка «аккуратно» видит неназванную цену; в «Мои выписки» суммы — null всегда
+  const zero = { offer_id: 'cut:2026-11-01', group: 'gap:2026-11-01', amount: 0, cost_rub: 0, deficit: 0, min_balance: 0, gap_date: '2026-11-01', min_date: '2026-11-09' };
+  const z = M.scrubParams(zero, 'bank_statement', amountBand);
+  assert.deepEqual([z.amount, z.cost_rub, z.deficit, z.min_balance], [0, 0, 0, 0]);
+  assert.deepEqual([z.offer_id, z.group, z.gap_date, z.min_date], ['cut:d', 'gap:d', null, null]);
+  assert.equal(M.scrubParams({ offer_id: 'limit:2026-11-01:2026-11-10' }, 'bank_statement', amountBand).offer_id, 'limit:d:d', 'все даты внутри кода');
+  const zs = M.scrubParams(zero, 'statements', amountBand);
+  assert.deepEqual([zs.amount, zs.cost_rub, zs.deficit, zs.min_balance, zs.gap_date, zs.min_date, zs.offer_id], [null, null, null, null, null, null, 'cut:d']);
+  // корзины — коды шкалы amount_band, а не рубли: 120 ₽ и 13 000 ₽ — разные корзины, точной суммы нет
+  const scale = new Set(['lt5k', '5k_15k', '15k_50k', '50k_150k', '150k_500k', 'ge500k']);
+  for (const v of [1, 120, 4999, 5000, 13000, 49999, 150000, 499999, 500000, 2e6]) assert.ok(scale.has(M.scrubParams({ amount: v }, 'bank_statement', amountBand).amount), String(v));
+  assert.equal(M.scrubParams({ amount: -13000 }, 'bank_statement', amountBand).amount, amountBand(13000), 'знак не раскрывается');
+  // размер файла — корзинами: до 100, до 500, до 2000 и больше 2000 КБ; неизвестен — null
+  assert.deepEqual([1, 102400, 102401, 512000, 512001, 2048000, 2048001].map(M.sizeBand), ['lt100', 'lt100', '100_500', '100_500', '500_2000', '500_2000', 'ge2000']);
+  assert.deepEqual([0, -1, null, undefined, NaN, 'x'].map(M.sizeBand), [null, null, null, null, null, null]);
+  // регулярные платежи выписки в журнале: category и kind — только коды; текст вместо кода — null
+  const rp = M.recurringEventParams({ id: 'rec-abcdefg', category: 'Кафе', kind: 'subscription' }, 'statement', new Map());
+  assert.deepEqual(rp, { id: 'r1', source: 'statement', category: null, kind: 'subscription' });
+});
+
+test('P-6: ни одно значение журнала при выписке не совпадает с данными выписки и с хешами от них', () => {
+  const s = M.addStatement(demo(), story);
+  // хеши, из которых модуль разбора строит идентификаторы, — и от полей выписки, и части самих идентификаторов
+  const secret = new Set();
+  const add = (v) => { if (v == null || v === '') return; const x = String(v); secret.add(x); secret.add(hash32(x)); secret.add(hashLetters(x)); };
+  for (const r of s.stRec) { add(r.id); add(r.title); add(r.counterparty); add(r.amount); add(Math.abs(r.amount)); add(r.lastDate); add(r.dayOfMonth); }
+  for (const o of s.stOps) { add(o.id); add(o.counterparty); add(o.amount); add(Math.abs(o.amount)); }
+  for (const a of s.accounts) { add(a.id); add(a.mask); add(String(a.mask || '').replace(/\D/g, '')); add(a.periodFrom); add(a.periodTo); add(a.closing); }
+  for (const id of [...s.stRec.map((r) => r.id), ...s.stOps.map((o) => o.id), ...s.accounts.map((a) => a.id)]) for (const part of String(id).split(/[-:]/)) if (part.length >= 6) secret.add(part);
+  // журнал, который интерфейс пишет при этой выписке: регулярные платежи, показы и принятие предложений, файл, разбор
+  const codes = new Map();
+  const res = M.offers(s);
+  const journal = [
+    ...s.stRec.map((r) => ({ name: 'recurring_confirm', ...M.recurringEventParams(r, 'statement', codes), confidence: r.confidence })),
+    ...Object.values(res.byId).map((o) => ({ name: 'offer_shown', ...M.scrubParams(M.shownPayload(o, 'offers', 'bank_statement'), 'bank_statement', amountBand) })),
+    ...res.needs.map((n) => ({ name: 'gap_warning_shown', ...M.scrubParams({ date: n.date, deficit: null, cause: n.cause, basis: 'bank_statement' }, 'bank_statement', amountBand) })),
+    { name: 'forecast_update', ...M.scrubParams({ min_balance: null, min_date: res.fc.min.date, gap_date: res.fc.firstNegative, reason: 'statement_added', basis: 'bank_statement' }, 'bank_statement', amountBand) },
+    { name: 'day_open', ...M.scrubParams({ date: '2026-10-20', character: 'income', surface: 'sheet' }, 'bank_statement', amountBand) },
+    { name: 'statement_import_file', via: 'picker', kind: 'pdf', size_kb: M.sizeBand(sample('story-other-bank.pdf').length) },
+    { name: 'statement_import_parsed', layout: story.statement.layout, rows_parsed: story.checks.rowsParsed, redacted: story.redaction.total, recurring: story.recurring.length },
+  ];
+  assert.ok(journal.length > 20);
+  const dateRe = /\d{4}-\d{2}-\d{2}/;
+  for (const e of journal) {
+    for (const [k, v] of Object.entries(e)) {
+      if (v == null || typeof v === 'boolean' || k === 'name') continue;
+      const x = String(v);
+      assert.ok(!secret.has(x), `${e.name}.${k}=${x} совпадает с данными выписки или хешем от них`);
+      for (const h of secret) if (h.length >= 6 && /[a-z]/.test(h) && x.length >= h.length) assert.ok(!x.includes(h), `${e.name}.${k}=${x} содержит ${h}`);
+      if (typeof v === 'string') assert.ok(!dateRe.test(x), `${e.name}.${k}=${x}: даты при выписке не пишутся`);
+    }
+    if (e.name === 'offer_shown') for (const k of ['amount', 'cost_rub']) assert.ok(e[k] === 0 || /^(lt5k|5k_15k|15k_50k|50k_150k|150k_500k|ge500k)$/.test(e[k]), `${e.offer_id}.${k}=${e[k]}`);
+  }
+  assert.deepEqual(M.auditEvents(journal.map((e) => ({ ts: '2026-10-11T10:00:00.000Z', ...e }))), []);
+});
+
 test('auditCareful v3: кредит после отключения предложений и предложения банка в «Мои выписки» — нарушения', () => {
   const shown = { name: 'offer_shown', kind: 'credit', trigger: 'gap', offer_id: 'limit:2026-11-01', group: 'gap:2026-11-01', screen: 'month', cost_rub: 80 };
   const alt = { name: 'offer_shown', kind: 'advice', trigger: 'gap', offer_id: 'cut:2026-11-01', group: 'gap:2026-11-01', screen: 'month', cost_rub: 0 };
@@ -300,6 +487,18 @@ test('auditCareful v3: кредит после отключения предло
   assert.ok(M.auditCareful([{ name: 'data_source_switch', source: 'statements' }, alt, shown]).length > 0);
   assert.ok(M.auditCareful([alt, shown], { requireConsent: true }).length > 0, 'без согласия на предложения');
   assert.deepEqual(M.auditCareful([{ name: 'consent_changed', consent: 'offers', value: true }, alt, shown], { requireConsent: true }), []);
+  // прогноз с выпиской (basis = bank_statement): стоимость — корзиной, и корзина — названная стоимость; ноль остаётся 0,
+  // и кредит без названной цены — замечание и в этом режиме (metrics.md, п. 5.6)
+  const scrub = (e) => ({ ...e, ...M.scrubParams(e, 'bank_statement', amountBand) });
+  const so = { name: 'consent_changed', consent: 'statement_offers', value: true };
+  const banded = [so, alt, { ...shown, basis: 'bank_statement' }].map(scrub);
+  assert.equal(banded[2].cost_rub, 'lt5k');
+  assert.deepEqual(M.auditCareful(banded), []);
+  const free = [so, alt, { ...shown, basis: 'bank_statement', cost_rub: 0 }].map(scrub);
+  assert.equal(free[2].cost_rub, 0);
+  assert.deepEqual(M.auditCareful(free).map((p) => p[1]), ['стоимость в рублях не названа']);
+  // кредитный показ по выписке без согласия «Учитывать выписки» — замечание (H10)
+  assert.deepEqual(M.auditCareful([alt, { ...shown, basis: 'bank_statement' }].map(scrub)).map((p) => p[1]), ['кредит по выписке без согласия']);
 });
 
 test('Регулярная операция выписки: даты повторов — тот же день месяца после конца выписки, без переноса на рабочий день', () => {

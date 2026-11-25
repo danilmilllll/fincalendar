@@ -310,7 +310,7 @@ export function parseLooseLines(lines) {
     }
     // строка подвала или шапки с подписью поля («Исполнитель: …», «Подпись: …», «Клиент: …», «Сформировано: …», «Стр. 2»)
     // — не продолжение описания: иначе имя исполнителя попало бы в описание последней операции
-    if (FIELD_LINE_RE.test(text) && !DESCRIPTION_FIELD_RE.test(text) || END_RE.test(f) || FOOTER_RE.test(text) || PAGE_NO_RE.test(text)) {
+    if ((FIELD_LINE_RE.test(text) && !DESCRIPTION_FIELD_RE.test(text)) || END_RE.test(f) || FOOTER_RE.test(text) || PAGE_NO_RE.test(text)) {
       metaLines.push(line);
       last = null;
       continue;
