@@ -52,9 +52,9 @@ test('И-2, И-3: нет длинных номеров и маркеров ПД�
 
 test('И-7: в результате только поля контракта, без исходного текста, имени файла и метаданных', async () => {
   const allowed = new Set([
-    'ok', 'error', 'code', 'reason', 'message', 'statement', 'periodFrom', 'periodTo', 'accountMask', 'currency', 'openingBalance', 'closingBalance', 'layout', 'pages',
+    'ok', 'error', 'code', 'reason', 'message', 'statement', 'periodFrom', 'periodTo', 'accountMask', 'currency', 'openingBalance', 'closingBalance', 'balanceSource', 'layout', 'pages',
     'operations', 'id', 'date', 'amount', 'type', 'category', 'mcc', 'counterparty', 'source', 'confidence', 'ownTransfer', 'duplicateOf',
-    'checks', 'rowsParsed', 'rowsSkipped', 'incomeTotal', 'expenseTotal', 'declaredIncomeTotal', 'declaredExpenseTotal', 'totalsMatch', 'balanceChain', 'duplicates',
+    'checks', 'rowsParsed', 'rowsSkipped', 'skippedReasons', 'future', 'zero', 'incomeTotal', 'expenseTotal', 'declaredIncomeTotal', 'declaredExpenseTotal', 'totalsMatch', 'balanceChain', 'duplicates',
     'redaction', 'removed', 'count', 'total',
     'recurring', 'kind', 'direction', 'title', 'amountMin', 'amountMax', 'period', 'dayOfMonth', 'occurrences', 'dates', 'firstDate', 'lastDate', 'nextDate', 'operationIds',
   ]);

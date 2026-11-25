@@ -3,9 +3,11 @@
 //
 //   importStatement(input, opts) → Promise<ImportResult>
 //   input: { bytes: Uint8Array | ArrayBuffer, name?, mime? } — PDF или CSV; { text, name? } — CSV/текст
-//   opts:  { pdfjs?, today?: 'YYYY-MM-DD', knownOps?: Operation[], password?: string,
+//   opts:  { pdfjs?, today?: 'YYYY-MM-DD', deviceToday?: 'YYYY-MM-DD', knownOps?: Operation[], password?: string,
 //            onProgress?: (stage, info) => void, diagnostics?: boolean }
 //   pdfjs — объект pdf.js; если не передан, берётся globalThis.pdfjsLib (так он подключён в app/index.html).
+//   deviceToday — дата устройства: операции позже неё (с допуском в день) не добавляются; без неё — более поздняя
+//   из today и часов устройства.
 //   onProgress — этапы для экрана разбора: 'read', 'table', 'rows' ({ n } — сколько строк разобрано), 'redact', 'check'.
 //
 // Разбор целиком на устройстве: без сети, без сохранения исходного файла. В результате нет ФИО,
@@ -13,7 +15,7 @@
 // Имя файла используется только для расширения. Устройство модулей и метрики — docs/tech/statement-parser.md.
 // =====================================================================
 
-import { cleanText, foldText, hashLetters, fromKop, pad2, supportsLookbehind, capText, stripMarkup } from './text.js';
+import { cleanText, foldText, hashLetters, fromKop, pad2, supportsLookbehind, capText, stripMarkup, addDays } from './text.js';
 import { StatementError, LIMITS } from './errors.js';
 import { looksLikePdf, extractPdfText } from './pdf.js';
 import { buildLines } from './lines.js';
@@ -21,7 +23,7 @@ import { parseTable, parseLooseLines } from './rows.js';
 import { decodeText, looksBinary, parseCsv, csvToRows } from './csv.js';
 import { extractMeta } from './meta.js';
 import { createRedactor } from './pii.js';
-import { resolveDirections, classifyOperation, categoryForStatement, rowConfidence, LABELS } from './classify.js';
+import { resolveDirections, classifyOperation, categoryForStatement, rowConfidence, markForeignRows, LABELS } from './classify.js';
 import { reconcile, findDuplicates } from './reconcile.js';
 import { findRecurring } from './recurring.js';
 
@@ -44,7 +46,7 @@ function cleanDescription(s, n) {
 function emptyResult() {
   return {
     ok: false,
-    statement: { periodFrom: null, periodTo: null, accountMask: null, currency: 'RUB', openingBalance: null, closingBalance: null, layout: null, pages: null },
+    statement: { periodFrom: null, periodTo: null, accountMask: null, currency: 'RUB', openingBalance: null, closingBalance: null, balanceSource: null, layout: null, pages: null },
     operations: [],
     checks: { rowsParsed: 0, rowsSkipped: 0, incomeTotal: 0, expenseTotal: 0, totalsMatch: null, balanceChain: null, duplicates: 0 },
     redaction: { removed: [], total: 0 },
@@ -76,6 +78,24 @@ function toBytes(input) {
   if (b instanceof ArrayBuffer) return new Uint8Array(b);
   if (b && ArrayBuffer.isView(b)) return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
   return null;
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Дата устройства 'YYYY-MM-DD' по местному времени. */
+function clockToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/**
+ * Последний день, операции которого добавляем: дата устройства (opts.deviceToday) или более поздняя из opts.today
+ * и часов устройства, плюс день допуска — часовой пояс банка и устройства могут различаться (условно).
+ */
+function lastAllowedDay(o) {
+  const base = ISO_DATE_RE.test(String(o.deviceToday || '')) ? o.deviceToday
+    : [ISO_DATE_RE.test(String(o.today || '')) ? o.today : null, clockToday()].filter(Boolean).sort().pop();
+  return addDays(base, 1);
 }
 
 function isStatementLike(lines) {
@@ -184,7 +204,23 @@ async function run(input, opts) {
     r.extCategory = cleanDescription(r.extCategory, 200);
   }
 
-  const { items, mode, newestFirst } = resolveDirections(t.rows);
+  // сумма в другой валюте в единственной колонке суммы: в рублях — по разнице остатков или строка не добавляется
+  markForeignRows(t.rows, t.columns);
+  const resolved = resolveDirections(t.rows, { openingKop: meta.openingKop });
+  const { mode, newestFirst } = resolved;
+  // не добавляем: нулевую сумму, дату позже сегодняшней (дата устройства), другую валюту без суммы в рублях —
+  // каждую такую строку считаем в rowsSkipped с причиной; цепочка остатков после пропуска начинается заново
+  const limit = lastAllowedDay(o);
+  const skippedReasons = {};
+  const items = [];
+  let gap = false;
+  for (const it of resolved.items) {
+    const why = it.skip || (it.kop === 0 ? 'zero' : it.row.date > limit ? 'future' : null);
+    if (why) { skippedReasons[why] = (skippedReasons[why] || 0) + 1; gap = true; continue; }
+    if (gap) { it.gapBefore = true; gap = false; }
+    items.push(it);
+  }
+  const skippedTotal = Object.values(skippedReasons).reduce((a, b) => a + b, 0);
   if (!items.length) throw new StatementError('empty');
   const { layout, features } = layoutCode(src.source, t, mode, newestFirst);
   if (src.source === 'pdf' && src.pages.some((p) => p.rotation)) features.push('rotated');
@@ -195,8 +231,12 @@ async function run(input, opts) {
     if (o.onProgress && ops.length && ops.length % 50 === 0) { progress(o, 'rows', { n: ops.length }); await tick(); }
     const row = it.row;
     const cls = classifyOperation(row, it.kop, redactor);
-    // подсчёт удалённого — по описанию; маска своей кредитной карты остаётся в подписи и не считается
-    redactor.redact(row.description, { mode: 'description', transfer: cls.transfer, keepCardMask: cls.kind === 'loan' });
+    // подсчёт удалённого — по описанию; маска своей кредитной карты остаётся в подписи и не считается.
+    // У перевода сообщение отправителя (в кавычках, после «сообщение:») считается отдельно: правило «имя в хвосте
+    // перевода» к нему не применяется. Место, найденное контрольным проходом в подписи, тоже в отчёте
+    redactor.redact(cls.body, { mode: 'description', transfer: cls.transfer, keepCardMask: cls.kind === 'loan' });
+    if (cls.message) redactor.redact(cls.message, { mode: 'description' });
+    if (cls.leak) redactor.countPlace(cls.leak);
     if (row.card) redactor.redact(row.card, { mode: 'column' });
     const op = {
       id: '',
@@ -229,11 +269,21 @@ async function run(input, opts) {
   ops.forEach((op, i) => { op.id = `st-${base}-${String(i + 1).padStart(4, '0')}`; });
   const dups = findDuplicates(ops, o.knownOps);
   for (const [idx, knownId] of dups) ops[idx].duplicateOf = knownId;
-  // контрольный проход: ни одна строка результата не должна нести ПДн
-  for (const op of ops) if (redactor.leaks(op.counterparty)) op.counterparty = op.amount > 0 ? LABELS.income : LABELS.pay;
+  // контрольный проход: ни одна строка результата не должна нести ПДн (место — в отчёт, подпись — нейтральная)
+  for (const op of ops) {
+    const leak = redactor.leakType(op.counterparty);
+    if (!leak) continue;
+    redactor.countPlace(leak);
+    op.counterparty = op.type === 'transfer' ? (op.amount > 0 ? LABELS.p2pIn : LABELS.p2pOut) : (op.amount > 0 ? LABELS.income : LABELS.pay);
+  }
   progress(o, 'check');
-  const checks = reconcile(items, meta);
-  const today = typeof o.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.today) ? o.today : periodTo;
+  const checks = reconcile(items, meta, { trailingGap: gap });
+  // входящий и исходящий остатки: напечатанные в выписке, иначе — из колонки остатка, если цепочка сошлась
+  const openingKop = meta.openingKop != null ? meta.openingKop : checks.derivedOpeningKop != null ? checks.derivedOpeningKop : null;
+  const closingKop = meta.closingKop != null ? meta.closingKop : checks.derivedClosingKop != null ? checks.derivedClosingKop : null;
+  const fromColumn = (meta.openingKop == null && openingKop != null) || (meta.closingKop == null && closingKop != null);
+  const balanceSource = openingKop == null && closingKop == null ? null : fromColumn ? 'column' : 'printed';
+  const today = typeof o.today === 'string' && ISO_DATE_RE.test(o.today) ? o.today : periodTo;
   const recurring = findRecurring(ops, info, { today, periodFrom, periodTo, knownOps: o.knownOps });
   for (const r of recurring) {
     if (redactor.leaks(r.title) || redactor.leaks(r.counterparty)) { r.title = 'Регулярная операция'; r.counterparty = r.direction === 'in' ? LABELS.income : LABELS.pay; }
@@ -246,15 +296,17 @@ async function run(input, opts) {
       periodTo,
       accountMask,
       currency: 'RUB',
-      openingBalance: meta.openingKop != null ? fromKop(meta.openingKop) : null,
-      closingBalance: meta.closingKop != null ? fromKop(meta.closingKop) : null,
+      openingBalance: openingKop != null ? fromKop(openingKop) : null,
+      closingBalance: closingKop != null ? fromKop(closingKop) : null,
+      balanceSource,
       layout,
       pages: src.source === 'pdf' ? t.pages : null,
     },
     operations: ops,
     checks: {
       rowsParsed: ops.length,
-      rowsSkipped: t.skipped || 0,
+      rowsSkipped: (t.skipped || 0) + skippedTotal,
+      ...(skippedTotal ? { skippedReasons } : {}),
       incomeTotal: checks.incomeTotal,
       expenseTotal: checks.expenseTotal,
       ...(checks.declaredIncomeTotal != null ? { declaredIncomeTotal: checks.declaredIncomeTotal } : {}),

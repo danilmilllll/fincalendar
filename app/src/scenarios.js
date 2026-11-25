@@ -50,6 +50,7 @@ export const SCENARIO_RULES = Object.freeze({
   typicalMonths: 6,       // «обычно свободно» — медиана ближайших шести полных месяцев прогноза
   chronicMonths: 3,       // хроническая нехватка: списаний больше поступлений в двух из трёх последних месяцев
   chronicShort: 2,
+  waitMin: 50000,         // меньше 50 000 ₽ срока ожидания нет (правовая рамка, 2.5); у карты к покупке лимит не меньше creditMinAmount
   waitLimit: 200000,      // деньги по новой карте: лимит до 200 000 ₽ включительно — через 4 часа, больше — через 48 (СЦ-37)
   waitHoursSmall: 4,
   waitHoursLarge: 48,
@@ -103,7 +104,7 @@ const FORBIDDEN_FLAGS = Object.freeze(['primary', 'recommended', 'default', 'sel
 export const SCENARIO_REASONS = Object.freeze([
   'invalid_input', 'outside_window', 'beyond_forecast',                     // вход
   'opted_out', 'paused', 'daily_limit', 'already_decided',                  // частота и решения клиента
-  'not_bank_data', 'no_bank_forecast', 'no_offers_consent',                 // данные, режим, согласие
+  'not_bank_data', 'statement_basis', 'no_bank_forecast', 'no_offers_consent', // данные, режим, согласие
   'subscription', 'small_amount', 'own_enough', 'not_available', 'over_limit', // сама покупка и продукт
   'costly_debt', 'forecast_shortfall', 'low_free', 'later_need',            // прогноз (день выплаты и покупка)
   'chronic_shortfall', 'long_repayment', 'unaffordable', 'high_load', 'overdue', // нагрузка и история
@@ -112,11 +113,12 @@ export const SCENARIO_REASONS = Object.freeze([
  * Без данных банка, без прогноза только по данным банка и без согласия на предложения других причин не называем
  * и в журнал не пишем (СЦ-39): такая причина всегда единственная, кредитные условия не считаются.
  */
-const EXCLUSIVE_REASONS = Object.freeze(['not_bank_data', 'no_bank_forecast', 'no_offers_consent']);
+const EXCLUSIVE_REASONS = Object.freeze(['not_bank_data', 'statement_basis', 'no_bank_forecast', 'no_offers_consent']);
 
 /** Причина, по которой рассрочки или карты в расчёте нет → ключ текста {reason} строки scenario.credit.none. */
 export const CREDIT_NONE_LINES = Object.freeze({
   not_bank_data: 'scenario.credit.none.bank_data',
+  statement_basis: 'scenario.credit.none.statement',
   no_bank_forecast: 'scenario.credit.none.bank_forecast',
   subscription: 'scenario.credit.none.subscription',
   small_amount: 'scenario.credit.none.small',
@@ -1023,14 +1025,12 @@ export function purchaseScenario(input) {
     lines: saveLines(sav, saveProduct, false),
   }) : null;
 
-  // keep — пока не решать: ничего не меняем; самый низкий остаток с желаемой даты до дня перед выплатой после неё
-  const iAfter = pays.find((i) => i > iT);
-  const keepEnd = iAfter != null ? iAfter - 1 : Math.min(series.length - 1, indexFrom(series, addDays(T, R.checkDays)));
-  let low = series[iT];
-  for (let i = iT + 1; i <= keepEnd; i++) if (series[i].balance < low.balance) low = series[i];
+  // keep — пока не решать: ничего не меняем; самый низкий остаток на том же отрезке, что у своих денег и переноса, —
+  // с желаемой даты до конца прогноза, без накопленного: варианты сравниваются на одном отрезке, разница — сама покупка
+  const low = suffixMins(series)[iT];
   const keep = makeVariant('keep', {
-    amount: 0, until: iAfter != null ? series[iAfter].date : addDays(series[keepEnd].date, 1),
-    low: { date: low.date, balance: Math.round(low.balance) },
+    amount: 0, until: lastDay,
+    low: { date: low.date, balance: Math.round(low.value) },
     lines: ['scenario.keep.purchase', 'scenario.keep.effect'],
   });
 
@@ -1038,22 +1038,21 @@ export function purchaseScenario(input) {
   const products = inp.products || {};
   const months = monthlyFree(series);
   const typicalFree = typicalFreeOf(months, R);
-  const noBankForecast = basis === 'bank_statement' && !Array.isArray(inp.bankDays);
-  const exclusive = mode !== 'bank' ? 'not_bank_data' : noBankForecast ? 'no_bank_forecast' : !consentOffers ? 'no_offers_consent' : null;
-  let credits, gate = [], chronic = null, bankView = null;
+  // прогноз с выпиской другого банка — кредитных вариантов нет вовсе (решение 1): свои деньги и «копить» остаются
+  const exclusive = mode !== 'bank' ? 'not_bank_data' : basis === 'bank_statement' ? 'statement_basis' : !consentOffers ? 'no_offers_consent' : null;
+  let credits, gate = [], chronic = null;
   if (exclusive) {
     credits = [{ hidden: hiddenVariant('installment', [exclusive], R) }, { hidden: hiddenVariant('credit_card', [exclusive], R) }];
   } else {
     const r0 = inp.risk || {};
     const risk = { overdue: !!(r0.overdue12m || r0.overdue), debtPayments: Math.max(0, num(r0.debtPayments)), income: Math.max(0, num(r0.income)) };
+    // сюда расчёт доходит только на данных банка: с выпиской кредитных вариантов нет (statement_basis, СЦ-30)
     const view = creditView(series, T, amount, products, R, buffer, risk, today);
-    // выписка может убрать кредитный вариант, но не создать его: условия 7–10 — и на прогнозе только банка (СЦ-30)
-    if (basis === 'bank_statement') bankView = creditView(seriesOf(today, inp.bankBalance != null ? inp.bankBalance : inp.balance, inp.bankDays), T, amount, products, R, buffer, risk, today);
-    const views = bankView ? [view, bankView] : [view];
+    const views = [view];
     const history = (inp.history || []).filter(Boolean).slice(-R.chronicMonths);
     const netShort = history.filter((m) => m.net != null && num(m.net) < 0).length;
     const typicalLow = views.some((v) => v.typicalFree != null && v.typicalFree <= 0);
-    chronic = { flag: netShort >= R.chronicShort || typicalLow, netShort, months: history.length, typicalFree: view.typicalFree, typicalBank: bankView ? bankView.typicalFree : null };
+    chronic = { flag: netShort >= R.chronicShort || typicalLow, netShort, months: history.length, typicalFree: view.typicalFree, typicalBank: null };
     if (purpose === 'subscription') gate.push('subscription');
     if (amount < R.creditMinAmount) gate.push('small_amount');
     if (byTarget) gate.push('own_enough');
@@ -1070,7 +1069,7 @@ export function purchaseScenario(input) {
     hidden: hidden.map((v) => v.id),
     reasons: exclusive ? [exclusive] : sortReasons(hidden.flatMap((v) => v.reasons)),
     gate: exclusive ? [exclusive] : gate,
-    statementsChecked: !!bankView,
+    statementsChecked: false,
     hint: exclusive === 'no_offers_consent' ? consentHintOf(inp.consent, R) : null,
   };
   const lines = [
@@ -1372,7 +1371,7 @@ const EVENT_CREDIT = Object.freeze(['installment', 'card']);
 export const EVENT_REASON = Object.freeze({
   invalid_input: 'invalid', outside_window: 'window', beyond_forecast: 'invalid',
   opted_out: 'optout', paused: 'paused', daily_limit: 'daily_limit', already_decided: 'decided',
-  not_bank_data: 'not_available', no_bank_forecast: 'not_available', no_offers_consent: 'consent',
+  not_bank_data: 'not_available', statement_basis: 'statement', no_bank_forecast: 'not_available', no_offers_consent: 'consent',
   subscription: 'regular', small_amount: 'small', own_enough: 'own_enough', not_available: 'not_available', over_limit: 'not_available',
   costly_debt: 'debt', forecast_shortfall: 'shortfall', low_free: 'low_free', later_need: 'later_need',
   chronic_shortfall: 'chronic', long_repayment: 'repay', unaffordable: 'repay', high_load: 'load', overdue: 'overdue',

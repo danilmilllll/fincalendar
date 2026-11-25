@@ -1,0 +1,16 @@
+# Обновление действий GitHub в конвейерах .github/workflows/*.yml.
+# Действия закреплены полными хешами коммитов с версией в комментарии: Dependabot предлагает pull request
+# с новым хешем и версией, конвейеры CI проверяют его до слияния. У самого приложения зависимостей нет.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Europe/Moscow
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ['*']

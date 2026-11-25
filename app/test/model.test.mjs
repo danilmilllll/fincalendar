@@ -17,6 +17,13 @@ const o0 = M.offers(s0);
 const check = (name, fn) => test(name, fn);
 const near = (actual, expected, tol, msg) => assert.ok(Math.abs(actual - expected) <= tol, `${msg}: ${actual}, ожидалось ${expected} ± ${tol}`);
 const month = (m) => `2026-${String(m).padStart(2, '0')}`;
+// Полная копилка на платёж — взнос «сумма / число выплат» шагом 100 ₽ (C-6). В «Предложениях» её нет, если она уводит
+// остаток в минус: вместо неё — выполнимая (U-1). Сценарии «принять полную копилку» собирают её из выполнимой.
+const fullSavings = (sav) => {
+  const { partial, saved, effect, minAfter, status, ...p } = sav;
+  const per = Math.ceil(sav.amount / sav.dates.length / 100 - 1e-9) * 100;
+  return { ...p, per, interest: M.savingsInterest(per, sav.dates, sav.date, sav.rate) };
+};
 
 // 1
 check('Рабочие дни всех 12 месяцев совпадают с production-calendar-2026.json (всего и с 1 по 15 число)', () => {
@@ -201,29 +208,45 @@ check('Нет кредита на подписки и мелкие траты: �
 });
 
 // 14
-check('Отпускные 17 декабря → только партнёрские офферы и накопления, без кредита', () => {
+check('Отпускные 17 декабря → только партнёрские офферы и накопления, без кредита; платная страховка — только без минуса после выплаты (U-13)', () => {
   const g = o0.groups.find((x) => x.id === 'income:2026-12-17');
   assert.ok(g, 'группа отпускных');
   assert.equal(g.income.amount, 68000);
-  assert.deepEqual(g.offers.map((x) => x.type), ['insurance', 'travel_cashback', 'fx']);
+  // после отпускных прогноз уходит в минус (24 декабря) — платной страховки нет, бесплатные кешбэк и обмен валюты остаются
+  assert.ok(M.minBetween(o0.fc, '2026-12-17', o0.fc.to).balance < 0, 'после отпускных минус');
+  assert.deepEqual(g.offers.map((x) => x.type), ['travel_cashback', 'fx']);
   assert.ok(g.offers.every((x) => x.kind === 'partner' || x.kind === 'savings'));
-  assert.equal(g.offers.find((x) => x.type === 'insurance').tripDays, 21);
   assert.equal(g.offers.find((x) => x.type === 'travel_cashback').cashback, 1925, '5 % от 38 500 ₽ (условно)');
-  // после рассрочки прогноз после отпускных в плюсе — появляется «Отложить из отпускных», кредита по-прежнему нет
+  // после рассрочки прогноз после отпускных в плюсе — появляются страховка и «Отложить из отпускных», кредита по-прежнему нет
   const s1 = M.acceptOffer(s0, o0.byId['installment:2026-12-10']);
   const g1 = M.offers(s1).groups.find((x) => x.id === 'income:2026-12-17');
+  assert.equal(g1.offers.find((x) => x.type === 'insurance').tripDays, 21);
   assert.ok(g1.offers.some((x) => x.type === 'income_savings' && x.amount >= 1000 && x.amount <= 34000));
   assert.ok(!g1.offers.some((x) => x.kind === 'credit'));
 });
 
 // 15
-check('Копилка на обучение: 3 выплаты по 40 000 ₽, доход ≈ 1 427 ₽; минус из-за копилки — без кредита', () => {
+check('Копилка на обучение: полная (3 выплаты по 40 000 ₽, доход ≈ 1 427 ₽) уводит в минус — предлагается выполнимая по 600 ₽ (U-1); минус из-за копилки — без кредита', () => {
   const sav = o0.byId['savings:2026-12-10'];
   assert.deepEqual(sav.dates, ['2026-10-23', '2026-11-10', '2026-11-25']);
-  assert.equal(sav.per, 40000);
-  assert.equal(sav.interest, 1427);
-  assert.deepEqual(sav.effect, { ok: false, date: '2026-10-26' });
-  const s1 = M.acceptOffer(s0, sav);
+  const full = fullSavings(sav);
+  assert.equal(full.per, 40000);
+  assert.equal(full.interest, 1427);
+  assert.deepEqual(M.savingsEffect(s0, full, o0.fc).effect, { ok: false, date: '2026-10-26' }, 'полная копилка добавляет минус 26 октября');
+  // в «Предложениях» — наибольший взнос шагом 100 ₽, при котором новых дней с минусом нет; накопится меньше суммы платежа
+  assert.equal(sav.partial, true);
+  assert.equal(sav.per, 600);
+  assert.equal(sav.saved, 600 * 3 + sav.interest);
+  assert.ok(sav.saved < sav.amount);
+  assert.deepEqual(sav.effect, { ok: true, left: '2026-11-01' }, 'минус 1 ноября есть и без копилки');
+  const more = { ...full, per: 700, interest: M.savingsInterest(700, sav.dates, sav.date, sav.rate) };
+  assert.equal(M.savingsEffect(s0, more, o0.fc).effect.ok, false, '700 ₽ с выплаты уже добавляет минус');
+  // у клиента с запасом полная копилка выполнима — её и предлагаем, без пометки «частичная»
+  const rich = M.offers({ ...s0, settings: { balance: ctx.balance + 120000 } }).byId['savings:2026-12-10'];
+  assert.equal(rich.per, 40000);
+  assert.ok(!rich.partial);
+  assert.equal(rich.effect.ok, true);
+  const s1 = M.acceptOffer(s0, full);
   const o1 = M.offers(s1);
   assert.notEqual(o1.fc.min.balance, o0.fc.min.balance, 'принятие копилки меняет прогноз');
   const gap = o1.needs.find((n) => n.cause === 'savings');
@@ -333,7 +356,7 @@ check('Лимит трат не закрывает чужой разрыв: у �
 
 // 20
 check('Копилка — честно: «минуса не будет» только без минуса в прогнозе; минус, который есть и без копилки, назван (C-18)', () => {
-  const s1 = M.acceptOffer(s0, o0.byId['savings:2026-12-10']);
+  const s1 = M.acceptOffer(s0, fullSavings(o0.byId['savings:2026-12-10']));
   const red = Object.values(M.offers(s1).byId).find((x) => x.type === 'savings_reduce');
   assert.equal(red.leftNegative, '2026-11-01', 'после «Откладывать по 500 ₽» минус с 1 ноября остаётся');
   assert.ok(M.balanceOn(o0.fc, '2026-11-01') < 0, '1 ноября минус есть и без копилки');
@@ -350,7 +373,7 @@ check('Копилка — честно: «минуса не будет» тол�
 
 // 21
 check('После «Откладывать по 500 ₽»: эффект копилки пересчитан (минус с 1 ноября — и без неё), лимит — без взноса в копилку: 13 000 ₽, ≈ 93 ₽ (C-39, C-40)', () => {
-  const s1 = M.acceptOffer(s0, o0.byId['savings:2026-12-10']);
+  const s1 = M.acceptOffer(s0, fullSavings(o0.byId['savings:2026-12-10']));
   const red = Object.values(M.offers(s1).byId).find((x) => x.type === 'savings_reduce');
   const s2 = M.acceptOffer(s1, red);
   const p = s2.products.find((x) => x.type === 'savings');

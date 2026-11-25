@@ -379,6 +379,10 @@ class Workbook:
             return abs(num(self.first(vals[0])))
         if name == "INT":
             return float(math.floor(num(self.first(vals[0]))))
+        if name == "NORMSDIST":
+            # Стандартное нормальное распределение (функция распределения), как NORMSDIST в Excel.
+            x = num(self.first(vals[0]))
+            return 0.5 * (1 + math.erf(x / math.sqrt(2)))
         if name in ("ROUND", "ROUNDUP", "ROUNDDOWN"):
             x = num(self.first(vals[0]))
             d = int(num(self.first(vals[1]))) if len(vals) > 1 else 0

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Импорт выписок из командной строки: файл → JSON без персональных данных (тот же код, что в приложении).
 //
-//   node tools/statement-cli.mjs <файл|папка>… [--today 2026-10-11] [--password …] [--known data/mock-bank-api.json]
-//                                [--pretty] [--summary] [--out <папка>]
+//   node tools/statement-cli.mjs <файл|папка>… [--today 2026-10-11] [--device-today 2026-11-25] [--password …]
+//                                [--known data/mock-bank-api.json] [--pretty] [--summary] [--out <папка>]
+//   --today — «сегодня» для следующей даты регулярных; --device-today — дата, позже которой операции не добавляются
+//   (без неё — более поздняя из --today и часов компьютера).
 //   node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json и метрики разбора
 //                                                  (по умолчанию app/samples/statements)
 //   node tools/statement-cli.mjs --bench <файл>… [--runs 7]   время разбора (прогрев, медиана, минимум, максимум)
@@ -175,7 +177,14 @@ export function evaluateResult(result, truth) {
   if (tt.totalsMatch !== undefined && result.checks.totalsMatch !== tt.totalsMatch) m.errors.push(`totalsMatch ${result.checks.totalsMatch} ≠ ${tt.totalsMatch}`);
   if (tt.balanceChain !== undefined && result.checks.balanceChain !== tt.balanceChain) m.errors.push(`balanceChain ${result.checks.balanceChain} ≠ ${tt.balanceChain}`);
   const ts = truth.statement || {};
-  for (const key of ['periodFrom', 'periodTo', 'accountMask']) if (ts[key] !== undefined && result.statement[key] !== ts[key]) m.errors.push(`${key} ${result.statement[key]} ≠ ${ts[key]}`);
+  for (const key of ['periodFrom', 'periodTo', 'accountMask', 'balanceSource']) if (ts[key] !== undefined && result.statement[key] !== ts[key]) m.errors.push(`${key} ${result.statement[key]} ≠ ${ts[key]}`);
+  // пропущенные строки по причинам (другая валюта, дата позже сегодняшней, нулевая сумма)
+  if (truth.skipped) {
+    const got = result.checks.skippedReasons || {};
+    for (const key of new Set([...Object.keys(truth.skipped), ...Object.keys(got)])) {
+      if ((got[key] || 0) !== (truth.skipped[key] || 0)) m.errors.push(`пропущено (${key}) ${got[key] || 0} ≠ ${truth.skipped[key] || 0}`);
+    }
+  }
   for (const key of ['openingBalance', 'closingBalance']) if (ts[key] !== undefined && kopOf(result.statement[key]) !== kopOf(ts[key])) m.errors.push(`${key} ${result.statement[key]} ≠ ${ts[key]}`);
   // регулярные операции
   m.recurringExpected = (truth.recurring || []).length;
@@ -289,6 +298,7 @@ function parseArgs(argv) {
     else if (v === '--bench') a.bench = true;
     else if (v === '--runs') a.runs = Number(argv[++i]);
     else if (v === '--today') a.today = argv[++i];
+    else if (v === '--device-today') a.deviceToday = argv[++i];
     else if (v === '--password') a.password = argv[++i];
     else if (v === '--known') a.known = argv[++i];
     else if (v === '--out') a.out = argv[++i];
@@ -299,8 +309,8 @@ function parseArgs(argv) {
 }
 
 const HELP = `Импорт выписок: файл → JSON без персональных данных.
-  node tools/statement-cli.mjs <файл|папка>… [--today ГГГГ-ММ-ДД] [--password …] [--known data/mock-bank-api.json]
-                               [--pretty] [--summary] [--out <папка>]
+  node tools/statement-cli.mjs <файл|папка>… [--today ГГГГ-ММ-ДД] [--device-today ГГГГ-ММ-ДД] [--password …]
+                               [--known data/mock-bank-api.json] [--pretty] [--summary] [--out <папка>]
   node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json (по умолчанию app/samples/statements)
   node tools/statement-cli.mjs --bench <файл>… [--runs 7] [--today …]   время разбора: прогрев и медиана замеров`;
 
@@ -317,7 +327,8 @@ function expand(paths) {
 function shortSummary(name, r) {
   if (!r.ok) return `${name}: ошибка ${r.error.code} — ${r.error.message}`;
   const red = r.redaction.removed.map((x) => `${x.type} ${x.count}`).join(', ') || 'нет';
-  return `${name}: ${r.statement.layout}, ${r.statement.periodFrom}…${r.statement.periodTo}, операций ${r.checks.rowsParsed} (пропущено ${r.checks.rowsSkipped}), `
+  const why = r.checks.skippedReasons ? ` — ${Object.entries(r.checks.skippedReasons).map(([k, n]) => `${k} ${n}`).join(', ')}` : '';
+  return `${name}: ${r.statement.layout}, ${r.statement.periodFrom}…${r.statement.periodTo}, операций ${r.checks.rowsParsed} (пропущено ${r.checks.rowsSkipped}${why}), `
     + `поступления ${r.checks.incomeTotal}, списания ${r.checks.expenseTotal}, итоги ${r.checks.totalsMatch}, цепочка ${r.checks.balanceChain}, `
     + `регулярных ${r.recurring.length}, удалено ПДн ${r.redaction.total} (${red})`;
 }
@@ -328,7 +339,7 @@ async function main() {
   if (args.bench) {
     let code = 0;
     for (const file of expand(args.files)) {
-      const b = await benchFile(file, { today: args.today, password: args.password, runs: args.runs });
+      const b = await benchFile(file, { today: args.today, deviceToday: args.deviceToday, password: args.password, runs: args.runs });
       if (!b.ok) code = 1;
       console.log(JSON.stringify(b));
     }
@@ -354,7 +365,7 @@ async function main() {
   if (args.out) mkdirSync(args.out, { recursive: true });
   let code = 0;
   for (const file of list) {
-    const r = await importFile(file, { today: args.today, password: args.password, knownOps });
+    const r = await importFile(file, { today: args.today, deviceToday: args.deviceToday, password: args.password, knownOps });
     if (!r.ok) code = 1;
     const json = JSON.stringify(r, null, args.pretty ? 2 : 0);
     // имя с расширением: выписка.pdf и выписка.csv не перезаписывают друг друга

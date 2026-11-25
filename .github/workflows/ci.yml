@@ -1,27 +1,39 @@
-# Непрерывная проверка Финкалендаря — на каждый push и pull request.
+# Непрерывная проверка Финкалендаря — на каждый push и pull request; отложенные выписки — ещё и раз в сутки.
 #
-#   web       тесты (npm test), сборка app/index.html и сверка с закоммиченным файлом, проверка офлайн-режима
-#             (npm run check: политика CSP и ни одного внешнего адреса). Node 18, 20, 22 и 24 на Linux,
-#             18 и 24 на Windows — те же команды, что в README для установки на ПК.
-#   browser   приложение открывается в Google Chrome без сети: с диска (file://) и через локальный сервер
-#             (tools/serve.mjs, как npm start); ни одного внешнего запроса, ни одной ошибки в консоли;
-#             сервер не отдаёт файлы вне app/ и отклоняет чужой Host. Скриншоты — артефакт сборки.
+#   web       синтаксис, тесты (npm test), сборка app/index.html и сверка с закоммиченным файлом, офлайн-режим
+#             (npm run check: политика CSP и ни одного внешнего адреса), разбор синтетических выписок против эталонов
+#             с поиском утечек персональных данных. Node 18, 20, 22 и 24 на Linux, 18 и 24 на Windows — те же команды,
+#             что в README для установки на ПК.
+#   browser   приложение в Google Chrome без сети: с диска (file://) и через локальный сервер (tools/serve.mjs, как
+#             npm start) — ни одного внешнего запроса и ни одной ошибки в консоли, сервер не отдаёт файлы вне app/ и
+#             отклоняет чужой Host; сценарии интерфейса (qa/tools/app_flows.py): импорт выписок, ошибки и пароль,
+#             согласия, «Мои данные», сценарии «что будет, если…». Скриншоты — артефакт сборки.
 #   contract  контракт сервиса календаря docs/tech/openapi.yaml: валидный OpenAPI 3.0, примеры ответов и демо-данные
-#             data/mock-bank-api.json соответствуют схемам.
+#             data/mock-bank-api.json соответствуют схемам; справочник MCC в демо-данных.
+#   eol       переводы строк по .gitattributes: текст в репозитории хранится с LF; клон на Windows с настройками Git
+#             по умолчанию побайтно совпадает с репозиторием, контрольная сумма APK сходится, APK собран из
+#             текущего app/index.html.
+#   holdout   раз в сутки и по запуску вручную: отложенные наборы синтетических выписок (seed 2026–2032, по ним
+#             посчитаны метрики разбора) и проба устойчивости к способу записи PDF; новый набор от даты — сигнал без
+#             блокировки.
 #
-# Android-приложение (APK) собирает отдельный конвейер android.yml.
+# Те же шаги на своём компьютере — npm run ci:local (tools/ci/local.mjs). Android-приложение (APK) собирает отдельный
+# конвейер android.yml. Действия GitHub закреплены полными хешами коммитов (версия — в комментарии), обновляет их
+# Dependabot (.github/dependabot.yml).
 name: CI
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *' # 05:17 по Москве
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -31,6 +43,7 @@ defaults:
 jobs:
   web:
     name: Тесты и сборка · Node ${{ matrix.node }} · ${{ matrix.os }}
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -44,15 +57,16 @@ jobs:
           - os: windows-latest
             node: '24'
     steps:
+      # Страховка поверх .gitattributes: файлы в клоне — побайтно как в репозитории
       - name: Переводы строк — как в репозитории (Windows)
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -69,7 +83,7 @@ jobs:
           done
           echo "Проверено файлов: $n"
 
-      - name: Тесты — модель, категории, импорт выписок, маскирование (npm test)
+      - name: Тесты — модель, категории, сценарии, импорт выписок, маскирование, мост, сборка (npm test)
         run: npm test
 
       - name: Сборка app/index.html (npm run build)
@@ -89,20 +103,24 @@ jobs:
       - name: Офлайн-режим — CSP и ни одного внешнего адреса (npm run check)
         run: npm run check
 
+      - name: Разбор выписок — эталоны, направление, суммы, категории, регулярные, ни одной утечки ПДн
+        run: node tools/statement-cli.mjs --eval --summary
+
   browser:
-    name: Запуск в Chrome без сети
+    name: Chrome без сети и сценарии интерфейса
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -113,110 +131,14 @@ jobs:
         run: python -m pip install --disable-pip-version-check --no-input playwright==1.64.1
 
       - name: Открыть app/index.html с диска и через локальный сервер
-        env:
-          SHOTS: ci-screenshots
-          PORT: '8787'
-        run: |
-          python - <<'PY'
-          # Финкалендарь в Chrome без сети: с диска (file://) и через локальный сервер (tools/serve.mjs).
-          import os, pathlib, subprocess, sys, time, urllib.error, urllib.request
-          from playwright.sync_api import sync_playwright
+        run: python -X utf8 tools/ci/check_browser.py --shots ci-screenshots --port 8787
 
-          root = pathlib.Path.cwd()
-          app = root / 'app'
-          shots = root / os.environ.get('SHOTS', 'ci-screenshots')
-          shots.mkdir(parents=True, exist_ok=True)
-          port = int(os.environ.get('PORT', '8787'))
-          base = f'http://127.0.0.1:{port}/'
-          problems = []
-
-          def problem(msg):
-              problems.append(msg)
-              print(f'::error::{msg}' if os.environ.get('GITHUB_ACTIONS') else f'ошибка: {msg}')
-
-          def http(path, host=None):
-              req = urllib.request.Request(base.rstrip('/') + path)
-              if host:
-                  req.add_header('Host', host)
-              try:
-                  with urllib.request.urlopen(req, timeout=10) as r:
-                      return r.status, r.headers.get('Content-Type', '')
-              except urllib.error.HTTPError as e:
-                  return e.code, e.headers.get('Content-Type', '')
-
-          server = subprocess.Popen(['node', 'tools/serve.mjs', '--no-open', '--port', str(port)])
-          try:
-              for _ in range(100):
-                  try:
-                      urllib.request.urlopen(base, timeout=1).close()
-                      break
-                  except Exception:
-                      time.sleep(0.2)
-              else:
-                  problem('локальный сервер не ответил за 20 секунд')
-
-              expected = {'/': 'text/html', '/index.html': 'text/html'}
-              if (app / 'manifest.webmanifest').exists():
-                  expected['/manifest.webmanifest'] = 'application/manifest+json'
-              if (app / 'sw.js').exists():
-                  expected['/sw.js'] = 'text/javascript'
-              for path, ctype in expected.items():
-                  status, got = http(path)
-                  if status != 200 or not got.startswith(ctype):
-                      problem(f'сервер: {path} — ожидался 200 и {ctype}, получено {status} {got}')
-              for path in ['/../package.json', '/%2e%2e/package.json', '/..%2fpackage.json', '/.git/config']:
-                  status, _ = http(path)
-                  if status not in (400, 403, 404):
-                      problem(f'сервер: {path} — отдан файл вне app/ (код {status})')
-              status, _ = http('/index.html', host=f'example.org:{port}')
-              if status != 403:
-                  problem(f'сервер: запрос с чужим Host — ожидался 403, получено {status}')
-
-              with sync_playwright() as p:
-                  browser = p.chromium.launch(channel='chrome')
-                  for label, url, own in [('disk', (app / 'index.html').as_uri(), ()), ('server', base, (base,))]:
-                      ctx = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
-                      page = ctx.new_page()
-                      requests, errors = [], []
-                      page.on('request', lambda r: requests.append(r.url))
-                      page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
-                      page.on('pageerror', lambda e: errors.append(str(e)))
-                      page.goto(url, wait_until='load')
-                      page.wait_for_timeout(3000)
-                      allowed = ('file:', 'data:', 'blob:', 'about:') + own
-                      external = sorted({u for u in requests if not u.startswith(allowed)})
-                      for u in external:
-                          problem(f'{label}: сетевой запрос {u[:150]}')
-                      for e in errors:
-                          problem(f'{label}: ошибка в консоли — {e[:300]}')
-                      if label == 'server' and not page.query_selector('link[rel="manifest"]'):
-                          if (app / 'manifest.webmanifest').exists():
-                              problem('server: манифест есть, но на странице нет <link rel="manifest"> — установка как приложения недоступна')
-                          else:
-                              print('::warning::нет app/manifest.webmanifest — установка на ПК как приложения недоступна' if os.environ.get('GITHUB_ACTIONS') else 'предупреждение: нет app/manifest.webmanifest')
-                      if len(page.inner_text('body').strip()) < 20:
-                          problem(f'{label}: страница пустая')
-                      page.screenshot(path=str(shots / f'{label}-390x844.png'))
-                      page.set_viewport_size({'width': 1440, 'height': 900})
-                      page.wait_for_timeout(500)
-                      page.screenshot(path=str(shots / f'{label}-1440x900.png'))
-                      print(f'{label}: {url} — запросов {len(requests)}, внешних {len(external)}, ошибок в консоли {len(errors)}')
-                      ctx.close()
-                  browser.close()
-          finally:
-              server.terminate()
-              try:
-                  server.wait(timeout=10)
-              except subprocess.TimeoutExpired:
-                  server.kill()
-
-          print('Итог: ' + ('ошибок нет' if not problems else f'ошибок — {len(problems)}'))
-          sys.exit(1 if problems else 0)
-          PY
+      - name: Сценарии интерфейса — импорт, ошибки, пароль, согласия, «Мои данные», «что будет, если…»
+        run: python -X utf8 qa/tools/app_flows.py --no-shots
 
       - name: Скриншоты — артефакт
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots
           path: ci-screenshots/
@@ -224,83 +146,143 @@ jobs:
           retention-days: 14
 
   contract:
-    name: Контракт API (OpenAPI 3.0)
+    name: Контракт API и демо-данные
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
       - name: Валидатор OpenAPI
         run: python -m pip install --disable-pip-version-check --no-input openapi-spec-validator==0.9.0 "PyYAML>=6,<7"
 
-      - name: docs/tech/openapi.yaml — валидный документ OpenAPI
-        run: python -m openapi_spec_validator docs/tech/openapi.yaml
+      - name: docs/tech/openapi.yaml — валидный OpenAPI 3.0; примеры и data/mock-bank-api.json соответствуют схемам
+        run: python -X utf8 tools/ci/check_contract.py
 
-      - name: Примеры и демо-данные соответствуют схемам
+      - name: Справочник MCC в демо-данных (tools/data/enrich_mcc.py --check)
+        run: python -X utf8 tools/data/enrich_mcc.py --check
+
+  eol:
+    name: Переводы строк — репозиторий и клон на Windows
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      # Без «core.autocrlf false»: клон — как у проверяющего с Git для Windows по умолчанию (core.autocrlf=true)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Настройка переводов строк в Git раннера
+        run: git config --show-origin --get-all core.autocrlf || echo "core.autocrlf не задан"
+
+      - name: Текст хранится в репозитории так, как задаёт .gitattributes
         run: |
-          python - <<'PY'
-          # Каждый пример запроса и ответа и демо-данные data/mock-bank-api.json проверяются по схемам контракта.
-          import json, sys
-          import yaml
-          from jsonschema import FormatChecker
-          from openapi_schema_validator import OAS30Validator
+          git add --renormalize .
+          if ! git diff --cached --quiet; then
+            echo "::error file=.gitattributes::Переводы строк в репозитории не совпадают с .gitattributes — выполните git add --renormalize . и закоммитьте"
+            git --no-pager diff --cached --stat
+            exit 1
+          fi
+          echo "Все отслеживаемые файлы хранятся по правилам .gitattributes"
 
-          SPEC = 'docs/tech/openapi.yaml'
-          spec = yaml.safe_load(open(SPEC, encoding='utf-8'))
-          comps = spec.get('components', {})
-          failed, checked = [], 0
-
-          def deref(node):
-              while isinstance(node, dict) and '$ref' in node:
-                  section, name = node['$ref'].split('/')[-2:]
-                  node = comps[section][name]
-              return node
-
-          def check(instance, schema, where):
-              global checked
-              checked += 1
-              root = dict(deref(schema), components=comps)
-              errors = sorted(OAS30Validator(root, format_checker=FormatChecker()).iter_errors(instance), key=lambda e: list(e.path))
-              for e in errors[:5]:
-                  path = '/'.join(str(x) for x in e.path) or '(корень)'
-                  print(f'::error file={SPEC}::{where}: {path}: {e.message[:300]}')
-              if errors:
-                  failed.append(where)
-
-          def media_examples(media, where):
-              if 'schema' not in media:
-                  return
-              if 'example' in media:
-                  check(media['example'], media['schema'], where)
-              for name, ex in (media.get('examples') or {}).items():
-                  ex = deref(ex)
-                  if 'value' in ex:
-                      check(ex['value'], media['schema'], f'{where}, пример «{name}»')
-
-          for path, item in spec['paths'].items():
-              for method, op in item.items():
-                  if method not in ('get', 'put', 'post', 'patch', 'delete'):
-                      continue
-                  title = f'{method.upper()} {path}'
-                  body = deref(op.get('requestBody', {}))
-                  for ctype, media in (body.get('content') or {}).items():
-                      media_examples(media, f'{title} — запрос')
-                  for code, resp in (op.get('responses') or {}).items():
-                      for ctype, media in (deref(resp).get('content') or {}).items():
-                          media_examples(media, f'{title} — ответ {code}')
-
-          mock = json.load(open('data/mock-bank-api.json', encoding='utf-8'))
-          check(mock, {'$ref': '#/components/schemas/BankDataSnapshot'}, 'data/mock-bank-api.json')
-
-          print(f'Проверено примеров и наборов данных: {checked}, с ошибками: {len(failed)}')
-          if checked < 10:
-              print(f'::error file={SPEC}::слишком мало примеров для проверки ({checked})')
-              sys.exit(1)
-          sys.exit(1 if failed else 0)
+      - name: Клон побайтно совпадает с репозиторием (у *.bat и *.cmd — CRLF по правилу)
+        run: |
+          python -X utf8 - <<'PY'
+          # SHA-1 каждого файла клона как объекта git — против SHA-1 в индексе; у файлов с eol=crlf — после CRLF → LF.
+          import hashlib, subprocess, sys
+          git = lambda *a, **k: subprocess.run(['git', *a], capture_output=True, check=True, **k).stdout
+          entries = []
+          for rec in git('ls-files', '-s', '-z').split(b'\0'):
+              if rec:
+                  meta, path = rec.split(b'\t', 1)
+                  mode, sha, _ = meta.split()
+                  if mode != b'120000':
+                      entries.append((path.decode('utf-8'), sha.decode()))
+          out = git('check-attr', '-z', '--stdin', 'eol', input=b'\0'.join(p.encode('utf-8') for p, _ in entries) + b'\0').split(b'\0')
+          crlf = {out[i].decode('utf-8') for i in range(0, len(out) - 2, 3) if out[i + 2] == b'crlf'}
+          bad = []
+          for path, sha in entries:
+              data = open(path, 'rb').read()
+              if path in crlf:
+                  data = data.replace(b'\r\n', b'\n')
+              if hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest() != sha:
+                  bad.append(path)
+          for path in bad:
+              print(f'::error file={path}::в клоне файл отличается от репозитория (переводы строк?)')
+          print(f'Файлов: {len(entries)}, с CRLF по правилу: {len(crlf)}, отличаются от репозитория: {len(bad)}')
+          sys.exit(1 if bad else 0)
           PY
+
+      - name: Контрольная сумма APK сходится (sha256sum -c)
+        working-directory: release
+        run: sha256sum -c Finkalendar-3.0.0.apk.sha256
+
+      - name: APK собран из текущего app/index.html
+        run: python -X utf8 tools/android/build_apk.py --check-fresh
+
+      - name: Пример негативной выписки открывается без восстановления (PyMuPDF)
+        run: |
+          python -m pip install --disable-pip-version-check --no-input pymupdf==1.28.2
+          python -X utf8 -c "import pymupdf, sys; d = pymupdf.open('app/samples/statements/negative-blank.pdf'); print('negative-blank.pdf: страниц', len(d), ', восстановление', d.is_repaired); sys.exit(1 if d.is_repaired else 0)"
+
+  holdout:
+    name: Отложенные выписки и проба устойчивости
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '18'
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Генератор выписок — PyMuPDF и шрифты DejaVu из matplotlib
+        run: python -m pip install --disable-pip-version-check --no-input pymupdf==1.28.2 matplotlib==3.11.2
+
+      - name: Отложенные наборы seed 2026–2032 — те же, по которым посчитаны метрики разбора
+        run: |
+          set -euo pipefail
+          for seed in 2026 2027 2028 2029 2030 2031 2032; do
+            count=40
+            if [ "$seed" = 2026 ]; then count=24; fi
+            dir="$RUNNER_TEMP/holdout-$seed"
+            python -X utf8 tools/fixtures/make_holdout.py --out "$dir" --seed "$seed" --count "$count" > /dev/null
+            echo "seed $seed, файлов $count:"
+            node tools/statement-cli.mjs --eval "$dir" --summary | tail -n 22
+          done
+
+      - name: Проба устойчивости к способу записи PDF — основной набор
+        run: |
+          set -euo pipefail
+          python -X utf8 tools/fixtures/make_glyph_probe.py app/samples/statements "$RUNNER_TEMP/probe"
+          node tools/statement-cli.mjs --eval "$RUNNER_TEMP/probe" --summary | tail -n 22
+
+      - name: Новый отложенный набор, seed — сегодняшняя дата (сигнал, не блокирует)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          seed="$(date -u +%Y%m%d)"
+          python -X utf8 tools/fixtures/make_holdout.py --out "$RUNNER_TEMP/holdout-new" --seed "$seed" --count 40 > /dev/null
+          echo "seed $seed (повторить: make_holdout.py --seed $seed --count 40):"
+          if ! node tools/statement-cli.mjs --eval "$RUNNER_TEMP/holdout-new" --summary | tail -n 22; then
+            echo "::warning::Новый отложенный набор seed $seed разобран с расхождениями — разобрать и добавить случай в тесты"
+            exit 1
+          fi

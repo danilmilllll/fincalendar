@@ -1,0 +1,49 @@
+Финкалендарь — сторонние компоненты
+
+Приложение (app/index.html) и Android-приложение (Finkalendar-3.0.0.apk) состоят из кода команды проекта
+и компонентов из раздела 1. Тексты лицензий лежат в репозитории рядом с файлами компонентов. Сетевых
+библиотек, аналитических SDK и сторонних Java-библиотек в приложении нет.
+
+1. Входят в приложение и APK
+
+   pdf.js 3.11.174, legacy-сборка — Mozilla Foundation и участники проекта pdf.js
+     Назначение: чтение PDF-выписок на устройстве.
+     Лицензия: Apache License 2.0 — app/vendor/pdfjs/LICENSE.
+     Файлы: app/vendor/pdfjs/pdf.min.js, app/vendor/pdfjs/pdf.worker.min.js.
+     Исходный код: https://github.com/mozilla/pdf.js
+
+   Шрифт Manrope — The Manrope Project Authors
+     Назначение: шрифт интерфейса (встроен в приложение, чтобы оно работало без сети).
+     Лицензия: SIL Open Font License 1.1 — app/vendor/fonts/OFL.txt.
+     Файлы: app/vendor/fonts/manrope-*.woff2.
+     Исходный код: https://github.com/sharanda/manrope
+
+   Синтетические примеры выписок PDF (app/samples/statements; главный пример story-other-bank.pdf встроен
+   в приложение для «Попробовать на примере») содержат подмножества шрифтов, которыми они напечатаны:
+   DejaVu Sans (лицензия DejaVu Fonts на основе лицензии Bitstream Vera), а два примера, напечатанные
+   из браузера, — Arial. Файлов шрифтов в репозитории нет.
+
+2. Входят в репозиторий, но не в приложение
+
+   Gradle Wrapper — Gradle Inc.
+     Назначение: запуск сборки APK нужной версией Gradle (8.7); дистрибутив Gradle скачивается при сборке
+     и сверяется по SHA-256 (distributionSha256Sum).
+     Лицензия: Apache License 2.0.
+     Файлы: android/gradle/wrapper/gradle-wrapper.jar, android/gradle/wrapper/gradle-wrapper.properties,
+     android/gradlew, android/gradlew.bat.
+     Сайт: https://gradle.org
+
+3. Не входят в репозиторий — ставятся отдельно для сборки и проверок
+
+   Node.js 18 или новее (MIT) — сборка, тесты, локальный сервер.
+   JDK 17, Android SDK (platform 34, build-tools 34.0.0) и Android Gradle Plugin 8.5 — сборка APK, на условиях
+   их поставщиков; Android SDK ставится только после принятия его лицензии.
+   Пакеты Python, которые нужны только инструментам разработки и в приложение и APK не попадают:
+     Playwright 1.64.1 (Apache-2.0) — проверки в Google Chrome;
+     PyMuPDF (GNU AGPL-3.0 или коммерческая лицензия Artifex) и matplotlib (лицензия matplotlib, совместимая
+     с BSD; из него берутся шрифты DejaVu) — генерация синтетических выписок;
+     openpyxl (MIT) — финансовая модель;
+     python-pptx (MIT) и lxml (BSD-3-Clause) — экспорт презентаций;
+     openapi-spec-validator (Apache-2.0) и PyYAML (MIT) — проверка контракта API.
+
+Условия использования самого проекта — в файле LICENSE.

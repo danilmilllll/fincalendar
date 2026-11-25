@@ -7,6 +7,8 @@
 // =====================================================================
 
 import { cleanText, foldText, digitsOf, capText } from './text.js';
+import { isFirstName, latinToCyrillic } from './names.js';
+import { categoryByText } from '../categories.js';
 
 /** Типы в отчёте «Что мы удалили» — в этом порядке. */
 export const PII_TYPES = Object.freeze(['fio', 'person_name', 'passport', 'birth_date', 'address', 'inn', 'snils', 'phone', 'email', 'card', 'account']);
@@ -50,6 +52,82 @@ const ORG_SIGN_RE = new RegExp(`(?:(?:^|[^${L}0-9])(?:ООО|АО|ПАО|НАО|
 /** Есть ли в тексте признак организации. */
 export function hasOrganization(text) {
   return ORG_SIGN_RE.test(String(text ?? ''));
+}
+
+// Правовая форма без кавычек: в переводах текст в кавычках — чаще сообщение отправителя («подарок», «аренда»),
+// а не название, поэтому признак организации в переводе — только правовая форма (или MCC магазина, см. classify.js)
+const LEGAL_FORMS = 'ООО|АО|ПАО|НАО|ЗАО|ОАО|АНО|НКО|ГУП|МУП|ФГУП|ГБУ|МБУ|ГАУ|МАУ|ФГБУ|ТСЖ|ЖСК|СНТ|УК|ЕИРЦ|МФК|КПК|LLC|LTD|INC';
+const LEGAL_FORM_RE = new RegExp(`(?:^|[^${L}0-9])(?:${LEGAL_FORMS})${NA}`);
+// перед кавычками правовая форма или «ИП» — значит в кавычках название: ООО «Ромашка», ТСЖ «Наш дом», ИП «Цветочный»
+const ORG_BEFORE_QUOTE_RE = new RegExp(`(?:^|[^${L}0-9])(?:${LEGAL_FORMS}|ИП)\\s*$`);
+
+/** Есть ли в тексте правовая форма организации (ООО, АО, ТСЖ…), без учёта кавычек. */
+export function hasLegalForm(text) {
+  return LEGAL_FORM_RE.test(String(text ?? ''));
+}
+
+const QUOTE_CLOSE = Object.freeze({ '«': '»', '"': '"', '“': '”', '„': '“' });
+
+/** Пары кавычек строки: [начало, конец) — для правил, которые не смотрят внутрь названий в кавычках. */
+function quoteRanges(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i++) {
+    const close = QUOTE_CLOSE[s[i]];
+    if (!close) continue;
+    const j = s.indexOf(close, i + 1);
+    if (j < 0) continue;
+    out.push([i, j + 1]);
+    i = j;
+  }
+  return out;
+}
+
+// Подпись сообщения отправителя: всё после неё — текст сообщения («…, сообщение: С днём рождения»)
+const MESSAGE_LABEL_RE = /(?:^|[\s,.;:(])(?:текст\s+)?(?:сообщени[еяю]|комментари[йяю]|коммент\.?|назначени[еяю](?:\s+(?:платежа|перевода))?|примечани[еяю]|цель\s+перевода)(?:\s+(?:получателю|для\s+получателя|отправителя))?\s*[:\-–—]?\s*/i;
+
+/**
+ * Описание перевода → { body, message }: текст в кавычках и после «сообщение:», «комментарий:» — сообщение
+ * отправителя. Оно не сохраняется и в контрагента не попадает; по нему только подсказка категории (messageHint).
+ * Кавычки после правовой формы («ООО «Ромашка»», «ТСЖ «Наш дом»») — название, их не трогаем.
+ */
+export function splitTransferMessage(text) {
+  let s = cleanText(String(text ?? ''));
+  const parts = [];
+  const lm = s.match(MESSAGE_LABEL_RE);
+  if (lm) {
+    parts.push(s.slice(lm.index + lm[0].length));
+    s = s.slice(0, lm.index);
+  }
+  let body = '';
+  let last = 0;
+  for (const [a, b] of quoteRanges(s)) {
+    const before = body + s.slice(last, a);
+    if (ORG_BEFORE_QUOTE_RE.test(before)) { body = before + s.slice(a, b); last = b; continue; }
+    parts.push(s.slice(a + 1, b - 1));
+    body = `${before} `;
+    last = b;
+  }
+  body += s.slice(last);
+  return {
+    body: cleanText(body.replace(/\s+([,.;:])/g, '$1').replace(/^[\s,.;:\-–—]+|[\s,.;:\-–—]+$/g, '')),
+    message: cleanText(parts.join(' ')),
+  };
+}
+
+// Слова сообщения, по которым перевод получает категорию (белый список; остальной текст сообщения не используется)
+const MESSAGE_HINTS = Object.freeze([
+  [/аренд|(?:^|[^а-яё])найм|съ[её]м\S*\s+(?:квартир|комнат|жиль)/, 'аренда жилья'],
+  [/квартплат|коммунал|(?:^|[^а-яё])жку(?![а-яё])/, 'квартплата'],
+  [/обучени|учеб|репетитор|урок|заняти|(?:^|[^а-яё])курс|кружок|секци|(?:^|[^а-яё])школ|детск\S*\s+сад/, 'обучение'],
+  [/(?:^|[^а-яё])долг|подар|рождени/, ''],
+]);
+
+/** Подсказка категории по сообщению отправителя: «аренда» → «аренда жилья», «уроки» → «обучение»; иначе ''. */
+export function messageHint(message) {
+  const f = foldText(message);
+  if (!f) return '';
+  for (const [re, hint] of MESSAGE_HINTS) if (re.test(f)) return hint;
+  return '';
 }
 
 // Слова, после которых идёт имя человека (если это не организация).
@@ -104,6 +182,12 @@ const NAME_KIND = Object.freeze(['full', 'full', 'full', 'full', 'full', 'full',
 
 // Номера и реквизиты без lookbehind — создаются сразу
 const EMAIL_RE = /[A-Za-z0-9._%+\-А-Яа-яЁё]+@[A-Za-z0-9\-А-Яа-яЁё]+(?:\.[A-Za-z0-9\-А-Яа-яЁё]+)*\.(?:[A-Za-z]{2,}|рф|РФ)/g;
+// e-mail, записанный словами: ivan.petrov(at)example.org, ivan [at] example [dot] org, ivan собака example точка ru;
+// «at» без скобок — только вместе с «dot» словом («SHOP AT MARKET.COM» — не адрес)
+const EMAIL_AT = String.raw`\s*(?:\(\s*(?:at|собака)\s*\)|\[\s*(?:at|собака)\s*\]|\{\s*(?:at|собака)\s*\}|\s(?:собака)\s)\s*`;
+const EMAIL_DOT = String.raw`\s*(?:\.|\(\s*(?:dot|точка)\s*\)|\[\s*(?:dot|точка)\s*\]|\{\s*(?:dot|точка)\s*\}|\s(?:dot|точка)\s)\s*`;
+const EMAIL_OBF_RE = new RegExp(String.raw`[A-Za-z0-9._%+\-]{1,64}(?:${EMAIL_AT}[A-Za-z0-9\-]{1,63}(?:${EMAIL_DOT}[A-Za-z0-9\-]{1,63}){1,4}`
+  + String.raw`|\s+at\s+[A-Za-z0-9\-]{1,63}(?:\s+(?:dot|точка)\s+[A-Za-z0-9\-]{1,63}){1,4})(?![A-Za-z0-9])`, 'gi');
 const BANK_REQ_RE = /(КПП|ОГРН(?:ИП)?|БИК|ОКПО|ОКТМО|ОКВЭД|к\/с|кор\.?\s*сч[её]т|корреспондентск\S*\s+сч[её]т)\s*[:№]?\s*(?:\d[ \-]?){8,19}\d/gi;
 const LABELLED_ACCOUNT_RE = /(лицев\S*\s+сч[её]т\S*|л\/сч?\.?|р\/сч?\.?|номер\s+договора|договор\S*|дог\.|абонентск\S*\s+номер|номер\s+абонента|сч[её]т\S*)\s*(?:№|N|#)?\s*[:№]?\s*([0-9A-Za-zА-Яа-я][0-9A-Za-zА-Яа-я\-\/]{3,24})/gi;
 const INN_LABEL_RE = /ИНН(?:\s+физ\S*\s+лица)?\s*[:№N]?\s*(\d{12}|\d{10})(?!\d)/gi;
@@ -116,15 +200,22 @@ const BIRTH_RE = /(?:дата\s+рождения|день\s+рождения|д\
 const ADDRESS_LABEL_RE = /(?:адрес\S*(?:\s+(?:регистрации|проживания|места\s+жительства|фактического\s+проживания|для\s+корреспонденции|по\s+прописке))?|место\s+(?:жительства|регистрации|проживания)|прописка|зарегистрирован\S*(?:\s+по\s+адресу)?|проживает(?:\s+по\s+адресу)?)\s*[:\-]?\s*\S.*$/i;
 const ADDRESS_CONT_RE = /^(?:ул\.|улица|пр-т|пр-кт|просп\.|пер\.|д\.|дом(?![а-яё])|кв\.|корп\.|стр\.|обл\.|р-н|г\.|\d{6})/i;
 const STREET = '(?:ул\\.|улица|пр-т|пр-кт|просп\\.|проспект|пер\\.|переулок|б-р|бульвар|ш\\.|шоссе|наб\\.|набережная|пл\\.|площадь|мкр\\.?|микрорайон|проезд|туп\\.|тупик|аллея|квартал)';
-const ADDRESS_FULL_RE = new RegExp(`(?:\\d{6},?\\s*)?(?:(?:г\\.|город|пос\\.|п\\.|с\\.|дер\\.)\\s*[${UP}][а-яё\\-]+,?\\s*)?${STREET}\\s*[^,;]{2,40}?,?\\s*(?:д\\.|дом)\\s*\\d+[а-яА-Я]?(?:\\s*\\/\\s*\\d+)?(?:,?\\s*(?:корп\\.|корпус|к\\.|стр\\.|строение)\\s*\\d+[а-яА-Я]?)?(?:,?\\s*(?:кв\\.|квартира|оф\\.|офис|ком\\.)\\s*\\d+)?`, 'gi');
+const ADDRESS_FULL_RE = new RegExp(`(?:\\d{6},?\\s*)?(?:(?:г\\.|город|пос\\.|п\\.|с\\.|дер\\.)\\s*[${UP}][а-яё\\-]+,?\\s*)?${STREET}\\s*[^,;]{2,40}?,?\\s*(?:д\\.|дом)\\s*\\d+[а-яА-Я]?(?:\\s*\\/\\s*\\d+)?(?:,?\\s*(?:корп\\.|корпус|к\\.|стр\\.|строение)\\s*\\d+[а-яА-Я]?)?(?:,?\\s*(?:кв\\.?|квартира|оф\\.|офис|ком\\.)\\s*\\d+)?`, 'gi');
+// Короткий адрес без «д.»: «Примерная ул., 7-15», «ул. Примерная, 7 кв 15», «пр-т Мира 12/3». Номер дома — до 4 цифр,
+// за ним не сумма («ул. Мира 1 200,00» не адрес). Квартира («7-15», «кв 15») — признак домашнего адреса
+const STREET_SHORT = '(?:ул\\.?|улица|пр-т|пр-кт|просп\\.?|проспект|пер\\.|переулок|ш\\.|шоссе|наб\\.|набережная|б-р|бульвар)';
+const STREET_NAME = `${SVC}[${UP}][а-яё]+(?:-[${UP}]?[а-яё]+)?`;
+const HOUSE_TAIL = '\\s*,?\\s*(?:д\\.?\\s*)?\\d{1,4}[а-яА-Я]?(?:\\s*[-/]\\s*\\d{1,4}|,?\\s*(?:кв\\.?|квартира)\\s*\\d{1,4})?(?![\\d.,]?\\d)';
+const ADDRESS_SHORT_SRC = `(?:${STREET_NAME}(?:\\s+${STREET_NAME})?\\s+${STREET_SHORT}|${STREET_SHORT}\\s*${STREET_NAME}(?:\\s+${STREET_NAME})?)${HOUSE_TAIL}`;
+// граница слева — без lookbehind: знак перед адресом входит в совпадение, адрес — группа 1
+const ADDRESS_SHORT_RE = new RegExp(`(?:^|[\\s,.;:(])(${ADDRESS_SHORT_SRC})`, 'g');
+/** Есть ли в адресе квартира: «7-15», «кв 15», «кв. 15». */
+const APARTMENT_RE = /\d\s*-\s*\d|кв\.?\s*\d|квартира/i;
 
 // Шаблоны с lookbehind ((?<!…)) создаются при первом импорте (rx), а не при загрузке модуля:
 // на движке без lookbehind приложение загружается и работает, а импорт отвечает «не поддерживается» (раздел 11 правил).
-// Одно слово после «ИП» — фамилия, только если похоже на фамилию по окончанию («ИП Сорокин», «ИП Петровой»);
-// «ИП Цветы», «ИП Ремонт» — слова о товаре, они остаются (и повторная очистка их не трогает)
+// Окончания фамилий: по ним слово рядом с именем или инициалом считается фамилией («Сорокин А.», «Анне Смирновой»)
 const SUR_ENDINGS = 'ов|ев|ёв|ин|ын|ский|цкий|ской|цкой|ова|ева|ёва|ина|ына|ская|цкая|енко|ко|ук|юк|чук|ян|дзе|швили|ых|их|ец|ман|ер|ич';
-const SUR_END_T = `[${UP}][${LO}]*(?:${SUR_ENDINGS})(?:а|у|ым|ой|ом|е|ой)?`;
-const SUR_END_C = `[${UP}]+(?:${SUR_ENDINGS.toUpperCase()})(?:А|У|ЫМ|ОЙ|ОМ|Е)?`;
 /** Слово похоже на фамилию по окончанию (Петров, КУЗНЕЦОВА, Шевченко); без lookbehind — создаётся сразу. */
 const SUR_END_RE = new RegExp(`^[${UP}${LO}-]*(?:${SUR_ENDINGS})(?:а|у|ым|ой|ом|е)?$`, 'i');
 
@@ -134,12 +225,102 @@ function weakNameOk(kind, value) {
   return SUR_END_RE.test(w) && !NOT_A_NAME.test(w);
 }
 
+// ---------------------------------------------------------------------
+// Имя без отчества (раздел 5.3, форма «Имя Фамилия»): имя из словаря (names.js) рядом со словом
+// с окончанием фамилии — в любом порядке и падеже: «Анне Смирновой», «Смирнов Андрей», «Кузнецову Петру»,
+// «Анна С.». Одно имя («Пекарня Анна») и имена внутри кавычек («Кафе «Анна Пицца»») не трогаем.
+// ---------------------------------------------------------------------
+
+const NAME_CASE_RE = new RegExp(`^(?:[${UP}][${LO}]+(?:-[${UP}][${LO}]+)?|[${UP}]{2,}(?:-[${UP}]{2,})?)$`);
+// названия заведений с «фамильным» окончанием: «Кондитерская Анна», «Мастерская Ольга» — не фамилии
+const SHOP_WORD_RE = /^(?:кондитерск|парикмахерск|мастерск|пекарн|кофейн|булочн|магазин|аптек|салон|студи|ателье|химчистк|книжн|детск|школ|клиник|лавк|маркет|супермаркет|гипермаркет|столов|закусочн|пельменн|чебуречн|шашлычн|рюмочн|бургерн|пиццери)/i;
+
+/** Слово похоже на фамилию: с заглавной (или ЗАГЛАВНЫМИ), окончание фамилии, не служебное, не имя, не название заведения. */
+function surnameWord(w) {
+  return NAME_CASE_RE.test(w) && SUR_END_RE.test(w) && !NOT_A_NAME.test(w) && !SHOP_WORD_RE.test(w) && !isFirstName(w);
+}
+
+function firstNameWord(w) {
+  return NAME_CASE_RE.test(w) && isFirstName(w) && !NOT_A_NAME.test(w);
+}
+
+const WORD_TOKEN_RE = /[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*\.?/g;
+
+/** Места «Имя Фамилия» / «Фамилия Имя» / «Имя И.» в строке: [{ start, end }] (вне кавычек). */
+function namePairSpans(s) {
+  const out = [];
+  const quotes = quoteRanges(s);
+  const inQuotes = (i) => quotes.some(([a, b]) => i > a && i < b);
+  const toks = [];
+  for (const m of s.matchAll(WORD_TOKEN_RE)) {
+    const prev = s[m.index - 1];
+    if (prev && /[A-Za-z0-9]/.test(prev)) continue;
+    const dot = m[0].endsWith('.');
+    toks.push({ w: dot ? m[0].slice(0, -1) : m[0], dot, start: m.index, end: m.index + m[0].length });
+  }
+  for (let k = 0; k + 1 < toks.length; k++) {
+    const a = toks[k];
+    const b = toks[k + 1];
+    if (!/^\s+$/.test(s.slice(a.end, b.start)) || inQuotes(a.start) || inQuotes(b.start)) continue;
+    const aw = a.dot ? '' : a.w; // слово с точкой в конце — не имя («ул. Мира»), кроме инициала
+    let end = -1;
+    if (firstNameWord(aw) && b.dot && /^[А-ЯЁ]$/.test(b.w)) end = b.end;                        // Анна С.
+    else if (firstNameWord(aw) && surnameWord(b.w)) end = b.dot ? b.end - 1 : b.end;          // Анне Смирновой
+    else if (surnameWord(aw) && firstNameWord(b.w)) end = b.dot ? b.end - 1 : b.end;          // Смирнов Андрей
+    if (end < 0) continue;
+    out.push({ start: a.start, end });
+    k++;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------
+// Индивидуальный предприниматель — человек (раздел 5.3): после «ИП» до трёх слов с заглавной и инициалы — имя;
+// слово о товаре («Цветы», «Ремонт», «Пекарня» — есть в словаре категорий) имя заканчивает и остаётся.
+// Пометка в скобках остаётся, только если она про товар или услугу: «ИП Анна (уроки)» → «ИП (уроки)».
+// ---------------------------------------------------------------------
+
+const IP_TOKEN_RE = new RegExp(`([${UP}][${LO}]+(?:-[${UP}][${LO}]+)?|[${UP}]{2,}(?:-[${UP}]{2,})?|[${UP}]\\.\\s?[${UP}]\\.?|[${UP}]\\.?)(?![${L}0-9])\\s*`, 'y');
+
+/** Слово о товаре или услуге: по нему есть категория и оно не похоже на фамилию. */
+function productWord(w) {
+  if (!/\s/.test(w.trim()) && SUR_END_RE.test(w.trim())) return false;
+  const c = categoryByText(w);
+  return c.confidence > 0 && c.id !== 'transfers';
+}
+
+function ipNameSpans(s, re) {
+  const out = [];
+  re.lastIndex = 0;
+  for (const m of s.matchAll(re)) {
+    const start = m.index + m[0].length;
+    let pos = start;
+    let end = -1;
+    let words = 0;
+    let inits = 0;
+    for (;;) {
+      IP_TOKEN_RE.lastIndex = pos;
+      const t = IP_TOKEN_RE.exec(s);
+      if (!t) break;
+      const w = t[1];
+      const ini = /^[А-ЯЁ]\.\s?[А-ЯЁ]\.?$/.test(w) ? 2 : /^[А-ЯЁ]\.?$/.test(w) ? 1 : 0;
+      if (ini) { inits += ini; if (inits > 2) break; } else if (words >= 3 || NOT_A_NAME.test(w) || productWord(w)) break; else words++;
+      end = pos + w.length;
+      pos = IP_TOKEN_RE.lastIndex;
+    }
+    if (end <= start || !words) continue;
+    const br = s.slice(end).match(/^\s*\(([^()]{1,40})\)/);
+    if (br && !productWord(br[1])) end += br[0].length;
+    out.push({ start, end });
+  }
+  return out;
+}
+
 const LAZY_SRC = Object.freeze({
   /** Организация с названием: «ООО «Студия Вектор»», АО "Связь", ООО Ромашка. */
   ORG_RE: [`${NB}${ORG_FORMS}\\s*(?:[«"“]([^»"”]{1,80})[»"”]|((?:[А-ЯЁA-Z0-9][^\\s,;.()]*)(?:\\s+[А-ЯЁA-Z0-9][^\\s,;.()]*){0,2}))`, 'g'],
-  // Индивидуальный предприниматель — это человек: имя после «ИП» удаляем, «ИП» и слова о товаре оставляем
-  IP_NAME_RE: [`${NB}(?:ИП|Индивидуальн\\S*\\s+предпринимател\\S*)\\s+(${SUR_T}\\s+${W_T}\\s+${PAT_T}|${SUR_C}\\s+${W_C}\\s+${PAT_C}`
-    + `|(?:${SUR_T}|${SUR_C})\\s+[${UP}]\\.?\\s?[${UP}]\\.?|[${UP}]\\.\\s?[${UP}]\\.\\s?(?:${SUR_T}|${SUR_C})|${SUR_END_T}|${SUR_END_C})${NA}`, 'g'],
+  // Индивидуальный предприниматель — это человек: имя после «ИП» удаляем, «ИП» и слова о товаре оставляем (ipNameSpans)
+  IP_START_RE: [`${NB}(?:ИП|Индивидуальн\\S*\\s+предпринимател\\S*)\\s+`, 'g'],
   NAME_CONTEXT_RE: [`${NB}(${CONTEXT_WORDS}|ФИО)\\s*[:\\-–]?\\s*`
     + `((?:[${UP}][${LO}]+(?:-[${UP}][${LO}]+)?|${W_C}|[${UP}]\\.)(?:\\s*(?:[${UP}][${LO}]+|${W_C}|[${UP}]\\.)){0,3})`, 'g'],
   // Служебные слова переводов: после них в описании остаётся только получатель или отправитель
@@ -238,6 +419,18 @@ function translit(word, scheme) {
   return [...word].map((c) => (c in A ? A[c] : c)).join('');
 }
 
+/** Латинские написания слова: обе схемы, «ё» — как e (паспорт), yo и io. */
+function latinForms(word) {
+  const low = String(word).toLowerCase();
+  const out = new Set();
+  for (const sch of [1, 2]) out.add(translit(foldText(low), sch));
+  if (low.includes('ё')) {
+    out.add(translit(low.replace(/ё/g, 'yo'), 2));
+    out.add(translit(low.replace(/ё/g, 'io'), 1));
+  }
+  return [...out].map((s) => s.replace(/[^a-z]/g, '')).filter(Boolean);
+}
+
 /**
  * Убирает подписи без значения в конце строки («Перевод для тел.:» → «Перевод»), по одной за проход.
  * Подпись ищется только в последних словах строки: время не зависит от длины описания.
@@ -283,7 +476,7 @@ function nameLike(w) {
  */
 export function createRedactor() {
   const {
-    IP_NAME_RE, NAME_CONTEXT_RE, NAME_PATTERNS, TRANSFER_WORDS_RE, CARD_FULL_RE, CARD_MASKED_RE, CARD_SHORT_RE, ACCOUNT_RE,
+    IP_START_RE, NAME_CONTEXT_RE, NAME_PATTERNS, TRANSFER_WORDS_RE, CARD_FULL_RE, CARD_MASKED_RE, CARD_SHORT_RE, ACCOUNT_RE,
     SNILS_RE, INN12_RE, PASSPORT_BARE_RE, PHONE_RE, PHONE_MASKED_RE, PHONE_9_RE, BIRTH_YEAR_RE, POSTCODE_CITY_RE,
     CATCH_ALL_RE, TRANSFER_KW_RE, NOISE6_RE, LABEL_TAIL_RE,
   } = rx();
@@ -326,18 +519,44 @@ export function createRedactor() {
     const cyr = words.filter((w) => /[А-ЯЁа-яё]/.test(w));
     const lat = words.filter((w) => /^[A-Za-z\-]+$/.test(w));
     if (cyr.length) {
-      let [sur, ...rest] = cyr;
-      // «Вера Тихоновна Зорина» — имя и отчество впереди
-      if (rest.length === 2 && isPatronymic(rest[0])) rest = [sur, rest[0]], sur = cyr[2];
-      for (const part of sur.split('-')) pushUnique(id.surnames, stemOf(part));
-      for (const w of rest) {
-        if (isPatronymic(w)) pushUnique(id.patronymics, stemOf(w, 'patronymic'));
-        else pushUnique(id.firsts, stemOf(w));
+      // роли слов: отчество — по окончанию, имя — по словарю («Анна Смирнова», «Вера Тихоновна Зорина» — имя впереди)
+      let roles = cyr.map((w) => (isPatronymic(w) ? 'pat' : isFirstName(w) ? 'first' : 'sur'));
+      if (roles.filter((r) => r === 'sur').length !== 1) {
+        // словарь не помог (редкое имя, фамилия совпадает с именем): фамилия первой, кроме «Имя Отчество Фамилия»
+        roles = cyr.map((w, i) => (isPatronymic(w) ? 'pat' : i === 0 ? 'sur' : 'first'));
+        if (cyr.length === 3 && isPatronymic(cyr[1])) roles = ['first', 'pat', 'sur'];
       }
-      for (const w of cyr) for (const part of w.split('-')) for (const sch of [1, 2]) pushUnique(id.latin, translit(foldText(part), sch).replace(/[^a-z]/g, ''));
+      cyr.forEach((w, i) => {
+        if (roles[i] === 'pat') pushUnique(id.patronymics, stemOf(w, 'patronymic'));
+        else for (const part of w.split('-')) pushUnique(roles[i] === 'sur' ? id.surnames : id.firsts, stemOf(part));
+      });
+      for (const w of cyr) for (const part of w.split('-')) for (const f of latinForms(part)) pushUnique(id.latin, f);
     }
-    for (const w of lat) for (const part of w.split('-')) pushUnique(id.latin, part.toLowerCase());
+    // латинская шапка («MARIIA IVANOVA-PETROVA»): основы кириллицей (обратная транслитерация) и оба латинских написания
+    for (const w of lat) {
+      for (const part of w.split('-')) {
+        pushUnique(id.latin, part.toLowerCase());
+        if (cyr.length) continue;
+        const vars = latinToCyrillic(part);
+        if (!vars.length) continue;
+        const first = vars.find((v) => isFirstName(v));
+        const pat = first ? null : vars.find((v) => isPatronymic(v));
+        const pick = first || pat || vars[0];
+        if (first) pushUnique(id.firsts, stemOf(first));
+        else if (pat) pushUnique(id.patronymics, stemOf(pat, 'patronymic'));
+        else pushUnique(id.surnames, stemOf(pick));
+        for (const f of latinForms(pick)) pushUnique(id.latin, f);
+      }
+    }
     buildIdentityRe();
+  }
+
+  /** Места из готового списка [{ start, end }]; пересечения с уже найденным пропускаются (раньше найденное главнее). */
+  function addSpans(spans, list, type) {
+    for (const { start, end } of list) {
+      if (end <= start || spans.some((s) => start < s.end && end > s.start)) continue;
+      spans.push({ start, end, type, repl: ' ' });
+    }
   }
 
   function collect(text, re, type, spans, opts) {
@@ -380,6 +599,7 @@ export function createRedactor() {
     const al = raw.match(ADDRESS_LABEL_RE);
     if (al && header) spans.push({ start: al.index, end: raw.length, type: 'address', repl: ' ' });
     collect(raw, EMAIL_RE, 'email', spans);
+    collect(raw, EMAIL_OBF_RE, 'email', spans);
     collect(raw, BANK_REQ_RE, 'noise', spans);
     collect(raw, ACCOUNT_RE, 'account', spans, { repl: mask });
     collect(raw, CARD_FULL_RE, 'card', spans, { repl: mask, test: (v) => luhnOk(v) });
@@ -399,11 +619,16 @@ export function createRedactor() {
     collect(raw, PHONE_9_RE, 'phone', spans);
     collect(raw, BIRTH_RE, 'birth_date', spans);
     collect(raw, BIRTH_YEAR_RE, 'birth_date', spans);
-    collect(raw, ADDRESS_FULL_RE, header ? 'address' : 'noise', spans);
+    // в описании покупки адрес магазина — шум (удаляем без счёта); с квартирой («кв. 15», «7-15») — адрес клиента
+    const homeAddress = (v) => header || APARTMENT_RE.test(v);
+    collect(raw, ADDRESS_FULL_RE, 'address', spans, { test: homeAddress });
+    collect(raw, ADDRESS_FULL_RE, 'noise', spans);
+    collect(raw, ADDRESS_SHORT_RE, 'address', spans, { group: 1, test: homeAddress });
+    collect(raw, ADDRESS_SHORT_RE, 'noise', spans, { group: 1 });
     collect(raw, POSTCODE_CITY_RE, header ? 'address' : 'noise', spans);
     if (header && lastHeaderAddress && ADDRESS_CONT_RE.test(raw) && !spans.some((s) => s.type === 'address')) spans.push({ start: 0, end: raw.length, type: 'address', repl: ' ' });
     if (identityRe) collect(raw, identityRe, 'fio', spans);
-    collect(raw, IP_NAME_RE, 'person_name', spans, { group: 1 });
+    addSpans(spans, ipNameSpans(raw, IP_START_RE), 'person_name');
     // «Оплата П.И. КУЗНЕЦОВ»: «Оплата П.И.» — не «Фамилия И.О.» (слово операции), имя — «П.И. КУЗНЕЦОВ».
     // «Иванов И.И. Петров»: обе формы пересекаются, второе слово тоже похоже на фамилию — удаляем объединение;
     // «Сорокин А.В. Шиномонтаж»: «Шиномонтаж» не похоже на фамилию — остаётся
@@ -415,6 +640,8 @@ export function createRedactor() {
       else if (kind === 'surInit1' || kind === 'initSur1') collect(raw, re, 'person_name', spans, { test: (v) => weakNameOk(kind, v) });
       else collect(raw, re, 'person_name', spans);
     });
+    // «Анне Смирновой», «Смирнов Андрей», «Анна С.» — имя из словаря рядом с фамилией или инициалом (вне кавычек)
+    addSpans(spans, namePairSpans(raw), 'person_name');
     NAME_CONTEXT_RE.lastIndex = 0;
     for (const m of raw.matchAll(NAME_CONTEXT_RE)) {
       const nameWords = [];
@@ -461,8 +688,9 @@ export function createRedactor() {
     // пустые скобки и кавычки на месте удалённого имени: «Магазин «Иван Иванович»» → «Магазин»
     text = cleanText(text.replace(/\(\s*\)|«\s*»|„\s*“/g, ' ').replace(/(^|[\s(])"\s*"(?=$|[\s),.;:])/g, '$1 ').replace(/\s+([,.;:])/g, '$1'));
 
-    // перевод человеку: хвост после служебных слов отбрасывается; имя в хвосте — одно место person_name
-    if (o.transfer && !places.some((p) => p.type === 'person_name' || p.type === 'fio') && !hasOrganization(text)) {
+    // перевод человеку: хвост после служебных слов отбрасывается; имя в хвосте — одно место person_name.
+    // Признак организации в переводе — только правовая форма: текст в кавычках здесь — сообщение отправителя
+    if (o.transfer && !places.some((p) => p.type === 'person_name' || p.type === 'fio') && !hasLegalForm(text)) {
       const kw = text.match(TRANSFER_KW_RE);
       const tail = kw ? text.slice(kw.index + kw[0].length) : text; // хвост после служебных слов перевода
       const rest = tail.replace(/••\d{4}/g, ' ').replace(TRANSFER_WORDS_RE, ' ').replace(/[^А-Яа-яЁёA-Za-z.\s]/g, ' ');
@@ -476,8 +704,9 @@ export function createRedactor() {
   /** Выучить ФИО владельца из строк шапки: «Клиент: …», «ФИО: …», «Владелец счёта: …», «Держатель карты: …». */
   function learn(lines) {
     const LABEL = /(ф\.?\s?и\.?\s?о\.?(\s+клиента)?|клиент|владел\S*(\s+(сч[её]та|карты))?|держател\S*(\s+карты)?|вкладчик|за[её]мщик|получатель|на имя|cardholder|card holder|customer|name on card|имя держателя)\s*[:\-–]?\s*(.+)$/i;
-    // после подписи: «Фамилия Имя Отчество», «Имя Отчество Фамилия», те же заглавными, «Фамилия И.О.», «И.О. Фамилия», латиница
-    const NAME_AT_START = new RegExp(`^(${SUR_T}(?:\\s+${W_T}){1,2}|${SUR_C}(?:\\s+${W_C}){1,2}|${SUR_T}\\s+${INI2}|${SUR_C}\\s+${INI2}`
+    // после подписи: «Фамилия Имя Отчество», «Имя Отчество Фамилия» (и с двойной фамилией в конце), те же заглавными,
+    // «Фамилия И.О.», «И.О. Фамилия», латиница
+    const NAME_AT_START = new RegExp(`^(${SUR_T}(?:\\s+${SUR_T}){1,2}|${SUR_C}(?:\\s+${SUR_C}){1,2}|${SUR_T}\\s+${INI2}|${SUR_C}\\s+${INI2}`
       + `|[${UP}]\\.\\s?[${UP}]\\.\\s?(?:${SUR_T}|${SUR_C})|[A-Z][A-Za-z\\-]+(?:\\s+[A-Z][A-Za-z\\-]+){1,2})`);
     let learned = false;
     for (const line of lines) {
@@ -497,27 +726,46 @@ export function createRedactor() {
     }
   }
 
-  /** Контрольная проверка строки результата: нет ли в ней ПДн (ФИО владельца, имена, длинные номера, e-mail). */
-  function leaks(str) {
+  const hits = (re, s) => { re.lastIndex = 0; const hit = re.test(s); re.lastIndex = 0; return hit; };
+
+  /**
+   * Контрольная проверка строки результата: какие ПДн в ней остались (ФИО владельца, имена, номера, телефоны,
+   * e-mail, адрес) → вид данных из PII_TYPES или null. Подписи полей («паспорт», «ИНН») — по виду поля.
+   */
+  function leakType(str) {
     const s = String(str ?? '');
-    if (!s) return false;
-    if (/@|⟦|⟧/.test(s)) return true;
-    if (/\d{6,}/.test(s.replace(/••\d{4}/g, ' ').replace(LEAK_SAFE_DIGITS_RE, '$1 ').replace(DIGIT_DASH_RE, '$1-').replace(/(\d)[\s\-–]+(?=\d)/g, '$1'))) return true;
-    if (identityRe) { identityRe.lastIndex = 0; const hit = identityRe.test(s); identityRe.lastIndex = 0; if (hit) return true; }
+    if (!s) return null;
+    if (/@/.test(s) || hits(EMAIL_OBF_RE, s)) return 'email';
+    if (/⟦|⟧/.test(s)) return 'account';
+    if (/\d{6,}/.test(s.replace(/••\d{4}/g, ' ').replace(LEAK_SAFE_DIGITS_RE, '$1 ').replace(DIGIT_DASH_RE, '$1-').replace(/(\d)[\s\-–]+(?=\d)/g, '$1'))) return 'account';
+    if (identityRe && hits(identityRe, s)) return 'fio';
     for (let k = 0; k < NAME_PATTERNS.length; k++) {
       const re = NAME_PATTERNS[k];
       const kind = NAME_KIND[k];
       if (kind === 'surInit1' || kind === 'initSur1') {
-        for (const m of s.matchAll(re)) if (weakNameOk(kind, m[0])) return true;
+        for (const m of s.matchAll(re)) if (weakNameOk(kind, m[0])) return 'person_name';
         continue;
       }
-      re.lastIndex = 0;
-      const hit = re.test(s);
-      re.lastIndex = 0;
-      if (hit) return true;
+      if (hits(re, s)) return 'person_name';
     }
-    for (const re of [PHONE_RE, PHONE_9_RE, PHONE_MASKED_RE]) { re.lastIndex = 0; const hit = re.test(s); re.lastIndex = 0; if (hit) return true; }
-    return /паспорт|снилс|(?:^|[^А-Яа-яЁё])инн(?![А-Яа-яЁё])|дата рождения|(?:^|[^А-Яа-яЁё])адрес|кв\.\s*\d/i.test(s);
+    if (namePairSpans(s).length || ipNameSpans(s, IP_START_RE).length) return 'person_name'; // «Имя Фамилия» вне кавычек, имя после «ИП»
+    for (const re of [PHONE_RE, PHONE_9_RE, PHONE_MASKED_RE]) if (hits(re, s)) return 'phone';
+    if (hits(ADDRESS_SHORT_RE, s) || /(?:^|[^А-Яа-яЁё])адрес|(?:^|[^А-Яа-яЁё])кв\.?\s*\d/i.test(s)) return 'address';
+    if (/паспорт/i.test(s)) return 'passport';
+    if (/снилс/i.test(s)) return 'snils';
+    if (/(?:^|[^А-Яа-яЁё])инн(?![А-Яа-яЁё])/i.test(s)) return 'inn';
+    if (/дата рождения/i.test(s)) return 'birth_date';
+    return null;
+  }
+
+  /** Контрольная проверка строки результата: есть ли в ней ПДн. */
+  function leaks(str) {
+    return leakType(str) != null;
+  }
+
+  /** Учесть в отчёте место, найденное контрольным проходом (подпись заменили на нейтральную). */
+  function countPlace(type) {
+    if (Object.prototype.hasOwnProperty.call(counts, type)) counts[type]++;
   }
 
   function report() {
@@ -526,7 +774,7 @@ export function createRedactor() {
   }
 
   return {
-    learn, redact, leaks, report, addIdentity,
+    learn, redact, leaks, leakType, countPlace, report, addIdentity,
     hasIdentity: () => !!identityRe,
     cleanTail: (s) => cleanTail(s, LABEL_TAIL_RE),
   };

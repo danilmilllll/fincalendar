@@ -4,17 +4,19 @@
   "private": true,
   "description": "Финкалендарь — календарь денежных событий клиента: прогноз остатка, регулярные платежи, категории трат, импорт выписок другого банка на устройстве. Один веб-код для браузера, ПК и Android, без сетевых запросов и без зависимостей.",
   "author": "Команда Kaizen",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
     "node": ">=18"
   },
   "scripts": {
-    "test": "node -e \"const fs=require('fs'),cp=require('child_process'),dir='app/test',args=process.argv.slice(1),files=args.length?args:fs.readdirSync(dir).filter(n=>n.endsWith('.test.mjs')||n.endsWith('.test.js')).sort().map(n=>dir+'/'+n);if(!files.length){console.error('npm test: в app/test нет файлов *.test.mjs');process.exit(1)}process.exit(cp.spawnSync(process.execPath,['--test',...files],{stdio:'inherit'}).status??1)\"",
+    "test": "node tools/ci/run-tests.mjs",
     "build": "node app/build.mjs",
     "start": "node tools/serve.mjs",
     "check": "node tools/serve.mjs --check",
     "verify": "npm test && npm run build && npm run check",
+    "ci:local": "node tools/ci/local.mjs",
     "statement": "node tools/statement-cli.mjs",
-    "android": "python tools/android/build_apk.py"
+    "android": "node -e \"const cp=require('child_process'),a=['tools/android/build_apk.py',...process.argv.slice(1)],c=process.env.PYTHON?[[process.env.PYTHON]]:process.platform==='win32'?[['python'],['py','-3']]:[['python3'],['python']];for(const [p,...x] of c){const r=cp.spawnSync(p,[...x,'-X','utf8',...a],{stdio:'inherit'});if(!r.error)process.exit(r.status??1)}console.error('npm run android: нужен Python 3 — python3 или python в PATH, или переменная PYTHON');process.exit(1)\" --"
   }
 }

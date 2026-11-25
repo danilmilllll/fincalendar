@@ -5,10 +5,13 @@
 import { fromKop, toKop, dayDiff, foldText } from './text.js';
 
 /**
- * Сверка итогов. items — [{ kop, balanceKop }] в хронологическом порядке; meta — из extractMeta.
- * → { incomeTotal, expenseTotal, declaredIncomeTotal?, declaredExpenseTotal?, totalsMatch, balanceChain, chainChecks, chainBreaks }
+ * Сверка итогов. items — [{ kop, balanceKop, gapBefore? }] в хронологическом порядке; meta — из extractMeta.
+ * gapBefore — перед строкой пропущены операции (другая валюта, дата позже сегодняшней): цепочка начинается заново.
+ * opts.trailingGap — пропущены операции после последней строки: исходящий остаток выписки не сверяем.
+ * → { incomeTotal, expenseTotal, declaredIncomeTotal?, declaredExpenseTotal?, totalsMatch, balanceChain, chainChecks, chainBreaks,
+ *     derivedOpeningKop?, derivedClosingKop? } — входящий и исходящий остатки по колонке остатка, если цепочка сошлась.
  */
-export function reconcile(items, meta) {
+export function reconcile(items, meta, opts) {
   let inc = 0;
   let exp = 0;
   for (const it of items) {
@@ -32,7 +35,9 @@ export function reconcile(items, meta) {
   let breaks = 0;
   let prevBal = meta.openingKop != null ? meta.openingKop : null;
   let since = 0;
+  const trailingGap = !!(opts && opts.trailingGap);
   for (const it of items) {
+    if (it.gapBefore) { prevBal = null; since = 0; }
     since += it.kop;
     if (it.balanceKop != null) {
       if (prevBal != null) {
@@ -43,13 +48,26 @@ export function reconcile(items, meta) {
       since = 0;
     }
   }
-  if (meta.closingKop != null && prevBal != null) {
+  if (meta.closingKop != null && prevBal != null && !trailingGap) {
     checks++;
     if (Math.abs(prevBal + since - meta.closingKop) > 1) breaks++;
   }
   res.balanceChain = checks ? breaks === 0 : null;
   res.chainChecks = checks;
   res.chainBreaks = breaks;
+  // остатки не напечатаны, но цепочка по колонке остатка сошлась: входящий = остаток после первой операции − её сумма,
+  // исходящий = остаток после последней строки с остатком + суммы после неё
+  if (checks >= 1 && breaks === 0) {
+    const first = items.findIndex((it) => it.balanceKop != null);
+    if (first >= 0 && !items.slice(0, first + 1).some((it) => it.gapBefore)) {
+      res.derivedOpeningKop = items[first].balanceKop - items.slice(0, first + 1).reduce((s, it) => s + it.kop, 0);
+    }
+    let last = -1;
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].balanceKop != null) { last = i; break; }
+    if (last >= 0 && !trailingGap && !items.slice(last + 1).some((it) => it.gapBefore)) {
+      res.derivedClosingKop = items[last].balanceKop + items.slice(last + 1).reduce((s, it) => s + it.kop, 0);
+    }
+  }
   return res;
 }
 

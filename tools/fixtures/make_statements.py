@@ -10,23 +10,35 @@
 
 Запуск из корня репозитория:
     python -X utf8 tools/fixtures/make_statements.py            # всё, главный пример печатается в Chrome
-    python -X utf8 tools/fixtures/make_statements.py --no-chrome # без Chrome: главный PDF не пересобирается
+    python -X utf8 tools/fixtures/make_statements.py --no-chrome # без Chrome: PDF из Chrome не пересобираются
     python -X utf8 tools/fixtures/make_statements.py --only layout7  # только названные макеты, манифест дополняется
+    python -X utf8 tools/fixtures/make_statements.py --out <папка>   # в другую папку (по умолчанию app/samples/statements)
+    python -X utf8 tools/fixtures/make_statements.py --with-encrypted     # пересобрать и PDF под паролем
+    python -X utf8 tools/fixtures/make_statements.py --check-determinism  # собрать дважды во временные папки и сравнить SHA-256
 
-Нужно: PyMuPDF (pymupdf), шрифты DejaVu (берутся из matplotlib), для главного примера — playwright и Chrome.
+Файлы воспроизводимы: у PDF постоянный /ID и постоянные метаданные (даты, программа), PDF из Chrome
+после печати приводятся к тем же метаданным, случайные данные — от постоянного seed. Исключение — PDF
+под паролем: шифрование AES-256 каждый раз берёт новые случайные ключ и векторы, поэтому этот файл
+пересобирается только по флагу --with-encrypted (эталон к нему пишется всегда).
+
+Нужно: PyMuPDF (pymupdf), шрифты DejaVu (берутся из matplotlib), для PDF из Chrome — playwright и Chrome.
 Результат: app/samples/statements/*.pdf|*.csv|*.truth.json и manifest.json.
 """
 import datetime as dt
+import hashlib
 import json
 import random
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 
 import pymupdf
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'app' / 'samples' / 'statements'
+SAMPLES = ROOT / 'app' / 'samples' / 'statements'
+OUT = SAMPLES  # папка результата; --out меняет её
+WITH_ENCRYPTED = False  # --with-encrypted: пересобрать PDF под паролем
 NB = '\u00a0'
 MINUS = '−'
 TODAY = '2026-10-11'
@@ -354,11 +366,39 @@ def esc(s):
     return str(s).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
 
+# Постоянные метаданные тестовых PDF: дата — условная, программа — генератор тестовых выписок
+FIXED_DATE = "D:20261001000000+03'00'"
+FIXED_META = {'title': 'Выписка', 'author': '', 'subject': '', 'keywords': '', 'creator': 'fixtures', 'producer': 'fixtures',
+              'creationDate': FIXED_DATE, 'modDate': FIXED_DATE}
+
+
+def fixed_id(path):
+    """Постоянный /ID файла: две половины из MD5 имени файла (у разных файлов — разные, от запуска к запуску — одинаковые)."""
+    h = hashlib.md5(Path(path).name.encode('utf-8')).hexdigest().upper()
+    return f'[<{h}><{h[::-1]}>]'
+
+
+def save_fixed(doc, path, metadata=None, **kw):
+    """Сохранить PDF воспроизводимо: постоянные метаданные (без XMP), постоянный /ID, без нового ID при записи."""
+    meta = dict(FIXED_META)
+    meta.update(metadata or {})
+    doc.set_metadata(meta)
+    try:
+        doc.del_xml_metadata()
+    except Exception:  # noqa: BLE001 — у нового документа XMP нет
+        pass
+    doc.xref_set_key(-1, 'ID', fixed_id(path))
+    doc.save(str(path), garbage=3, deflate=True, no_new_id=True, **kw)
+
+
 def print_html(html, pdf_path, header=''):
     """HTML → PDF печатью в Chrome (playwright page.pdf): шапка таблицы повторяется на каждой странице,
-    внизу — «Страница N из M»; header — текст верхнего колонтитула на каждой странице."""
+    внизу — «Страница N из M»; header — текст верхнего колонтитула на каждой странице.
+    Chrome пишет в файл дату печати, свою версию и случайный идентификатор — после печати файл пересохраняется
+    с постоянными метаданными и /ID (текст и раскладка страниц не меняются)."""
     from playwright.sync_api import sync_playwright
     tmp = pdf_path.with_suffix('.tmp.html')
+    raw = pdf_path.with_suffix('.chrome.pdf')
     tmp.write_text(html, encoding='utf-8')
     head = f'<div style="font-size:7pt;width:100%;text-align:center;color:#555">{esc(header)}</div>' if header else '<div></div>'
     try:
@@ -366,12 +406,16 @@ def print_html(html, pdf_path, header=''):
             b = pw.chromium.launch(channel='chrome')
             pg = b.new_page()
             pg.goto(tmp.resolve().as_uri())
-            pg.pdf(path=str(pdf_path), format='A4', print_background=True, prefer_css_page_size=True, display_header_footer=True,
+            pg.pdf(path=str(raw), format='A4', print_background=True, prefer_css_page_size=True, display_header_footer=True,
                    header_template=head,
                    footer_template='<div style="font-size:7pt;width:100%;text-align:center;color:#555">Страница <span class="pageNumber"></span> из <span class="totalPages"></span></div>')
             b.close()
+        doc = pymupdf.open(str(raw))
+        save_fixed(doc, pdf_path)
+        doc.close()
     finally:
         tmp.unlink(missing_ok=True)
+        raw.unlink(missing_ok=True)
 
 
 def story_csv(ops):
@@ -439,9 +483,14 @@ class Pdf:
         return lines or ['']
 
     def save(self, path, **kw):
-        self.doc.set_metadata(kw.pop('metadata', {'title': 'Выписка', 'author': '', 'subject': '', 'keywords': '', 'creator': 'fixtures', 'producer': 'fixtures'}))
+        meta = kw.pop('metadata', None)
         self.doc.subset_fonts()
-        self.doc.save(str(path), garbage=3, deflate=True, **kw)
+        if kw.get('encryption'):
+            # под паролем: AES-256 каждый раз берёт новые случайные ключ и векторы — файл не воспроизводим (см. --with-encrypted)
+            self.doc.set_metadata({**FIXED_META, **(meta or {})})
+            self.doc.save(str(path), garbage=3, deflate=True, **kw)
+        else:
+            save_fixed(self.doc, path, meta, **kw)
         self.doc.close()
 
 
@@ -893,10 +942,15 @@ def layout6():
         pdf.text(110, y, op['desc'], size=8.5)
         pdf.text(555, y, money(op['amount'], 'both'), size=8.5, align='right')
         y += 14
+    # подвал сразу под последней операцией: строка с подписью поля — не продолжение описания (имя исполнителя
+    # не должно попасть в описание последней операции)
+    pdf.text(40, y, 'Исполнитель: Петрова Анна', size=8.5)
     pdf.save(OUT / 'layout-lines.pdf')
-    return base_truth('layout-lines.pdf', 'Строки без шапки таблицы: дата, описание и сумма со знаком', ops, dict(fio=1, snils=1),
+    return base_truth('layout-lines.pdf', 'Строки без шапки таблицы: дата, описание и сумма со знаком, подвал с исполнителем под последней операцией',
+                      ops, dict(fio=1, snils=1, person_name=1),
                       statement=dict(periodFrom='2026-10-01', periodTo='2026-10-10'), totals={},
-                      pii=[dict(type='fio', value=KIM['fio'], tokens=['олегович']), dict(type='fio', value='Ким Д.О.'), dict(type='snils', value=KIM['snils'])],
+                      pii=[dict(type='fio', value=KIM['fio'], tokens=['олегович']), dict(type='fio', value='Ким Д.О.'), dict(type='snils', value=KIM['snils']),
+                           dict(type='person_name', value='Петрова Анна')],
                       keep=['ООО «Городские сети»', 'Пекарня «Тёплый хлеб»'], recurring=[])
 
 
@@ -1004,7 +1058,9 @@ def csv_cp1251():
     rows.append(','.join(['"Итого"', '""', '"' + f'{i:.2f}'.replace('.', ',') + '"', '"' + f'{e:.2f}'.replace('.', ',') + '"', '""']))
     (OUT / 'export-cp1251.csv').write_bytes(('\r\n'.join(rows) + '\r\n').encode('cp1251'))
     return base_truth('export-cp1251.csv', 'CSV в кодировке Windows-1251: запятая, кавычки, колонки «Приход» и «Расход», остаток, строка «Итого»',
-                      ops, {}, statement=dict(periodFrom='2026-10-01', periodTo='2026-10-09'), totals=dict(totalsMatch=True),
+                      # остатки на начало и конец не напечатаны — выводятся из колонки остатка (цепочка сходится)
+                      ops, {}, statement=dict(periodFrom='2026-10-01', periodTo='2026-10-09', openingBalance=opening, closingBalance=bal[-1], balanceSource='column'),
+                      totals=dict(totalsMatch=True, balanceChain=True),
                       pii=[dict(type='person_name', value='Смолина Т. А.', tokens=['смолин']), dict(type='phone', value='8-999-000-12-34')],
                       keep=['ООО «Вектор Плюс»', 'Магазин обуви «Шаг»'], recurring=[])
 
@@ -1110,6 +1166,8 @@ def layout_chrome(render=True):
     p = KRAVTSOVA
     if render:
         print_html(chrome_html(ops), path, header=f'Выписка по счёту ••5521 · {p["fio"]}')
+    else:
+        reuse(path.name)
     with pymupdf.open(str(path)) as doc:
         pages = doc.page_count
     assert pages >= 3, f'ожидалось не меньше трёх страниц, получилось {pages}'
@@ -1311,9 +1369,61 @@ def csv_comma():
     (OUT / 'export-comma-overdraft.csv').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='')
     return base_truth('export-comma-overdraft.csv', 'CSV через запятую: дата и время ISO, десятичная точка, кавычки, остаток уходит в минус, '
                       'разметка и HTML-сущности в описаниях, строки «Итого поступлений» и «Итого списаний»', ops, {},
-                      statement=dict(periodFrom='2026-10-01', periodTo='2026-10-10'), totals=dict(totalsMatch=True, balanceChain=True),
+                      statement=dict(periodFrom='2026-10-01', periodTo='2026-10-10', openingBalance=OVERDRAFT_OPENING, closingBalance=bal[-1], balanceSource='column'),
+                      totals=dict(totalsMatch=True, balanceChain=True),
                       pii=[dict(type='person_name', value='Соколовой Н. В.', tokens=['соколов']), dict(type='account', value='1234-5678-9012')],
                       keep=['ООО «Волна»', 'Книжный магазин «Переплёт»', 'Аптека «Зелёный лист»'], recurring=[])
+
+
+# ---------------------------------------------------------------------
+# CSV: одна колонка суммы и колонка «Валюта» — часть операций в долларах и евро, остаток в рублях.
+# Сумма в рублях — по разнице остатков; операция в валюте без остатка не добавляется (причина «валюта»)
+# ---------------------------------------------------------------------
+
+FOMICHEVA = dict(fio='Фомичёва Дарья Олеговна')
+CURRENCY_OPENING = 9000.00
+
+
+def csv_currency():
+    o = Ops(606)
+    # (дата, описание, сумма в выписке, валюта, сумма в рублях, остаток показан, тип, категория, контрагент, ПДн)
+    rows = [
+        (D(2026, 9, 1), 'Зачисление заработной платы ООО «Северный ветер»', '52 000,00', 'RUB', 52000, True, 'income', 'income', 'ООО «Северный ветер»', None),
+        (D(2026, 9, 2), 'Оплата. Продукты «Северный двор»', '-1 850,40', 'RUB', -1850.40, True, 'card', 'groceries', 'Продукты «Северный двор»', None),
+        (D(2026, 9, 3), 'Оплата. Онлайн-кинотеатр «Экран»', '-2,99', 'USD', -302.40, True, 'card', 'subscriptions', 'Онлайн-кинотеатр «Экран»', None),
+        (D(2026, 9, 5), 'Оплата. Гостиница «Альпийский двор»', '-150,00', 'EUR', -14300.00, True, 'card', 'entertainment', 'Гостиница «Альпийский двор»', None),
+        (D(2026, 9, 6), 'Оплата. Кофейня «Ветка»', '-320,00', 'RUB', -320, True, 'card', 'cafe', 'Кофейня «Ветка»', None),
+        # в валюте и без остатка: сумму в рублях узнать не из чего — строка не добавляется
+        (D(2026, 9, 8), 'Оплата. Книжный магазин «Переплёт»', '-12,50', 'USD', -1160.00, False, None, None, None, None),
+        (D(2026, 9, 9), 'Оплата. Аптека «Зелёный лист»', '-640,00', 'RUB', -640, True, 'card', 'health', 'Аптека «Зелёный лист»', None),
+        (D(2026, 9, 10), 'Возврат покупки. Онлайн-кинотеатр «Экран»', '2,99', 'USD', 302.40, True, 'refund', 'subscriptions', 'Возврат: Онлайн-кинотеатр «Экран»', None),
+        (D(2026, 9, 12), 'Оплата. Такси «Попутчик»', '-450,00', 'RUB', -450, True, 'card', 'transport', 'Такси «Попутчик»', None),
+        (D(2026, 9, 13), 'Перевод по номеру телефона +7 905 444-12-21, получатель Олег Т.', '-1 500,00', 'RUB', -1500, True, 'transfer', 'transfers', 'Перевод физлицу',
+         {'phone': 1, 'person_name': 1}),
+    ]
+    num = lambda v: f'{v:,.2f}'.replace(',', ' ').replace('.', ',')  # noqa: E731
+    lines = ['Выписка по карте ••5307', f'Держатель карты: {FOMICHEVA["fio"]}', 'Период: 01.09.2026 — 30.09.2026', 'Валюта счёта: RUB', '',
+             'Дата операции;Описание операции;Сумма;Валюта;Остаток']
+    bal = CURRENCY_OPENING
+    for d, desc, amt, cur, rub, shown, type_, cat, cp, pii in rows:
+        bal = round(bal + rub, 2)
+        lines.append(';'.join([ddmmyyyy(d), desc, amt, cur, num(bal) if shown else '']))
+        if type_:
+            o.add(d, desc, rub, type_, cat, cp, pii=pii)
+    (OUT / 'export-currency-column.csv').write_text('﻿' + '
+'.join(lines) + '
+', encoding='utf-8', newline='')
+    ops = o.sorted()
+    truth = base_truth('export-currency-column.csv', 'CSV: одна колонка суммы и колонка «Валюта» — доллары и евро при рублёвом остатке; '
+                       'сумма в рублях — по разнице остатков, операция в валюте без остатка не добавляется',
+                       ops, dict(fio=1), statement=dict(periodFrom='2026-09-01', periodTo='2026-09-30', accountMask='••5307',
+                                                        openingBalance=CURRENCY_OPENING, closingBalance=bal, balanceSource='column'),
+                       totals=dict(balanceChain=True),
+                       pii=[dict(type='fio', value=FOMICHEVA['fio'], tokens=['фомичев', 'олеговн']), dict(type='phone', value='+7 905 444-12-21'),
+                            dict(type='person_name', value='Олег Т.', tokens=[])],
+                       keep=['ООО «Северный ветер»', 'Онлайн-кинотеатр «Экран»', 'Гостиница «Альпийский двор»'], recurring=[])
+    truth['skipped'] = dict(currency=1)
+    return truth
 
 
 def negative_blank():
@@ -1340,8 +1450,10 @@ def encrypted():
     header = [('Другой банк', 'b', 11), ('Выписка по счёту', 'b', 12), 'Номер счёта: 40817810300005550123', 'Период: 10.09.2026 — 16.09.2026',
               'Владелец счёта: Лебедев Аркадий Борисович', f'Остаток на начало периода: {money(opening)}{NB}₽']
     cols = [('Дата', 40, 100, 'left'), ('Описание операции', 104, 395, 'left'), ('Сумма', 400, 470, 'right'), ('Остаток', 475, 555, 'right')]
-    table_pdf(OUT / 'encrypted-2468.pdf', header, cols, ops, lambda op, b: [ddmmyyyy(op['date']), op['desc'], money(op['amount'], 'minus', cur='₽'), money(b, cur='₽')],
-              opening=opening, encrypt='2468')
+    # шифрование каждый раз даёт другой файл: пересобираем только по --with-encrypted (или если файла ещё нет)
+    if WITH_ENCRYPTED or not (reuse('encrypted-2468.pdf') or (OUT / 'encrypted-2468.pdf').exists()):
+        table_pdf(OUT / 'encrypted-2468.pdf', header, cols, ops, lambda op, b: [ddmmyyyy(op['date']), op['desc'], money(op['amount'], 'minus', cur='₽'), money(b, cur='₽')],
+                  opening=opening, encrypt='2468')
     pii = [dict(type='fio', value='Лебедев Аркадий Борисович', tokens=['лебедев', 'борисович']), dict(type='account', value='40817810300005550123')]
     t_ok = base_truth('encrypted-2468.pdf', 'PDF под паролем 2468 — с верным паролем', ops, dict(account=1, fio=1),
                       statement=dict(periodFrom='2026-09-10', periodTo='2026-09-16', accountMask='••0123', openingBalance=opening), totals=dict(balanceChain=True),
@@ -1367,7 +1479,7 @@ def negatives():
     scan = pymupdf.open()
     pg = scan.new_page(width=Pdf.W, height=Pdf.H)
     pg.insert_image(pg.rect, pixmap=pix)
-    scan.save(str(OUT / 'negative-scan.pdf'), garbage=3, deflate=True)
+    save_fixed(scan, OUT / 'negative-scan.pdf')
     scan.close()
     src.doc.close()
     out.append(dict(file='negative-scan.pdf', title='Скан: в PDF только изображение страницы', expect=dict(ok=False, error='no_text_layer'),
@@ -1442,15 +1554,31 @@ def write_truth(t):
     (OUT / f'{name}.truth.json').write_text(json.dumps(t, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 
 
+MANIFEST_NOTE = ('Тестовый пример для проверки разбора. Данные вымышленные: ФИО, документы и номера придуманы '
+                 'для проверки удаления персональных данных.')
+# у примера, где вымышленное ФИО записано и в метаданных PDF (автор документа), — отдельная пометка
+MANIFEST_EXTRA = {'layout-signed-pages.pdf': ' Вымышленное ФИО — и в метаданных PDF (автор документа): разбор их не читает.'}
+
+
 def manifest_entry(t):
-    return dict(file=t['file'], title=t.get('title', t['file']), description='Тестовый пример для проверки разбора.', inApp=False)
+    return dict(file=t['file'], title=t.get('title', t['file']), description=MANIFEST_NOTE + MANIFEST_EXTRA.get(t['file'], ''), inApp=False)
+
+
+def reuse(name):
+    """Сборка в другую папку без Chrome или без пересборки PDF под паролем: берём готовый файл из app/samples/statements."""
+    src, dst = SAMPLES / name, OUT / name
+    if OUT.resolve() == SAMPLES.resolve() or not src.exists() or dst.exists():
+        return False
+    dst.write_bytes(src.read_bytes())
+    return True
 
 
 def build_only(names):
     """Пересобрать только названные макеты (например, --only layout7): остальные файлы и записи манифеста не меняются."""
     builders = {'layout1': layout1, 'layout2': layout2, 'layout3': layout3, 'layout4': layout4, 'layout5': layout5,
                 'layout6': layout6, 'layout7': layout7, 'csv_cp1251': csv_cp1251, 'layout_chrome': layout_chrome,
-                'layout_ten_pages': layout_ten_pages, 'csv_semicolon': csv_semicolon, 'csv_comma': csv_comma, 'negative_blank': negative_blank}
+                'layout_ten_pages': layout_ten_pages, 'csv_semicolon': csv_semicolon, 'csv_comma': csv_comma, 'csv_currency': csv_currency,
+                'negative_blank': negative_blank}
     unknown = [n for n in names if n not in builders]
     if unknown:
         raise SystemExit(f'неизвестные макеты: {", ".join(unknown)}; есть: {", ".join(builders)}')
@@ -1469,25 +1597,25 @@ def build_only(names):
             last_same = max([i for i, m in enumerate(manifest) if m['file'].startswith(kind)], default=len(manifest) - 1)
             manifest.insert(last_same + 1, entry)
         print(f'{entry["file"]:40} {(OUT / entry["file"]).stat().st_size:>8}')
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '
+', encoding='utf-8')
 
 
-def main():
+def build_all(use_chrome):
+    """Весь набор в папку OUT: файлы, эталоны и манифест."""
     OUT.mkdir(parents=True, exist_ok=True)
-    if '--only' in sys.argv:
-        build_only(sys.argv[sys.argv.index('--only') + 1].split(','))
-        return
-    use_chrome = '--no-chrome' not in sys.argv
     truths = []
     s_ops = story_ops('pdf')
     if use_chrome:
         print_html(story_html(s_ops), OUT / 'story-other-bank.pdf')
+    else:
+        reuse('story-other-bank.pdf')
     inc, exp = totals_of(s_ops)
     bal = balances(s_ops, STORY_OPENING)
     assert min(bal) > 0, f'остаток уходит в минус: {min(bal)}'
     story = base_truth('story-other-bank.pdf', 'Выписка другого банка за 01.07–10.10.2026: подработка, кредитная карта, подписки, переводы',
                        s_ops, STORY_HEADER_COUNTS, statement=dict(periodFrom='2026-07-01', periodTo='2026-10-10', accountMask='••4417',
-                                                                  openingBalance=STORY_OPENING, closingBalance=bal[-1]),
+                                                                  openingBalance=STORY_OPENING, closingBalance=bal[-1], balanceSource='printed'),
                        totals=dict(totalsMatch=True, balanceChain=True), pii=person_pii(ZORINA) + STORY_PII_EXTRA, keep=STORY_KEEP, recurring=STORY_RECURRING)
     truths.append(story)
     c_ops = story_ops('csv')
@@ -1496,7 +1624,7 @@ def main():
                              c_ops, {}, statement=dict(periodFrom=c_ops[0]['date'].isoformat(), periodTo=c_ops[-1]['date'].isoformat()), totals={},
                              pii=[p for p in STORY_PII_EXTRA], keep=STORY_KEEP, recurring=STORY_RECURRING))
     truths += [layout1(), layout2(), layout3(), layout4(), layout5(), layout6(), layout7(), layout_chrome(render=use_chrome), layout_ten_pages(),
-               csv_cp1251(), csv_semicolon(), csv_comma()]
+               csv_cp1251(), csv_semicolon(), csv_comma(), csv_currency()]
     ok, no, bad = encrypted()
     truths.append(ok)
     no['_name'] = 'encrypted-no-password'
@@ -1514,7 +1642,42 @@ def main():
     for t in truths:
         if t['file'] not in [m['file'] for m in manifest]:
             manifest.append(manifest_entry(t))
-    (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+    (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '
+', encoding='utf-8')
+
+
+def digests(folder):
+    return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(Path(folder).iterdir()) if f.is_file()}
+
+
+def main():
+    global OUT, WITH_ENCRYPTED
+    argv = sys.argv[1:]
+    use_chrome = '--no-chrome' not in argv
+    WITH_ENCRYPTED = '--with-encrypted' in argv
+    if '--out' in argv:
+        OUT = Path(argv[argv.index('--out') + 1]).resolve()
+    if '--check-determinism' in argv:
+        # два запуска в пустые временные папки: все файлы должны совпасть байт в байт (SHA-256)
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            runs = []
+            for folder in (a, b):
+                OUT = Path(folder)
+                build_all(use_chrome)
+                runs.append(digests(folder))
+            names = sorted(set(runs[0]) | set(runs[1]))
+            diff = [n for n in names if runs[0].get(n) != runs[1].get(n)]
+            for n in names:
+                print(f'{"≠" if n in diff else "="} {n:40} {(runs[0].get(n) or "-")[:16]}')
+            print(f'файлов {len(names)}, различаются {len(diff)}' + ('' if use_chrome else ' (без Chrome: PDF из Chrome взяты готовыми)'))
+            if diff:
+                raise SystemExit(1)
+        return
+    OUT.mkdir(parents=True, exist_ok=True)
+    if '--only' in argv:
+        build_only(argv[argv.index('--only') + 1].split(','))
+        return
+    build_all(use_chrome)
     for f in sorted(OUT.iterdir()):
         print(f'{f.name:40} {f.stat().st_size:>8}')
 

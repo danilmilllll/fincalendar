@@ -17,6 +17,10 @@ const END_RE = /^(выписка сформирована|документ сф�
 export const DATED_TOTAL_RE = /^(итого|всего|остаток на (конец|начало)|перенос)/;
 export const NO_OPS_RE = /операци\S* (за (указанный|выбранный )?период )?(не было|нет|не производил|не совершал|отсутству)|нет операций|движени\S* (средств )?(не было|нет|отсутств)|за период операций нет/;
 const WEEKDAY_ONLY = /^(понедельник|вторник|среда|четверг|пятница|суббота|воскресенье|пн|вт|ср|чт|пт|сб|вс|сегодня|вчера)\.?$/i;
+// строка «Подпись поля: значение» в разборе без шапки таблицы — поле шапки или подвала, а не продолжение описания
+const FIELD_LINE_RE = /^[А-ЯЁ][а-яё ]{2,30}:\s/;
+// подписи, после которых идёт продолжение описания операции: их строки склеиваются с операцией, как раньше
+const DESCRIPTION_FIELD_RE = /^(?:назначение|описание|комментарий|сообщение|примечание|получатель|отправитель|плательщик|детали|место|категория|основание)(?: [а-яё]+)?:\s/i;
 
 function median(values, fallback) {
   if (!values.length) return fallback;
@@ -302,6 +306,13 @@ export function parseLooseLines(lines) {
         amount, income: null, expense: null, balance: balanceM ? parseAmount(balanceM[0]) : null, amountOp: null, fee: null, lines: 1,
       };
       rows.push(last);
+      continue;
+    }
+    // строка подвала или шапки с подписью поля («Исполнитель: …», «Подпись: …», «Клиент: …», «Сформировано: …», «Стр. 2»)
+    // — не продолжение описания: иначе имя исполнителя попало бы в описание последней операции
+    if (FIELD_LINE_RE.test(text) && !DESCRIPTION_FIELD_RE.test(text) || END_RE.test(f) || FOOTER_RE.test(text) || PAGE_NO_RE.test(text)) {
+      metaLines.push(line);
+      last = null;
       continue;
     }
     if (last && !ds.length && !amountInText(text) && line.page === last.page && line.y - last.y < 3 * line.h) {

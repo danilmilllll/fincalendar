@@ -150,6 +150,9 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .verdict .chev{flex:none;width:18px;height:18px;opacity:.75}
 .src{font-size:12px;color:var(--muted);margin:8px 0 0;line-height:1.4;display:flex;gap:6px;align-items:center}
 .src i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 8px var(--good)}
+.src{flex-wrap:wrap;column-gap:6px;row-gap:0}
+.src .src-l{font-size:12px;min-height:44px;margin:-6px 0 -10px}
+.op-foot .links,.op-foot>div:not(.sacts){margin-top:2px}
 .stale{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin-top:4px}
 .stale p{font-size:12px!important;color:var(--warn)}
 .empty-hero .big{color:var(--muted)}
@@ -161,7 +164,7 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .wk span{font-size:12px;color:var(--muted);font-weight:700;padding-bottom:4px}
 .day{position:relative;height:58px;min-width:0;border:0;border-radius:14px;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:5px 0 4px;gap:2px;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;transition:background .2s;color:var(--text)}
 .day:hover{background:rgba(255,255,255,.1)}
-.day.past{opacity:.55}
+.day.past .dn{color:var(--muted)}
 .day.off .dn{color:var(--muted)}
 /* выбранный день — на светлой подложке: число цветом основного текста, иначе контраст ниже 4,5:1 */
 .day.sel .dn{color:var(--text)}
@@ -184,6 +187,13 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .c-quiet{color:var(--good)}
 .c-off{color:var(--muted)}
 .cal-foot{border-top:1px solid var(--line);margin-top:6px;padding-top:2px}
+/* выбранный день — полосой под сеткой (U-2); «много трат» — черта без текста (J-8) */
+.day .ib{display:block;width:16px;height:3px;border-radius:2px;background:var(--warn);margin-top:3px}
+.legend-l .sw-box .ib{display:block;width:16px;height:3px;border-radius:2px;background:var(--warn)}
+.day-strip{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin:6px 0 0;padding:8px 10px 8px 12px;border-radius:16px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);text-align:left;font-size:13px;font-weight:700;line-height:1.35;color:var(--text);font-variant-numeric:tabular-nums}
+.day-strip span{flex:1;min-width:0}
+.day-strip svg{flex:none;width:16px;height:16px;opacity:.75}
+.day-strip.neg{border-color:rgba(255,154,168,.55)}
 .found-row{display:flex;align-items:center;gap:10px;min-height:46px;width:100%;border:0;background:none;text-align:left;padding:4px 4px;font-size:14px;font-weight:700;color:var(--text)}
 .found-row .dot{width:10px;height:10px}
 .found-row .go{margin-left:auto;font-size:13px;color:var(--accent);font-weight:800}
@@ -219,6 +229,13 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .reg h4{margin:12px 0 2px;font-size:13px;color:var(--muted);font-weight:800}
 .reg h4:first-child{margin-top:0}
 .rrow{display:flex;align-items:center;gap:10px;min-height:48px;border-top:1px solid var(--line);padding:6px 0}
+button.rrow{width:100%;border-left:0;border-right:0;border-bottom:0;background:none;text-align:left;color:var(--text);border-radius:0}
+button.rrow svg{flex:none;width:16px;height:16px;opacity:.7}
+.kv{margin:6px 0 10px;display:grid;gap:0}
+.kv div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:9px 0;font-size:14px}
+.kv div:first-child{border-top:0}
+.kv dt{color:var(--muted);font-weight:600}
+.kv dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
 .rrow .t{flex:1;min-width:0;font-size:14px;font-weight:700;line-height:1.35}
 .rrow .t small{display:block;font-size:12px;color:var(--muted);font-weight:600;margin-top:1px}
 .rrow .a{font-size:14px;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -240,6 +257,10 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .vrow .vd.free{color:var(--good);font-weight:700}
 .vrow .vd.bad{color:var(--warn)}
 .vrow.done{background:rgba(142,240,196,.1);border:1px solid rgba(142,240,196,.32);border-radius:18px;padding:10px 12px;margin-top:10px}
+.vrow.st{background:rgba(142,240,196,.1);border:1px solid rgba(142,240,196,.32);border-radius:18px;padding:10px 12px}
+.vrow.st .vd{color:var(--text)}
+.vrow.teaser .vd{color:var(--text)}
+.vrow .vd.sm{font-size:12px}
 .vrow.done h4{margin-top:0}
 .vrow.off{opacity:.9}
 .mline{font-size:13px!important;color:var(--muted);margin-top:10px!important;line-height:1.45}
@@ -390,7 +411,7 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 .legend-l .sw-box{flex:none;width:34px;height:26px;border-radius:9px;display:grid;place-items:center;font-size:12px;font-weight:700}
 .legend-l .sw-box.minus{background:rgba(255,154,168,.22)}
 .legend-l .sw-box.today{box-shadow:inset 0 0 0 2px var(--accent)}
-.legend-l .sw-box.past{opacity:.55;background:rgba(255,255,255,.08)}
+.legend-l .sw-box.past{color:var(--muted);background:rgba(255,255,255,.08)}
 
 /* «Проверьте платежи» по одному (4.5.5) */
 .step{font-size:13px;color:var(--muted);font-weight:700}
@@ -467,6 +488,11 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 .chk.none .ci{background:rgba(255,255,255,.4)}
 .removed{list-style:none;margin:6px 0 4px;padding:0;display:grid;gap:4px}
 .removed li{font-size:13px;line-height:1.45;padding-left:16px;position:relative}
+.removed.two{gap:2px}
+.removed.two li{display:flex;justify-content:space-between;gap:10px;padding-left:0;border-bottom:1px solid var(--line);padding-bottom:2px}
+.removed.two li::before{content:none}
+.removed.two li .n{display:none}
+.removed.two li .c{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
 .removed li::before{content:"";position:absolute;left:2px;top:7px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
 .newl .switch{border-top:1px solid var(--line)}
 .newl .switch:first-child{border-top:0}
@@ -482,6 +508,10 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 .md-sec p{font-size:13px;margin:0 0 6px}
 .md-row{display:flex;align-items:center;gap:10px;min-height:48px;border-top:1px solid var(--line);padding:4px 0}
 .md-row p{flex:1;min-width:0;margin:0!important}
+.md-item{padding:6px 0;border-top:1px solid var(--line)}
+.md-item:first-of-type{border-top:0}
+.md-item p{margin:0!important}
+.md-sec .switch,.md-sec .line-btn{margin-top:4px}
 .md-del{display:grid;gap:8px}
 .score dl{margin:0;display:grid;gap:8px}
 .score dl div{display:grid;gap:1px}
@@ -608,6 +638,9 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 
 .toast{position:absolute;left:50%;top:16px;z-index:40;transform:translate(-50%,-30px);opacity:0;padding:12px 18px;border-radius:24px;font-size:13px;font-weight:700;width:max-content;max-width:88%;text-align:center;line-height:1.4;transition:all .4s cubic-bezier(.34,1.56,.64,1);pointer-events:none;background:linear-gradient(150deg,var(--sheet-a),var(--sheet-b))}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+/* тост с действием «Вернуть» (U-3): нажимается только кнопка, остальная часть тоста не мешает экрану */
+.toast .t-act{pointer-events:auto;margin-left:10px;min-height:44px;padding:0 6px;border:0;background:none;color:var(--accent);font-weight:800;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.toast.act{display:flex;align-items:center;padding:4px 8px 4px 18px}
 
 @media (max-width:860px){
   .stage{display:block;padding:0}

@@ -1,0 +1,47 @@
+# Переводы строк и двоичные файлы — одинаково в любом клоне: Windows, Linux, macOS, с любым core.autocrlf.
+#
+# Текст хранится в репозитории с LF и с LF же приходит при клонировании на любой системе. Поэтому
+# app/index.html, APK в release/ и контрольные суммы *.sha256 совпадают побайтно у всех, кто клонирует
+# репозиторий, а проверки «сборка совпадает с файлом» и «APK собран из текущего app/index.html» не дают
+# ложных срабатываний на Windows. Проверяет это задание «Переводы строк» в .github/workflows/ci.yml.
+
+* text=auto eol=lf
+
+# Скрипты Windows — с CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Контрольные суммы — LF: sha256sum -c читает имя файла до конца строки
+*.sha256 text eol=lf
+
+# Собранное приложение — байты как есть: оно встроено в APK, его SHA-256 сверяется с веб-частью APK
+app/index.html -text linguist-generated=true
+
+# Примеры выписок — байты как есть: CSV бывают с CRLF и в Windows-1251, как их выгружают банки,
+# а примеры для «Попробовать на примере» встраиваются в app/index.html без изменений (base64)
+app/samples/statements/** -text
+*.csv -text
+
+# Двоичные файлы
+*.pdf binary
+*.apk binary
+*.aab binary
+*.jar binary
+*.p12 binary
+*.jks binary
+*.keystore binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.xlsx binary
+*.pptx binary
+*.docx binary
+*.zip binary
+*.gz binary

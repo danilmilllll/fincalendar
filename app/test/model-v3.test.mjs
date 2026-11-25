@@ -95,7 +95,8 @@ test('Добавление выписки к демо-клиенту: счёт �
 test('И-4: выписка может только уменьшить или убрать кредитный лимит — не больше, чем до импорта, и только если нехватку видит прогноз банка', () => {
   const before = M.offers(demo());
   const limBefore = Object.values(before.byId).find((o) => o.type === 'limit');
-  const s = M.addStatement(demo(), story);
+  // согласие «Учитывать выписки в предложениях банка» (решение 1): выписка может только уменьшить или убрать лимит
+  const s = M.addStatement({ ...demo(), statementOffers: true }, story);
   const after = M.offers(s);
   const limAfter = Object.values(after.byId).find((o) => o.type === 'limit');
   assert.ok(limBefore, 'до импорта лимит есть');
@@ -103,6 +104,22 @@ test('И-4: выписка может только уменьшить или у�
     assert.ok(limAfter.limit <= limBefore.limit, `лимит ${limAfter.limit} ≤ ${limBefore.limit}`);
     assert.equal(limAfter.basis, 'bank_statement');
     assert.equal(limAfter.importOn, true);
+  }
+  // без этого согласия (по умолчанию) выписка на кредит не влияет: лимит — тот же, что без выписки, с basis bank
+  for (const so of [undefined, null, false]) {
+    const plain = Object.values(M.offers(M.addStatement({ ...demo(), statementOffers: so }, story)).byId).find((o) => o.type === 'limit');
+    if (!plain) continue;
+    for (const k of ['limit', 'cost', 'days', 'payday', 'rate']) assert.equal(plain[k], limBefore[k], `${String(so)}: ${k}`);
+    assert.equal(plain.basis, 'bank');
+    assert.equal(plain.bankOnly, true);
+    assert.equal(plain.importOn, false);
+  }
+  // рассрочка от выписки не зависит ни с согласием, ни без него
+  const inst = (o) => Object.values(o.byId).find((x) => x.type === 'installment');
+  for (const st of [s, M.addStatement(demo(), story)]) {
+    const a = inst(M.offers(st)), b = inst(before);
+    assert.equal(!!a, !!b);
+    if (a) { assert.equal(a.overpay, b.overpay); assert.equal(a.basis, 'bank'); }
   }
   // без согласия на предложения кредита нет вовсе (И-1)
   const noConsent = M.offers(M.addStatement(M.initialState(ctx, { offersConsent: null }), story));
@@ -153,7 +170,7 @@ test('Правка категории: «для всех» — по контра
   const n = M.ruleScope(s, op);
   assert.ok(n > 1);
   const all = M.withCategoryRule(s, op, 'groceries', 'all');
-  assert.deepEqual(all.rules[all.rules.length - 1], { match: { counterparty: 'Кофейня «Утро»' }, category: 'groceries' });
+  assert.deepEqual(all.rules[all.rules.length - 1], { match: { counterparty: 'Кофейня «Утро»' }, category: 'groceries', source: 'bank' });
   const moved = M.spendOps(all).filter((o) => o.counterparty === 'Кофейня «Утро»').every((o) => M.categoryInfo(o, all.rules).id === 'groceries');
   assert.ok(moved, 'правило переносит все операции этого магазина');
   assert.equal(M.categoryInfo(op, all.rules).source, 'rule');
@@ -164,6 +181,28 @@ test('Правка категории: «для всех» — по контра
   assert.equal(M.ruleAllowed({ counterparty: 'Перевод физлицу', type: 'transfer', amount: -100 }), false);
   assert.equal(M.ruleAllowed({ counterparty: 'Снятие наличных', type: 'cash', amount: -100 }), false);
   assert.equal(M.ruleAllowed(op), true);
+});
+
+test('P-9: правки категорий по выписке удаляются вместе с ней, правки по данным банка остаются; хранение — с источником', () => {
+  let s = M.addStatement(demo(), story);
+  const acc = s.accounts[0];
+  const stOp = M.spendOps(s).find((o) => o.accountId === acc.id && o.counterparty);
+  const bankOp = M.spendOps(s).find((o) => !o.accountId && o.counterparty === 'Кофейня «Утро»');
+  assert.ok(stOp && bankOp);
+  s = M.withCategoryRule(s, stOp, 'other', 'one');
+  s = M.withCategoryRule(s, stOp, 'groceries', 'all');
+  s = M.withCategoryRule(s, bankOp, 'cafe', 'one');
+  assert.deepEqual(s.rules.map((r) => [r.source, r.accountId || null]), [['statement', acc.id], ['statement', acc.id], ['bank', null]]);
+  // хранение и восстановление сохраняют источник и выписку
+  const rec = M.storedRecords(s);
+  const back = M.restoreRecords(M.initialState(ctx, { offersConsent: null }), rec, '2026-10-11');
+  assert.deepEqual(back.rules.map((r) => r.source), ['statement', 'statement', 'bank']);
+  // удаление выписки: её правки уходят, правка по операции банка остаётся
+  const after = M.removeStatement(s, acc.id);
+  assert.deepEqual(after.rules, [{ match: { id: bankOp.id }, category: 'cafe', source: 'bank' }]);
+  // правка по выписке, которой больше нет на устройстве, не восстанавливается
+  const orphan = { ...rec, [M.STORE_KEYS.statements]: [], [M.STORE_KEYS.operations]: [] };
+  assert.deepEqual(M.restoreRecords(M.initialState(ctx, { offersConsent: null }), orphan, '2026-10-11').rules.map((r) => r.source), ['bank']);
 });
 
 test('Проверьте платежи: найденные банком и регулярные операции выписки; подтверждение и скрытие (4.5.5)', () => {

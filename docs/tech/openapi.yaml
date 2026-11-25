@@ -947,7 +947,7 @@ paths:
         - без согласия `personal_offers` в ответе только бесплатные подсказки и копилка, `credit_offers.enabled`
           и `partner_offers.enabled` равны `false` с причиной;
         - без свежего прогноза (данные отстали) кредит не предлагается: `reason: stale_data`;
-        - после «Не сейчас» по кредиту другой кредит на экране «Месяц» не появляется: `reason: paused`.
+        - после отказа от кредита («Пока не решать») другой кредит на экране «Месяц» не появляется: `reason: paused`.
       parameters:
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
@@ -1330,7 +1330,8 @@ paths:
       description: |
         `accept` — принять: бесплатная подсказка сразу меняет прогноз, кредит и копилка открывают
         стандартное оформление продукта в приложении банка (`next_step`) — сервис календаря сам продукт
-        не выдаёт. `decline` — «Не сейчас», `cancel` — отменить принятое, `restore` — вернуть скрытое.
+        не выдаёт. `decline` — отказ («Пока не решать» у кредита, «Не сейчас» у остальных вариантов),
+        `cancel` — отменить принятое, `restore` — вернуть скрытое.
         Повтор запроса с тем же `Idempotency-Key` возвращает тот же результат. Если прогноз пересчитан
         после того, как клиент увидел вариант, ответ `409`: вариант нужно показать заново.
       parameters:
@@ -2896,7 +2897,7 @@ components:
 
     OfferStatus:
       type: string
-      description: '`new` — показывается, `hidden` — «Не сейчас», `accepted` — принят'
+      description: '`new` — показывается, `hidden` — клиент отказался («Пока не решать» у кредита, «Не сейчас» у остальных), `accepted` — принят'
       enum: [new, hidden, accepted]
 
     OfferEffect:
@@ -3244,8 +3245,8 @@ components:
           type: string
           nullable: true
           description: |
-            Почему выключено: `consent_missing` — нет согласия `personal_offers`; `paused` — клиент ответил
-            «Не сейчас»; `stale_data` — данные отстали, прогноз не свежий; `disabled_by_bank` — выключено флагом
+            Почему выключено: `consent_missing` — нет согласия `personal_offers`; `paused` — клиент отказался
+            от кредита («Пока не решать»); `stale_data` — данные отстали, прогноз не свежий; `disabled_by_bank` — выключено флагом
             (стоп-правило пилота)
           enum: [consent_missing, paused, stale_data, disabled_by_bank, null]
 

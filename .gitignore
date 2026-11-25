@@ -11,3 +11,7 @@ qa/screenshots/decks/
 
 # Архивы для передачи
 dist/
+
+# Скриншоты проверок CI, если запускать их шаги вручную (tools/ci/check_browser.py --shots, emulate_shell.py --shots)
+ci-screenshots/
+android-shell-screenshots/
