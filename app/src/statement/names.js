@@ -80,16 +80,33 @@ const FORMS = (() => {
   for (const n of SHORT) for (const f of nameForms(n, /^(?:макс|стас)$/i.test(n))) set.add(f);
   return set;
 })();
+// именительный падеж: «Анна», «Иван»; остальные формы словаря — косвенные падежи («Анне», «Ивану», «Ольгой»)
+const NOMINATIVE = new Set([...MALE, ...FEMALE, ...SHORT].map((n) => foldText(n)));
 
 /** Сколько имён в словаре (полные формы и уменьшительные) — для документации и тестов. */
 export const FIRST_NAME_COUNT = MALE.length + FEMALE.length + SHORT.length;
 
+function folded(word) {
+  return foldText(String(word ?? '').replace(/[.,:;!?()«»"]+$/g, ''));
+}
+
 /** Слово — имя из словаря в любом падеже (регистр и «ё» не важны; двойное имя «Анна-Мария» — по частям). */
 export function isFirstName(word) {
-  const w = foldText(String(word ?? '').replace(/[.,:;!?()«»"]+$/g, ''));
+  const w = folded(word);
   if (!w || w.length < 2) return false;
   if (FORMS.has(w)) return true;
   return w.includes('-') && w.split('-').every((p) => FORMS.has(p));
+}
+
+/**
+ * Имя из словаря в косвенном падеже: «Анне», «Ивану», «Ольгой», «Марии» — так пишут, кому платят
+ * («Оплата Ольге Бондарь»); название заведения стоит в именительном («Кофейня Лев Толстой»).
+ * Форма, совпадающая с именительным падежом другого имени («Яна» — и «Ян» в родительном), — не косвенная.
+ */
+export function isFirstNameOblique(word) {
+  const w = folded(word);
+  if (!w || w.length < 2 || w.includes('-')) return false;
+  return FORMS.has(w) && !NOMINATIVE.has(w);
 }
 
 // ---------------------------------------------------------------------
