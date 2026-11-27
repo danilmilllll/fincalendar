@@ -1,4 +1,4 @@
-// Тесты моста с Android-оболочкой (app/src/bridge.js): node --test app/test/
+// Тесты моста с Android-оболочкой (app/src/bridge.js): npm test (tools/ci/run-tests.mjs) или node --test app/test/bridge.test.mjs
 // Оболочку и fetch заменяют заглушки — браузер и Android для проверки не нужны.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

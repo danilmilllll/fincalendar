@@ -391,6 +391,26 @@ test('Регулярные: покупки с MCC розницы — обычн�
   assert.deepEqual(findRecurring(courses.ops, courses.info, opts).map((c) => c.kind), ['bill']);
 });
 
+test('Регулярные: магазин без MCC узнаётся по названию; разные «ИП» с MCC различаются по MCC', async () => {
+  // книжный без MCC с категорией «Образование»: по названию — магазин, обычная покупка, а не счёт
+  const list = [['2026-09-03', -4656.91], ['2026-10-02', -4052.22]];
+  const ops = list.map(([date, amount], i) => ({ id: `op${i}`, date, amount, counterparty: 'Книжный «Абзац»', category: 'education', mcc: null, type: 'card' }));
+  const info = list.map(() => ({ kind: 'spend', groupKey: 'книжный "абзац"' }));
+  assert.deepEqual(findRecurring(ops, info, { today: '2026-10-11', periodFrom: '2026-09-01', periodTo: '2026-10-10' }), []);
+  const asBill = ops.map((o) => ({ ...o, counterparty: 'Оплата занятий' }));
+  assert.deepEqual(findRecurring(asBill, info, { today: '2026-10-11', periodFrom: '2026-09-01', periodTo: '2026-10-10' }).map((c) => c.kind), ['bill']);
+  // подпись «ИП» у всех предпринимателей одна (имя удаляется): ежемесячная оплата одному ИП не теряется среди других ИП
+  const salon = 'Оплата товаров и услуг. IP SMIRNOVA A.S. MOSCOW RUS;7230;-1500,00';
+  const text = ['Выписка по счёту ••4410', 'Период: 01.07.2026 - 30.09.2026', 'Дата;Описание;MCC;Сумма',
+    `05.07.2026;${salon}`, '18.07.2026;Оплата по QR СБП ИП Котов Иван Петрович;5814;-420,00', `05.08.2026;${salon}`, `05.09.2026;${salon}`,
+    '06.09.2026;IP KUZNETSOV PETR IVANOVICH;5814;-310,00', '09.09.2026;IP KIM L.;5814;-200,00'].join('\n');
+  const r = await importStatement({ text }, { today: '2026-09-30', deviceToday: '2026-09-30' });
+  assert.ok(r.ok);
+  assert.deepEqual(r.operations.map((o) => o.counterparty), Array(6).fill('ИП'));
+  assert.deepEqual(r.recurring.map((c) => [c.title, c.category, c.amount, c.occurrences, c.dayOfMonth]), [['ИП', 'health', -1500, 3, 5]]);
+  assert.doesNotMatch(JSON.stringify(r), /smirnov|kuznetsov|kim\b|котов|петрович/i);
+});
+
 test('Исходники разбора и категорий без литералов с lookbehind: старый движок загрузит приложение', () => {
   const files = [join(SRC, 'categories.js'), ...readdirSync(join(SRC, 'statement')).filter((n) => n.endsWith('.js')).map((n) => join(SRC, 'statement', n))];
   const bad = [];

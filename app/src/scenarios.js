@@ -140,7 +140,7 @@ export const CREDIT_NONE_LINES = Object.freeze({
  */
 export const SCENARIO_DESIGN_LINES = Object.freeze([
   'scenario.own', 'scenario.move', 'scenario.move.beyond', 'scenario.save.plan', 'scenario.save.reserve',
-  'scenario.keep.purchase', 'scenario.save.open', 'scenario.why.purchase.statements',
+  'scenario.keep.purchase', 'scenario.keep.effect_low', 'scenario.save.open', 'scenario.why.purchase.statements',
 ]);
 
 /** Все ключи строк, которые может вернуть модуль (lines у сценария и вариантов, none у скрытых вариантов). */
@@ -991,6 +991,13 @@ export function purchaseScenario(input) {
   const lastOk = addDays(lastDay, -R.tailDays);
   if (T > lastOk) return stop('beyond_forecast');
 
+  // своими деньгами — в пределах прогноза календаря (horizonEnd: 31 декабря в демо, 60 дней в «Мои выписки»): дату
+  // переноса, самый низкий день и минус без покупки называем только в этих днях — запланировать покупку позже
+  // календаря было бы некуда. Длинный ряд остаётся для проверки «после покупки не ниже запаса» и для сроков рассрочки
+  // и кредитной карты. Желаемую дату позже календаря клиент выбрал сам — тогда отрезок до конца ряда
+  const H = isDate(inp.horizonEnd) && T <= inp.horizonEnd && inp.horizonEnd < lastDay ? inp.horizonEnd : lastDay;
+  const inCal = H === lastDay ? series : series.filter((d) => d.date <= H);
+  const moveLast = H < lastOk ? H : lastOk;
   const iT = indexFrom(series, T);
   const pays = payoutIndexes(series);
   const planned = series.slice(1, 1 + R.tailDays).reduce((s, d) => s + d.spend, 0);
@@ -1001,19 +1008,20 @@ export function purchaseScenario(input) {
 
   // own или move — свои деньги: первая дата, с которой покупка не уводит прогноз ниже запаса до конца горизонта
   const sm = suffixMins(series, S);
+  const smCal = inCal === series ? sm : suffixMins(inCal, S);
   let iOwn = -1;
-  for (let i = 0; i < series.length && series[i].date <= lastOk; i++) if (sm[i].value - amount >= buffer) { iOwn = i; break; }
+  for (let i = 0; i < series.length && series[i].date <= moveLast; i++) if (sm[i].value - amount >= buffer) { iOwn = i; break; }
   const byTarget = iOwn >= 0 && iOwn <= iT;
-  // если купить в желаемую дату: самый низкий остаток с этой даты до конца прогноза после покупки и его дата
-  const atTarget = { date: sm[iT].date, balance: Math.round(sm[iT].value - amount) };
+  // если купить в желаемую дату: самый низкий остаток с этой даты до конца календаря после покупки и его дата
+  const atTarget = { date: smCal[iT].date, balance: Math.round(smCal[iT].value - amount) };
   const own = byTarget
     ? makeVariant('own', { amount, fromSavings, date: T, ifBought: { ...atTarget }, lines: ['scenario.own'] })
     : makeVariant('move', {
-      amount, fromSavings, date: iOwn >= 0 ? series[iOwn].date : null, beyond: iOwn < 0,
+      amount, fromSavings, date: iOwn >= 0 ? series[iOwn].date : null, beyond: iOwn < 0, until: moveLast,
       // сколько не хватает в желаемую дату, чтобы после покупки на карте оставался запас
       short: Math.max(0, Math.ceil(amount + buffer - sm[iT].value)),
       atTarget,
-      ifBought: iOwn >= 0 ? { date: sm[iOwn].date, balance: Math.round(sm[iOwn].value - amount) } : null,
+      ifBought: iOwn >= 0 ? { date: smCal[iOwn].date, balance: Math.round(smCal[iOwn].value - amount) } : null,
       lines: [iOwn >= 0 ? 'scenario.move' : 'scenario.move.beyond'],
     });
 
@@ -1038,19 +1046,20 @@ export function purchaseScenario(input) {
   }) : null;
 
   // keep — пока не решать: ничего не меняем; самый низкий остаток на том же отрезке, что у своих денег и переноса, —
-  // с желаемой даты до конца прогноза, без накопленного: варианты сравниваются на одном отрезке, разница — сама покупка
-  const low = suffixMins(series)[iT];
+  // с желаемой даты до конца календаря, без накопленного: варианты сравниваются на одном отрезке, разница — сама
+  // покупка. Строка называет дату самого низкого дня (scenario.keep.effect_low), а не конец отрезка
+  const low = suffixMins(inCal)[iT];
   const keep = makeVariant('keep', {
-    amount: 0, until: lastDay,
+    amount: 0, until: H,
     low: { date: low.date, balance: Math.round(low.value) },
-    lines: ['scenario.keep.purchase', 'scenario.keep.effect'],
+    lines: ['scenario.keep.purchase', 'scenario.keep.effect_low'],
   });
 
   // кредит: без данных банка, без прогноза только по данным банка и без согласия — без расчёта условий (СЦ-36, СЦ-39)
   const products = inp.products || {};
   const months = monthlyFree(series);
   const typicalFree = typicalFreeOf(months, R);
-  // прогноз с выпиской другого банка — кредитных вариантов нет вовсе (решение 1): свои деньги и «копить» остаются
+  // прогноз с выпиской другого банка — кредитных вариантов нет вовсе (правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; data-protection.md, раздел 5): свои деньги и «копить» остаются
   const exclusive = mode !== 'bank' ? 'not_bank_data' : basis === 'bank_statement' ? 'statement_basis' : !consentOffers ? 'no_offers_consent' : null;
   let credits, gate = [], chronic = null;
   if (exclusive) {
@@ -1094,7 +1103,7 @@ export function purchaseScenario(input) {
     ...head, ok: true, show: true, reasons: [],
     buffer, typicalFree, freeByMonth: months.slice(0, R.planMonths + 1),
     // минус в прогнозе и без покупки: о нём — блок нехватки календаря, покупка его только углубит
-    baselineShort: firstNegative(series, addDays(today, 1), lastDay),
+    baselineShort: firstNegative(series, addDays(today, 1), H),
     chronic,
     variants: [own, ...(save ? [save] : []), keep, ...shownCredit],
     hidden,
@@ -1150,7 +1159,7 @@ export function checkScenario(sc, rules = SCENARIO_RULES) {
     if (x.available === false) out.push(`unavailable:${x.id}`);
     if (x.product && !x.product.deeplink) out.push(`link:${x.id}`);
     const L = x.lines || [];
-    if (x.id === 'keep' && !(L.includes(purchase ? 'scenario.keep.purchase' : 'scenario.keep') && L.includes('scenario.keep.effect'))) out.push('line:keep');
+    if (x.id === 'keep' && !(L.includes(purchase ? 'scenario.keep.purchase' : 'scenario.keep') && L.includes(purchase ? 'scenario.keep.effect_low' : 'scenario.keep.effect'))) out.push('line:keep');
     if (x.id === 'save') {
       if (x.product) {
         if (!L.includes('scenario.save.rate') || !(L.includes('scenario.save.accrual.daily') || L.includes('scenario.save.accrual.min'))) out.push('line:save:terms');
@@ -1781,7 +1790,7 @@ export function purchaseScenarioInput(state, opts = {}) {
   const instRate = ins ? (ins.rate_apr != null ? ins.rate_apr : cl ? cl.rate_apr : null) : null;
   return {
     today, amount: opts.amount, date, purpose: opts.purpose || 'purchase',
-    balance: proj.opening, days: proj.days,
+    balance: proj.opening, days: proj.days, horizonEnd: ctx.horizonEnd,
     bankBalance: bank ? bank.opening : null, bankDays: bank ? bank.days : null,
     spendHistory: ctx.history ? ctx.history.days.map((d) => d.amount) : [],
     savings: stateSavings(state, opts.savings),

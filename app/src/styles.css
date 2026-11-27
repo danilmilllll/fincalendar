@@ -106,21 +106,25 @@ button[disabled],[aria-disabled="true"]{cursor:default}
   background:radial-gradient(220px circle at var(--mx,25%) var(--my,0%),rgba(255,255,255,.12),transparent 62%);
 }
 
-/* шапка: ‹ — название месяца (кнопка «Прогноз по месяцам») — › ⓘ (3.3) */
-.hdr{display:grid;grid-template-columns:96px minmax(0,1fr) 96px;align-items:center;gap:4px;padding:16px 14px 6px;flex:none;min-height:66px}
+/* шапка: ‹ — название месяца (кнопка «Прогноз по месяцам») — › ⓘ (3.3); заголовку — вся ширина, которую не заняли кнопки:
+   стороны равны, пока хватает места, иначе заголовок чуть смещается, но не обрезается */
+.hdr{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:4px;padding:16px 14px 6px;flex:none;min-height:66px}
 .hdr-l{display:flex;justify-content:flex-start}
 .hdr-r{display:flex;gap:8px;justify-content:flex-end}
 .ttl-w{display:flex;justify-content:center;min-width:0}
 .ttl{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:0;text-align:center;border:0;background:none;padding:2px 10px;border-radius:18px;min-height:44px;justify-content:center}
 button.ttl:hover{background:rgba(255,255,255,.08)}
 .ttl small{font-size:12px;color:var(--muted);font-weight:600;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.ttl strong{font-size:23px;font-weight:800;letter-spacing:-.01em;line-height:1.15;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* текст заголовка — во вложенном span: многоточие работает, а шеврон месяца не обрезается */
+.ttl strong{font-size:23px;font-weight:800;letter-spacing:-.01em;line-height:1.15;white-space:nowrap;display:flex;align-items:center;gap:4px;max-width:100%;min-width:0}
+.ttl strong .tt{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ttl strong svg{width:16px;height:16px;flex:none;opacity:.8}
 .hdr[data-view="offers"] .ttl strong,.hdr[data-view="accounts"] .ttl strong{font-size:21px}
 .ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;border:0;flex:none;padding:0}
 .ib svg{width:20px;height:20px}
 .ib[disabled]{opacity:.35}
-.ib.hide{visibility:hidden}
+/* стрелок нет на вкладках без листания: место отдаётся заголовку */
+.ib.hide{display:none}
 .only-m{display:none}
 
 /* прокрутка экрана */
@@ -145,14 +149,16 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .verdict.short .vi{background:var(--bad);color:var(--ink)}
 .verdict.ok .vi{background:var(--good);color:var(--ink)}
 .verdict.none .vi{background:rgba(255,255,255,.2);color:var(--text)}
+.verdict.thin{font-size:14px;font-weight:600}
+.verdict.thin .vi{background:rgba(127,227,255,.28);color:var(--text)}
 .verdict .vt{flex:1;min-width:0}
-/* сумма нехватки в выводе — светлым розовым: на стекле блока 1 контраст не ниже 4,5:1 и в «светлой» теме (U-10) */
+/* сумма нехватки в выводе — светлым розовым: на стекле блока 1 контраст не ниже 4,5:1 и в «светлой» теме */
 .verdict .vt b{color:var(--bad-hi);font-weight:800}
 .verdict .chev{flex:none;width:18px;height:18px;opacity:.75}
 .src{font-size:12px;color:var(--muted);margin:8px 0 0;line-height:1.4;display:flex;gap:6px;align-items:center}
 .src i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 8px var(--good)}
 .src{flex-wrap:wrap;column-gap:6px;row-gap:0}
-/* блок 1 не выше 140 px (3.4, U-2): подпись и источник — одной строкой, сумма и ссылка импорта — второй */
+/* блок 1 не выше 140 px (3.4): подпись и источник — одной строкой, сумма и ссылка импорта — второй */
 .hero .h-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 10px}
 .hero .h-top .src{margin:0;flex-wrap:nowrap}
 .hero .h-mid{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 10px}
@@ -169,7 +175,7 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 /* блок 2: календарь месяца (4.1.2) */
 .cal{padding:12px 10px 6px}
 .wk,.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
-/* неделя — строка role="row" для экранного чтеца, раскладку задаёт сетка (U-17) */
+/* неделя — строка role="row" для экранного чтеца, раскладку задаёт сетка */
 .grid .wrow{display:contents}
 /* узкий экран (360 px): поля и промежутки меньше, чтобы день оставался не уже 44 px */
 @media (max-width:379px){.cal{padding-left:4px;padding-right:4px}.cal .wk,.cal .grid{gap:2px}}
@@ -181,12 +187,12 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 /* выбранный день — на светлой подложке: число цветом основного текста, иначе контраст ниже 4,5:1 */
 .day.sel .dn{color:var(--text)}
 .day.minus{background:rgba(255,154,168,.16)}
-/* «не / хватит» помещается в ячейку 58 px: строки плотнее, красная черта — подчёркиванием второй строки (U-10) */
+/* «не / хватит» помещается в ячейку 58 px: строки плотнее, красная черта — подчёркиванием второй строки */
 .day .c-short{line-height:1}
 .day.minus .c-short{margin-top:-3px}
 .day.minus .c-short span:last-child{text-decoration-line:underline;text-decoration-color:var(--bad);text-decoration-thickness:2px;text-underline-offset:2px}
 .day.sel{background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.09));box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.55),inset 0 1px 0 rgba(255,255,255,.6)}
-/* выбранный день с минусом — рамкой, без светлой заливки: на розовом со светлым текст ниже 4,5:1 (U-10) */
+/* выбранный день с минусом — рамкой, без светлой заливки: на розовом со светлым текст ниже 4,5:1 */
 .day.minus.sel{background:rgba(255,154,168,.16)}
 /* на выбранном дне подпись — цветом текста, красная черта остаётся: под бликом стекла у указателя контраст тоже не ниже 4,5:1 */
 .day.minus.sel .c-short{color:var(--text)}
@@ -199,7 +205,7 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .dot.out{background:var(--text)}
 .dot.sg{border:1.5px dashed var(--text);background:transparent}
 .cl{display:flex;flex-direction:column;align-items:center;font-size:12px;font-weight:600;line-height:1.1;letter-spacing:-.01em;white-space:nowrap}
-/* подпись «не хватит» светлее --bad: на розовой заливке дня с минусом контраст не ниже 4,5:1 в обеих темах (U-10) */
+/* подпись «не хватит» светлее --bad: на розовой заливке дня с минусом контраст не ниже 4,5:1 в обеих темах */
 .c-short{color:var(--bad-hi)}
 .c-payout{color:var(--accent)}
 .c-payment{color:var(--text)}
@@ -207,7 +213,7 @@ button.verdict:hover{background:rgba(255,255,255,.14)}
 .c-quiet{color:var(--good)}
 .c-off{color:var(--muted)}
 .cal-foot{border-top:1px solid var(--line);margin-top:6px;padding-top:2px}
-/* выбранный день — полосой под сеткой (U-2); «много трат» — черта без текста (J-8) */
+/* выбранный день — полосой под сеткой; «много трат» — черта без текста */
 .day .ib{display:block;width:16px;height:3px;border-radius:2px;background:var(--warn);margin-top:3px}
 .legend-l .sw-box .ib{display:block;width:16px;height:3px;border-radius:2px;background:var(--warn)}
 .day-strip{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin:6px 0 0;padding:8px 10px 8px 12px;border-radius:16px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);text-align:left;font-size:13px;font-weight:700;line-height:1.35;color:var(--text);font-variant-numeric:tabular-nums}
@@ -305,6 +311,7 @@ button.rrow svg{flex:none;width:16px;height:16px;opacity:.7}
 .btn.full{width:100%;min-height:50px}
 .btn[disabled]{opacity:.5}
 .lnk{display:inline-flex;align-items:center;min-height:44px;border:0;background:none;padding:0 2px;font-size:13px;font-weight:700;color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-align:left;line-height:1.35}
+.vd.lg .lnk.inl{vertical-align:middle;margin-left:2px}
 .chip{display:inline-block;font-size:12px;font-weight:800;padding:3px 9px;border-radius:999px;white-space:nowrap;line-height:1.3}
 .chip.bad{background:rgba(255,154,168,.22);color:var(--bad)}
 .chip.ok{background:rgba(142,240,196,.18);color:var(--good)}
@@ -370,6 +377,10 @@ button.rrow svg{flex:none;width:16px;height:16px;opacity:.7}
 .sheet{width:100%;margin:10px;border-radius:34px;padding:16px 18px 18px;max-height:88%;overflow:auto;overscroll-behavior:contain;transform:translateY(40px) scale(.98);transition:transform .45s cubic-bezier(.34,1.4,.64,1);background:linear-gradient(150deg,var(--sheet-a),var(--sheet-b))}
 .wrap.open .sheet{transform:none}
 .wrap.full .sheet{max-height:none;height:calc(100% - 20px)}
+/* лист прокручивается внутри себя: блик и кольцо стекла (::before, ::after) уезжали бы вместе с текстом, и посреди
+   длинного листа появлялся «край»; у листа блик — внутренними тенями, они стоят на месте */
+.sheet.glass::before,.sheet.glass::after{display:none}
+.sheet.glass{box-shadow:inset 1px 1px 0 rgba(255,255,255,.45),inset -1px -1px 0 rgba(255,255,255,.16),0 18px 40px var(--shadow)}
 .sheet h2{margin:0 0 4px;font-size:22px;font-weight:800;line-height:1.25;letter-spacing:-.01em}
 .sheet h3{margin:16px 0 6px;font-size:15px;font-weight:800;line-height:1.35}
 .sheet .sub{margin-bottom:10px}
@@ -556,7 +567,7 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 .seg2 button[aria-pressed="true"]{background:linear-gradient(180deg,#FFFFFF,#CDEBFF);color:var(--ink)}
 .theme-h{margin:6px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
 
-/* «Что посмотреть за 3 минуты» (J-18): четыре кнопки-строки с номером */
+/* «Что посмотреть за 3 минуты»: четыре кнопки-строки с номером */
 .tour h2{font-size:15px;font-weight:800;margin:14px 0 8px}
 .tour.pblock h2{margin:0 0 8px}
 .tour-l{list-style:none;margin:0;padding:0;display:grid;gap:6px}
@@ -566,7 +577,7 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 .tour-b .tt{flex:1;min-width:0}
 .tour-b svg{width:18px;height:18px;opacity:.7;flex:none}
 
-/* лист дня (U-12): остаток на конец дня — строкой в первой карточке, расчёт аванса — под «Почему такая сумма ›» */
+/* лист дня: остаток на конец дня — строкой в первой карточке, расчёт аванса — под «Почему такая сумма ›» */
 .dbal{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:14px;color:var(--muted);font-weight:600}
 .dbal b{font-size:22px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .dbal b.neg{color:var(--bad)}
@@ -687,10 +698,10 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
    читает, рамка вокруг текста не нужна; у кнопок, полей и строк вариантов рамка фокуса остаётся */
 :is(h2,h3,p)[tabindex="-1"]:focus{outline:none}
 
-/* тост — внизу, над таб-баром (U-14): шапка с месяцем и стрелками не закрывается */
+/* тост — внизу, над таб-баром: шапка с месяцем и стрелками не закрывается */
 .toast{position:absolute;left:50%;bottom:calc(92px + env(safe-area-inset-bottom,0px));z-index:40;transform:translate(-50%,30px);opacity:0;padding:12px 18px;border-radius:24px;font-size:13px;font-weight:700;width:max-content;max-width:88%;text-align:center;line-height:1.4;transition:all .4s cubic-bezier(.34,1.56,.64,1);pointer-events:none;background:linear-gradient(150deg,var(--sheet-a),var(--sheet-b))}
 .toast.show{opacity:1;transform:translate(-50%,0)}
-/* тост с действием «Вернуть» (U-3): нажимается только кнопка, остальная часть тоста не мешает экрану */
+/* тост с действием «Вернуть»: нажимается только кнопка, остальная часть тоста не мешает экрану */
 .toast .t-act{pointer-events:auto;margin-left:10px;min-height:44px;padding:0 6px;border:0;background:none;color:var(--accent);font-weight:800;font-size:13px;text-decoration:underline;text-underline-offset:3px}
 .toast.act{display:flex;align-items:center;padding:4px 8px 4px 18px}
 

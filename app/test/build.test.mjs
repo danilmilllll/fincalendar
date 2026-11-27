@@ -1,8 +1,8 @@
 // Тесты сборки app/build.mjs: склейка модулей, ограничения contracts.md (раздел 2), экранирование, CSP.
-// node --test app/test/ — сборщик импортируется без запуска, полная сборка идёт в памяти (app/index.html не пишется).
+// npm test (tools/ci/run-tests.mjs) или node --test app/test/build.test.mjs — сборщик импортируется без запуска, полная сборка идёт в памяти (app/index.html не пишется).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,4 +128,54 @@ test('Лицензии открытого ПО: полные тексты Apache
   assert.equal(B.pdfjsNotice('/* без лицензии */ var a = 1;'), '');
   assert.equal(B.licensesBlock([{ lib: 'x', version: '1.0', text: 'a < b & c' }]), '<template id="licenses"><pre data-lib="x" data-version="1.0">a &lt; b &amp; c</pre></template>');
   assert.throws(() => B.licensesBlock([{ lib: 'x"><script>', version: '', text: '' }]), B.BuildError);
+});
+
+/*
+ * Внешняя копия репозитория — без кодов внутренних проверок: ни в коде, ни в текстах, тестах, инструментах проверки,
+ * ни в собранном файле (его же копирует Android-оболочка). Ссылки — на разделы спецификации и текстов: «(mvp-v3-spec, 3.4)»,
+ * «(copy.md, 25.5)», а не на коды замечаний и номера решений. Шаблоны собраны из частей, чтобы этот файл не находил сам себя.
+ */
+const INTERNAL_REFS = [
+  new RegExp(['\\(', '(?:U|J|T|P|E)-\\d+'].join('')),
+  new RegExp(['\\b[UJTPE]', '-\\d+:'].join('')),
+  new RegExp(['замечани[еяй] ', '[A-Z]-\\d'].join(''), 'i'),
+  new RegExp(['решени[еяю] ', '\\d'].join(''), 'i'),
+  new RegExp(['раунд[а-я]* ', '\\d'].join(''), 'i'),
+];
+const TEXT_EXT = /\.(?:m?js|py|md|json|html|css|txt|webmanifest|ya?ml)$/;
+function textFiles(rel) {
+  const out = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(join(ROOT, dir))) {
+      const p = `${dir}/${name}`;
+      if (statSync(join(ROOT, p)).isDirectory()) { if (name !== '__pycache__' && name !== 'node_modules') walk(p); }
+      else if (TEXT_EXT.test(name)) out.push(p);
+    }
+  };
+  walk(rel);
+  return out;
+}
+const refHits = (where, text) => text.split('\n').flatMap((line, i) => (INTERNAL_REFS.some((r) => r.test(line)) ? [`${where}:${i + 1}: ${line.trim().slice(0, 140)}`] : []));
+/** Модуль разбора выписок и его тесты ведёт отдельный разработчик: коды в них — отдельной строкой отчёта. */
+const parserOwned = (f) => /^app\/src\/statement\/|^app\/test\/statement[^/]*\.test\.mjs$/.test(f);
+const SOURCES = [...textFiles('app/src'), 'app/copy.md', 'app/sw.js', 'app/build.mjs', 'app/manifest.webmanifest', ...textFiles('app/test'), ...textFiles('qa/tools')];
+/** Собранный файл без встроенного pdf.js: в минифицированном коде библиотеки встречаются условные выражения, похожие на код. */
+const builtText = (html) => html.replace(/<script type="text\/js-worker" id="pdfjs-worker">[\s\S]*?<\/script>/, '').replace(/<script id="pdfjs-lib">[\s\S]*?<\/script>/, '');
+const parserLines = new Set(SOURCES.filter(parserOwned).flatMap((f) => B.readText(join(ROOT, f)).split('\n').map((l) => l.trim()).filter(Boolean)));
+const builtHits = [['сборка', B.build({ root: ROOT }).html], ['app/index.html', B.readText(join(ROOT, 'app', 'index.html'))]]
+  .flatMap(([where, html]) => builtText(html).split('\n').flatMap((line, i) => (INTERNAL_REFS.some((r) => r.test(line)) ? [{ where: `${where}:${i + 1}`, line: line.trim() }] : [])));
+const parserHits = [...SOURCES.filter(parserOwned).flatMap((f) => refHits(f, B.readText(join(ROOT, f)))),
+  ...builtHits.filter((h) => parserLines.has(h.line)).map((h) => `${h.where}: ${h.line.slice(0, 140)}`)];
+
+test('Коды внутренних замечаний и номера решений не попадают в код, тексты, тесты, инструменты проверки и собранный файл', () => {
+  const hits = [...SOURCES.filter((f) => !parserOwned(f)).flatMap((f) => refHits(f, B.readText(join(ROOT, f)))),
+    ...builtHits.filter((h) => !parserLines.has(h.line)).map((h) => `${h.where}: ${h.line.slice(0, 140)}`)];
+  assert.deepEqual(hits, []);
+  for (const r of INTERNAL_REFS) assert.ok(!r.test('(mvp-v3-spec, 3.4; C-17, И-4, Д-19, СЦ-30, Р-15)'), `ссылки на разделы спецификации — не коды: ${r}`);
+  assert.ok(INTERNAL_REFS.some((r) => r.test(['текст ', '(', 'U-23)'].join(''))), 'код в скобках находится');
+});
+
+// пока в модуле разбора выписок есть коды, проверка его файлов отмечена «todo» и печатает найденное
+test('Коды внутренних замечаний — и в модуле разбора выписок', { todo: parserHits.length ? `убрать в модуле разбора выписок: ${parserHits.join('; ')}` : false }, () => {
+  assert.deepEqual(parserHits, []);
 });

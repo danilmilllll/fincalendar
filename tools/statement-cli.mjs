@@ -171,6 +171,11 @@ export function evaluateResult(result, truth) {
   });
   if (misses.length) m.misses = misses.slice(0, 30);
   if (extra.length) m.extraOps = extra.slice(0, 20);
+  // расхождения по операциям (нет, знак, тип, категория, контрагент) и лишние операции — ошибки файла: код возврата
+  // --eval и пометка ✗ в --summary совпадают с проверкой конвейера (EVAL_GATE в .github/workflows/ci.yml)
+  for (const x of misses.slice(0, 30)) m.errors.push(`операция ${x}`);
+  if (misses.length > 30) m.errors.push(`расхождений по операциям ещё ${misses.length - 30}`);
+  if (extra.length) m.errors.push(`лишних операций: ${extra.length}`);
   const tt = truth.totals || {};
   if (tt.income != null && kopOf(tt.income) !== kopOf(result.checks.incomeTotal)) m.errors.push(`поступления ${result.checks.incomeTotal} ≠ ${tt.income}`);
   if (tt.expense != null && kopOf(tt.expense) !== kopOf(result.checks.expenseTotal)) m.errors.push(`списания ${result.checks.expenseTotal} ≠ ${tt.expense}`);
@@ -216,6 +221,14 @@ export function evaluateResult(result, truth) {
     else if (got > exp && !truth.redactionAtLeast) m.errors.push(`удалено ${type}: ${got} > ${exp} (лишнее место в отчёте)`);
   }
   return m;
+}
+
+/**
+ * Расхождения файла для итога сверки: ошибки (в том числе по операциям), лишние операции, утечки ПДн.
+ * Пустой список — файл совпал с эталоном (✓ в --summary); --eval возвращает 1, если хотя бы у одного файла список не пуст.
+ */
+export function evalIssues(f) {
+  return [...(f.errors || []), ...(f.piiLeaks || []).map((l) => `утечка ПДн: ${l.type}`)];
 }
 
 /** Сверка всех эталонов папки → { files, summary }. */
@@ -311,7 +324,9 @@ function parseArgs(argv) {
 const HELP = `Импорт выписок: файл → JSON без персональных данных.
   node tools/statement-cli.mjs <файл|папка>… [--today ГГГГ-ММ-ДД] [--device-today ГГГГ-ММ-ДД] [--password …]
                                [--known data/mock-bank-api.json] [--pretty] [--summary] [--out <папка>]
-  node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json (по умолчанию app/samples/statements)
+  node tools/statement-cli.mjs --eval [папка]   сверка с эталонами *.truth.json (по умолчанию app/samples/statements);
+                               код 1 — любое расхождение: операция, знак, тип, категория, контрагент, итоги, регулярные,
+                               отчёт об удалённом, утечка ПДн (те же условия, что у проверки в конвейере)
   node tools/statement-cli.mjs --bench <файл>… [--runs 7] [--today …]   время разбора: прогрев и медиана замеров`;
 
 function expand(paths) {
@@ -349,12 +364,15 @@ async function main() {
     const dir = args.files[0] ? resolve(args.files[0]) : SAMPLES_DIR;
     const { files, summary } = await evaluateDir(dir);
     if (args.summary) {
-      for (const f of files) console.log(`${f.errors.length ? '✗' : '✓'} ${f.file} — ${f.expectedOk ? `${f.matched}/${f.truthOps} операций` : `ошибка ${f.errorCode}`}${f.errors.length ? `: ${f.errors.join('; ')}` : ''}`);
+      for (const f of files) {
+        const issues = evalIssues(f);
+        console.log(`${issues.length ? '✗' : '✓'} ${f.file} — ${f.expectedOk ? `${f.matched}/${f.truthOps} операций` : `ошибка ${f.errorCode}`}${issues.length ? `: ${issues.join('; ')}` : ''}`);
+      }
       console.log(JSON.stringify(summary, null, 2));
     } else {
       console.log(JSON.stringify({ summary, files }, null, args.pretty ? 2 : 0));
     }
-    return files.every((f) => !f.errors.length && !f.piiLeaks.length) ? 0 : 1;
+    return files.every((f) => !evalIssues(f).length) ? 0 : 1;
   }
   let knownOps;
   if (args.known) {

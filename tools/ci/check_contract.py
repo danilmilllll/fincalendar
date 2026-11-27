@@ -4,8 +4,8 @@
 Запуск из корня репозитория (так же его вызывают CI и npm run ci:local):
     python -X utf8 tools/ci/check_contract.py
 
-Нужны пакеты openapi-spec-validator и PyYAML (в CI ставятся тем же шагом):
-    python -m pip install "openapi-spec-validator==0.9.0" "PyYAML>=6,<7"
+Нужны пакеты openapi-spec-validator и PyYAML — те же версии, что ставит CI (ci.yml, задание contract):
+    python -m pip install "openapi-spec-validator==0.9.0" "PyYAML==6.0.4"
 
 Что проверяется:
   1. Документ — валидный OpenAPI 3.0 (openapi-spec-validator, как python -m openapi_spec_validator).
@@ -32,7 +32,7 @@ try:
     from openapi_schema_validator import OAS30Validator
     from openapi_spec_validator import OpenAPIV30SpecValidator, validate
 except ImportError as exc:  # пакетов нет — понятное сообщение вместо трассировки
-    print(f'нет пакета для проверки контракта ({exc.name}): python -m pip install "openapi-spec-validator==0.9.0" "PyYAML>=6,<7"')
+    print(f'нет пакета для проверки контракта ({exc.name}): python -m pip install "openapi-spec-validator==0.9.0" "PyYAML==6.0.4"')
     sys.exit(3)
 
 

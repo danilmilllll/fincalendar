@@ -128,6 +128,10 @@ def derive(v):
                    else (1.0 if v["pay_new"] >= d["pay_be_new"] else 0.0))
     d["review1_month"] = v["m_scale"] + v["review1"]
     d["review2_month"] = v["m_scale"] + v["holdout_months"]
+    # Доля удержания от сценариев (Д35), которая приходится на сценарий выплаты (Д40): по касаниям в ячейке пилота.
+    # Служебный ключ ret_pay_split=False — версия до уточнения (удержание от сценариев у всех, кто видит сценарии).
+    d["ret_pay_share"] = (v["payouts_pm"] * v["pay_cover"] / (v["payouts_pm"] * v["pay_cover"] + v["p_purch"] / 12)
+                          if v.get("ret_pay_split", True) else 0.0)
     d["purch_pm"] = v["p_purch"] / 12 * v["p_credit_ok"] * v["c_deeplink"] * v["approve"]
     d["purch_amt"] = v["card_limit"] * v["card_util"]
     rev_bal = v["card_revolve"] * d["purch_amt"] * 0.5 * v["card_rev_months"] / 12
@@ -152,11 +156,12 @@ def derive(v):
 
 
 SERIES = (["t", "df", "access", "conn", "new", "act", "cred_pre", "act_credit", "act_credit_inst", "act_partner",
-           "ret", "act_scen", "act_pay", "act_scen_credit_inst", "act_scen_credit_card", "ret_scen",
+           "ret", "act_scen", "act_pay", "act_scen_credit_inst", "act_scen_credit_card",
+           "ret_scen_other", "ret_pay_cells", "ret_pay_after", "ret_scen",
            "cohort_new", "cohort_cum", "cohort_flag", "cohort_i_new", "cohort_i_cum", "cohort_i_flag",
            "cards_new", "cards_cum", "cards_flag",
            "pre_scale", "pre_monet", "pre_monet_inst", "pre_monet_card", "cells", "hold_win", "win12",
-           "in_pilot", "fwd", "fwd_dec"] + REV + ["Rtot", "el_new"] + COST
+           "in_pilot", "fwd", "fwd_dec", "fwd_r1", "fwd_r2", "in_dec"] + REV + ["Rtot", "el_new"] + COST
           + ["Ctot", "fte_team", "fte_it", "fte_sup", "fte_scen_t", "mkt_fixed", "V1", "V2", "V3", "V4", "Vtot",
              "fixed", "staff", "profit", "cum", "flag", "dcum", "dflag", "scen_net", "profit_noscen"])
 
@@ -172,7 +177,8 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
     salary_mau_override — зарплатные MAU, чел. (оценка масштаба банка-лидера);
     leader=True — затраты банка-лидера: ИТ банка × Б14, постоянная инфраструктура × Б15.
     scen=False — без сценарного канала; legacy=True — как в версии 22.11.2026
-    (множитель импорта выписок у кредитных драйверов)."""
+    (множитель импорта выписок у кредитных драйверов). Служебный ключ imp_partner=True — множитель импорта
+    у партнёрских офферов, как до уточнения (версии 22.11.2026 и 24.11.2026)."""
     assert not (legacy and scen), "версия 22.11.2026 — без сценарного канала"
     d = derive(v)
     salary_mau = d["salary_mau"] * 1e6 if salary_mau_override is None else salary_mau_override
@@ -181,6 +187,8 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
     pilot_level = d["pilot_n"] * d["test_share"] / salary_mau
     pilot_act = d["pilot_active"]
     credit_imp = d["imp_mult"] if legacy else 1.0
+    partner_imp = d["imp_mult"] if v.get("imp_partner", False) else 1.0
+    sp = d["ret_pay_share"]
     it_mult = d["leader_it_mult"] if leader else 1.0
     infra_mult = d["leader_infra_mult"] if leader else 1.0
     legacy_cell = bool(v.get("scen_credit_cell_only", False))
@@ -192,7 +200,7 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
     s = {k: [0.0] * N for k in SERIES}
     prev_conn = 0.0
     ret = 0.0
-    ret_scen = 0.0
+    ret_other = ret_pay_c = ret_pay_a = 0.0
     cohort = cohort_i = cards = 0.0
     cum = dcum = 0.0
     prev = dprev = 0.0
@@ -253,7 +261,14 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
             act_sc_c = min(act_scen, pilot_act * d["scen_share"])
         else:
             act_sc_c = act_scen * (cred_pre if m < mc else act) / act if act > 0 else 0.0
-        ret_scen = ret_scen * (1 - d["churn_m"]) + act_scen * d["dchurn_scen"] / 12
+        # Удержание от сценариев: доля Д40 — от сценария выплаты (приток — по тем, кто его видит), остальное —
+        # от остальных сценариев. После ячеек удержание от сценария выплаты — только если Д39 = 1.
+        ret_other = ret_other * (1 - d["churn_m"]) + act_scen * (1 - sp) * d["dchurn_scen"] / 12
+        ret_pay_c = (ret_pay_c * (1 - d["churn_m"])
+                     + (act_scen if m < cells_end else 0.0) * sp * d["dchurn_scen"] / 12)
+        ret_pay_a = (ret_pay_a * (1 - d["churn_m"])
+                     + (act if (scen and m >= cells_end) else 0.0) * sp * d["dchurn_scen"] / 12)
+        ret_scen = ret_other + ret_pay_c + d["pay_on"] * ret_pay_a
         # Когорты гейта 2: выдачи тестовой группы пилота и кредитной доли раскатки.
         cohort_new = cred_pre * d["bridges_pm"]
         cohort += cohort_new
@@ -275,6 +290,9 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
         s["act_pay"][i] = act_pay
         s["act_scen_credit_inst"][i] = act_sc_i
         s["act_scen_credit_card"][i] = act_sc_c
+        s["ret_scen_other"][i] = ret_other
+        s["ret_pay_cells"][i] = ret_pay_c
+        s["ret_pay_after"][i] = ret_pay_a
         s["ret_scen"][i] = ret_scen
         s["cohort_new"][i] = cohort_new
         s["cohort_cum"][i] = cohort
@@ -295,6 +313,9 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
         s["win12"][i] = 1.0 if ms <= m < ms + d["review1"] else 0.0
         s["fwd"][i] = 1.0 if m > gate else 0.0
         s["fwd_dec"][i] = 1.0 if gate < m <= d["dec_end"] else 0.0
+        s["fwd_r1"][i] = 1.0 if m > d["review1_month"] else 0.0
+        s["fwd_r2"][i] = 1.0 if m > d["review2_month"] else 0.0
+        s["in_dec"][i] = 1.0 if m <= d["dec_end"] else 0.0
 
         # Ожидаемые потери по новым кредитам календаря и сценариев — база эффекта скоринга,
         # с гейта 2 «мостика» (после ретро-теста риск-подразделения).
@@ -312,8 +333,9 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
             # Комиссионный доход — только с раскатки.
             "R5": (act * d["spend"] * (d["uplift_cal"] + d["uplift_mcc"]) * d["ic_net"]
                    if m >= ms else 0.0),
+            # Партнёрские офферы от выписок не зависят (правило защиты данных): множителя импорта нет.
             "R6": (act_partner * d["offers_pm"] * d["ctr"] * d["mcc_factor"] * d["conv"]
-                   * d["cpa"] * d["incr"] * d["imp_mult"]),
+                   * d["cpa"] * d["incr"] * partner_imp),
             "R7": act * d["share_loan"] * d["delinq"] / 12 * d["delinq_red"] * d["case_cost"],
             "R8": act * d["share_loan"] * d["card_debt"] * d["cor"] * d["loss_red"] / 12,
             "R9": act * d["calls_saved"] / 12 * d["call_cost"],
@@ -522,6 +544,20 @@ def summarize(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False
     cohort_i_month = 1 + int(sum(s["cohort_i_flag"]))
     cards_month = 1 + int(sum(s["cards_flag"]))
     r1m, r2m = int(d["review1_month"]), int(d["review2_month"])
+    cum = s["cum"]
+    peak_month = min(range(N), key=lambda i: cum[i]) + 1 if min(cum) < 0 else None
+    pos_from = None
+    for t in range(N, ms - 1, -1):
+        if s["profit"][t - 1] > 0:
+            pos_from = t
+        else:
+            break
+
+    def fwd(mask, series=None, h=N):
+        ser = s["profit"] if series is None else series
+        return at * sum(p * f * w for p, f, w in zip(ser[:h], df[:h], mask[:h]))
+    r1_dec = [a * b for a, b in zip(s["fwd_r1"], s["in_dec"])]
+    r2_dec = [a * b for a, b in zip(s["fwd_r2"], s["in_dec"])]
     pl = {
         "m_pilot": mp,
         "gate_month": gate,
@@ -555,6 +591,16 @@ def summarize(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False
         "fwd_dec": at * sum(p * f * w for p, f, w in zip(s["profit"], df, s["fwd_dec"])),
         "fwd_60": at * sum(p * f * w for p, f, w in zip(s["profit"], df, s["fwd"])),
         "dec_end": int(d["dec_end"]),
+        # NPV вперёд после пересмотров раскатки (после налога, дисконт к месяцу 0): до месяца 60 и до С17.
+        "fwd_r1_60": fwd(s["fwd_r1"]),
+        "fwd_r1_dec": fwd(r1_dec),
+        "fwd_r2_60": fwd(s["fwd_r2"]),
+        "fwd_r2_dec": fwd(r2_dec),
+        "fwd_r2_by": {k: fwd(s["fwd_r2"], s[k]) for k in REV + ["Ctot"]},
+        "peak_loss": -min(min(cum), 0.0),
+        "peak_month": peak_month,
+        "profit_positive_from_month": pos_from,
+        "cum_60": cum[N - 1],
         "cohort_n": d["cohort_n"],
         "cohort_month": cohort_month if cohort_month <= N else None,
         "m_monet_calc": min(N + 1, cohort_month + 7),
@@ -563,7 +609,10 @@ def summarize(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False
         "m_monet_inst_calc": min(N + 1, cohort_i_month + 7),
         "cohort_i_before_monet": sum(x * f for x, f in zip(s["cohort_i_new"], s["pre_monet_inst"])),
         "cards_month": cards_month if cards_month <= N else None,
-        "m_monet_card_calc": min(N + 1, cards_month + 7),
+        # Гейт 2 карты: когорта карт готова к выводу (С19 карт, 6 месяцев жизни и месяц на решение), но карту для
+        # всех открывают, только если вклад портфеля больше нуля — маржа карты Д30 > 0; иначе — за горизонтом.
+        "m_monet_card_cohort": min(N + 1, cards_month + 7),
+        "m_monet_card_calc": min(N + 1, cards_month + 7) if d["card_margin"] > 0 else N + 1,
         "cards_before_monet": sum(x * f for x, f in zip(s["cards_new"], s["pre_monet_card"])),
         "credit_actives_avg_y2": sum(s["act_credit"][12:24]) / 12,
     }
@@ -590,6 +639,26 @@ def summarize(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False
         "rev_pilot_phase": sum(r * f for r, f in zip(scen_rev, in_pilot)),
     }
     res["pilot"] = pl
+    # Сценарий выплаты целиком: остатки (R10) и его часть удержания от сценариев (Д40 в R11); вариант «после ячеек —
+    # у всех» при любой доле новых денег и порог доли новых денег, при котором этот вклад до месяца 60 равен нулю.
+    cm12 = d["client_margin"] / 12 * rev_mult
+    after = [1.0 - x for x in s["cells"]]
+    pay_ret = [(s["ret_pay_cells"][i] + d["pay_on"] * s["ret_pay_after"][i]) * cm12 for i in range(N)]
+    bal_after = [s["act"][i] * after[i] * d["pay_bal"] / 12 * rev_mult for i in range(N)]
+    ret_after = [s["ret_pay_after"][i] * cm12 for i in range(N)]
+    k_after, b_after = npv(bal_after, df, N), npv(ret_after, df, N)
+    on_after = [x * d["pay_margin"] + y for x, y in zip(bal_after, ret_after)]
+    res["payday"] = {
+        "share": d["ret_pay_share"], "on": d["pay_on"],
+        "r10": comp["R10"], "r10_5y": comp["R10_5y"],
+        "ret": at * npv(pay_ret, df), "ret_5y": at * npv(pay_ret, df, N),
+        "after_on": at * npv(on_after, df), "after_on_5y": at * npv(on_after, df, N),
+        "after_ret_5y": at * b_after,
+        "be_new_with_retention": (((d["sav_rate"] - d["cur_rate"]) - b_after / k_after) / (d["ftp_liab"] - d["cur_rate"])
+                                  if k_after > 0 else None),
+    }
+    res["payday"]["total"] = res["payday"]["r10"] + res["payday"]["ret"]
+    res["payday"]["total_5y"] = res["payday"]["r10_5y"] + res["payday"]["ret_5y"]
     # Сценарный канал целиком.
     res["scen"] = {
         "npv": comp["scen_net"],
@@ -723,8 +792,13 @@ def power(v):
         out["r11_itt"] = a_r * d["dchurn_scen"] * w_r * f_w
         out["r11_mde"] = z2 * math.sqrt(p_r * (1 - p_r)) * k_c
         out["power_r11"], out["lb_r11"] = pw(out["r11_itt"], out["r11_mde"])
+        # Доля новых денег (Д12) на раскатке: ячейки «вкл − выкл» и против постоянной контрольной группы с учётом
+        # волн (у клиентов с календарём сценарий выплаты видит только ячейка «вкл»).
+        out["newmoney_sigma_rollout_cells"] = out["newmoney_effect_rollout"] * f_w / (z2 * k_c)
     else:
         out["k_cells"] = out["r11_itt"] = out["r11_mde"] = out["power_r11"] = out["lb_r11"] = None
+        out["newmoney_sigma_rollout_cells"] = None
+    out["newmoney_sigma_rollout_holdout"] = out["newmoney_effect_rollout"] * sh * f_w / (z2 * k_r)
     # R4 + R11: вся раскатка против постоянной контрольной группы.
     out["r4r11_itt"] = a_r * (d["dchurn"] + sh * d["dchurn_scen"]) * w_r * f_w
     out["power_r4r11"], out["lb_r4r11"] = pw(out["r4r11_itt"], out["churn_mde_rollout"])
@@ -834,13 +908,84 @@ WEAK_EFFECTS = ["dchurn", "uplift_cal", "uplift_mcc", "loss_red", "pay_new", "dc
 
 
 def weak_effects(vb, vp):
-    """Гейт 1 пройден (подключение и активность — как в базе), эффекты раскатки — на пессимистичной границе."""
-    r = summarize(with_(vb, **{k: vp[k] for k in WEAK_EFFECTS}))
+    """Гейт 1 пройден (подключение и активность — как в базе), эффекты раскатки — на пессимистичной границе.
+    Что меняют пересмотры раскатки: NPV вперёд после первого и второго пересмотра (до месяца 60 и до С17),
+    наибольший накопленный убыток и тот же мир с постоянной контрольной группой 20 %."""
+    vw = with_(vb, **{k: vp[k] for k in WEAK_EFFECTS})
+    r = summarize(vw)
     pl, s = r["pilot"], r["s"]
+    r20 = summarize(with_(vw, holdout=0.2))
+    p20 = r20["pilot"]
     return {"npv": r["npv"], "npv_5y": r["npv_5y"], "payback": r["payback"], "fwd_dec": pl["fwd_dec"],
             "review1_month": pl["review1_month"], "review2_month": pl["review2_month"],
             "cum_review1": pl["cum_review1"], "cum_review2": pl["cum_review2"],
-            "profit_review1": pl["profit_review1"], "profit_review2": pl["profit_review2"]}
+            "profit_review1": pl["profit_review1"], "profit_review2": pl["profit_review2"],
+            "fwd_r1_60": pl["fwd_r1_60"], "fwd_r1_dec": pl["fwd_r1_dec"],
+            "fwd_r2_60": pl["fwd_r2_60"], "fwd_r2_dec": pl["fwd_r2_dec"],
+            "peak_loss": pl["peak_loss"], "peak_month": pl["peak_month"], "cum_60": pl["cum_60"],
+            "profit_positive_from_month": pl["profit_positive_from_month"], "dec_end": pl["dec_end"],
+            "loss_stop_gate": pl["loss_stop_gate"],
+            "holdout20": {"npv": r20["npv"], "npv_5y": r20["npv_5y"], "cum_review2": p20["cum_review2"],
+                          "peak_loss": p20["peak_loss"], "peak_month": p20["peak_month"]}}
+
+
+# Наборы драйверов на втором пересмотре: какие входы обнуляют драйвер (остальное — база, месяцы гейта 2 — как в базе).
+REVIEW_SETS = [
+    ("base", "База модели", {}),
+    ("no_r5", "Без трат по карте (R5)", {"uplift_cal": 0.0, "uplift_mcc": 0.0}),
+    ("no_r8", "Без экономии на потерях по картам (R8)", {"loss_red": 0.0}),
+    ("no_r5_r8", "Без R5 и R8", {"uplift_cal": 0.0, "uplift_mcc": 0.0, "loss_red": 0.0}),
+    ("no_r4", "Без удержания календарём (R4)", {"dchurn": 0.0}),
+    ("no_r4_r11", "Без удержания: R4 и R11", {"dchurn": 0.0, "dchurn_scen": 0.0}),
+    ("no_rollout", "Без всех драйверов раскатки: R4, R5, R8, R11",
+     {"dchurn": 0.0, "dchurn_scen": 0.0, "uplift_cal": 0.0, "uplift_mcc": 0.0, "loss_red": 0.0}),
+]
+# Пример правила «не опровергнут» на удержании (У2): измерение — доля базового значения (условно).
+REVIEW_EXAMPLES = [-1.0, 0.0, 0.5, 1.0]
+
+
+def not_refuted(base, lo, hi, measured, se_m, z_lb):
+    """Правило «не опровергнут»: верхняя граница 90-процентного интервала ниже нуля — 0; нижняя выше нуля —
+    измеренное; иначе — среднее базы и измерения, взвешенное по точности (обратно квадрату стандартной ошибки),
+    не меньше нуля. Неопределённость базы — диапазон пессимистичного и оптимистичного значений как 90-процентный
+    интервал (условно)."""
+    se_b = (hi - lo) / (2 * z_lb)
+    up, low = measured + z_lb * se_m, measured - z_lb * se_m
+    if up < 0:
+        return 0.0, "опровергнут", up, low, se_b
+    if low > 0:
+        return measured, "подтверждён", up, low, se_b
+    wb, wm = 1 / se_b ** 2, 1 / se_m ** 2
+    return max(0.0, (wb * base + wm * measured) / (wb + wm)), "не опровергнут", up, low, se_b
+
+
+def review_rule(vb, vp, vo):
+    """Второй пересмотр раскатки (месяц С23): NPV вперёд с С23 + 1 до месяца 60 (и до С17) при разных наборах
+    драйверов; порог удержания (У2), при котором NPV вперёд равен нулю без R5 и R8 (и ещё без R11);
+    пример правила «не опровергнут» на У2. Полный пересчёт модели."""
+    out = {"sets": []}
+    for key, name, kw in REVIEW_SETS:
+        pl = summarize(with_(vb, **kw))["pilot"]
+        out["sets"].append({"key": key, "name": name, "fwd_60": pl["fwd_r2_60"], "fwd_dec": pl["fwd_r2_dec"],
+                            "fwd_r1_60": pl["fwd_r1_60"], "fwd_r1_dec": pl["fwd_r1_dec"]})
+    z0 = {"uplift_cal": 0.0, "uplift_mcc": 0.0, "loss_red": 0.0}
+    out["dchurn_zero_no_r5_r8"] = solve_linear(
+        lambda x: summarize(with_(vb, dchurn=x, **z0))["pilot"]["fwd_r2_60"], 0.005, 0.01)
+    out["dchurn_zero_no_r5_r8_r11"] = solve_linear(
+        lambda x: summarize(with_(vb, dchurn=x, dchurn_scen=0.0, **z0))["pilot"]["fwd_r2_60"], 0.005, 0.01)
+    pw = power(vb)
+    se_m = pw["churn_mde_rollout_active_pa_waves"] / vb["z_two"]
+    ex = []
+    for k in REVIEW_EXAMPLES:
+        m = k * vb["dchurn"]
+        val, verdict, up, low, se_b = not_refuted(vb["dchurn"], vp["dchurn"], vo["dchurn"], m, se_m, vb["z_lb"])
+        ex.append({"k": k, "measured": m, "upper": up, "lower": low, "verdict": verdict, "value": val,
+                   "fwd_60": summarize(with_(vb, dchurn=val))["pilot"]["fwd_r2_60"],
+                   "fwd_60_no_r5_r8": summarize(with_(vb, dchurn=val, **z0))["pilot"]["fwd_r2_60"]})
+    out["examples"] = ex
+    out["se_measured"] = se_m
+    out["se_base"] = (vo["dchurn"] - vp["dchurn"]) / (2 * vb["z_lb"])
+    return out
 
 
 def scale_checks(vb):
@@ -896,6 +1041,11 @@ def break_even(vb, scen=True):
     out["scen_new"] = solve_kinked(lambda x: summarize(with_(vb, pay_new=x))["scen"]["npv"], kink,
                                    (kink * 0.5, kink * 0.9), (kink + 0.05, kink + 0.15))
     out["pay_be_new"] = r["d"]["pay_be_new"]
+    # Сценарий выплаты у всех после ячеек вместе с удержанием от него (Д40): доля новых денег, при которой его вклад
+    # до месяца 60 равен нулю. Полный пересчёт: NPV за 5 лет при «у всех» минус NPV при «только в ячейках».
+    out["payday_all_be_new"] = solve_linear(
+        lambda x: summarize(with_(vb, pay_new=x, pay_force=1.0))["npv_5y"]
+        - summarize(with_(vb, pay_new=x, pay_force=0.0))["npv_5y"], 0.40, 0.60)
     # Стресс: базовый сценарий без отдельных драйверов (NPV за 3 и 5 лет).
     nb = r["npv_by"]
     for suf, tot in (("", r["npv"]), ("_5y", r["npv_5y"])):
@@ -990,12 +1140,26 @@ V24 = {
 }
 V24_COMMON = dict(dep_rate=0.13305, credit_share=0.0, holdout=0.0, ftp_liab_disc=0.0, rw=0.0, card_int_share=1.0,
                   fte_build=8.5, fte_scale=8.5, npv_after_tax=False, scen_credit_cell_only=True,
-                  scen_share_roll=1.0, pay_force=1.0)
+                  scen_share_roll=1.0, pay_force=1.0, imp_partner=True, ret_pay_split=False)
 
 
 def _common_gate(v):
     m = common_gate_month(v)
     return {k: m for k in GATE2_KEYS}
+
+
+def card_exception(v):
+    """Исключение из условия гейта 2 карты: карта из расчёта покупки для всех с месяца готовности когорты, хотя
+    маржа Д30 не больше нуля. Цена исключения — разница NPV с моделью (полный пересчёт, после налога)."""
+    r0 = summarize(v)
+    m = r0["pilot"]["m_monet_card_cohort"]
+    r1 = summarize(with_(v, m_monet_card=m))
+    return {"month": m, "npv": r1["npv"] - r0["npv"], "npv_5y": r1["npv_5y"] - r0["npv_5y"]}
+
+
+def _card_cohort_gate(v):
+    """Гейт 2 карты только по объёму когорты карт — как до правила о марже карты (Д30)."""
+    return {"m_monet_card": summarize(v)["pilot"]["m_monet_card_cohort"]}
 
 
 # Шаги уточнений по порядку: (ключ, название, какие величины возвращаются к текущим, особые значения).
@@ -1014,7 +1178,13 @@ STEPS = [
     ("scenario_cells", "Сценарии на раскатке — по ячейкам «вкл / выкл»; сценарий выплаты на всех — только при доле "
                        "новых денег не ниже порога (Д37–Д39)", ["scen_share_roll", "pay_force"], None),
     ("gate2_by_product", "Гейт 2 по каждому продукту: «мостик», рассрочка, карта из расчёта покупки (С10, С18–С20)",
-     list(GATE2_KEYS), None),
+     ["m_monet", "m_monet_inst"], _card_cohort_gate),
+    ("import_partner", "Выписки не меняют предложения партнёров: множитель импорта В3 — только к накопительным целям",
+     ["imp_partner"], None),
+    ("payday_retention", "Удержание от сценария выплаты после ячеек — только если сценарий выплаты у всех (Д39, Д40)",
+     ["ret_pay_split"], None),
+    ("card_gate_margin", "Карта из расчёта покупки для всех — только при марже карты больше нуля (С20, Д30)",
+     ["m_monet_card"], None),
     ("after_tax", "Смена базы: поток после налога (× 0,75), не эффект уточнений", ["npv_after_tax"], None),
 ]
 # Шаги, которые меняют базу сравнения, а не экономику: в сумму эффектов не входят.

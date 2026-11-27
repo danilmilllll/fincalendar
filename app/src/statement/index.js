@@ -83,6 +83,9 @@ function toBytes(input) {
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// Общие подписи предпринимателей и самозанятых: имя человека в подпись не попадает, поэтому «ИП» у разных людей одна
+// и та же. В поиске регулярных такие операции с MCC различаются по MCC — как правило «для всех» в приложении
+const SHARED_LABEL_RE = /^(?:ип|индивидуальн\S* предпринимател\S*|самозанят\S*)(?: |$)/;
 
 /** Дата устройства 'YYYY-MM-DD' по местному времени. */
 function clockToday() {
@@ -204,6 +207,7 @@ async function run(input, opts) {
   for (const r of t.rows) {
     r.description = cleanDescription(r.description, MAX_DESCRIPTION_CHARS);
     r.extCategory = cleanDescription(r.extCategory, 200);
+    if (r.message) r.message = cleanDescription(r.message, MAX_DESCRIPTION_CHARS); // колонка «Комментарий» (D-7)
   }
 
   // сумма в другой валюте в единственной колонке суммы: в рублях — по разнице остатков или строка не добавляется
@@ -211,15 +215,20 @@ async function run(input, opts) {
   const resolved = resolveDirections(t.rows, { openingKop: meta.openingKop });
   const { mode, newestFirst } = resolved;
   // не добавляем: нулевую сумму, дату позже сегодняшней (дата устройства), другую валюту без суммы в рублях —
-  // каждую такую строку считаем в rowsSkipped с причиной; цепочка остатков после пропуска начинается заново
+  // каждую такую строку считаем в rowsSkipped с причиной. Нулевая сумма остаток не меняет — цепочка остатков идёт
+  // дальше; после строки в другой валюте или с будущей датой цепочка начинается заново. Хвост после последней
+  // принятой строки: другая валюта — исходящий остаток не сверяем и не выводим; только будущие и нулевые строки —
+  // остаток после последней принятой строки и есть остаток на сегодня
   const limit = lastAllowedDay(o);
   const skippedReasons = {};
   const items = [];
   let gap = false;
+  let tail = [];
   for (const it of resolved.items) {
     const why = it.skip || (it.kop === 0 ? 'zero' : it.row.date > limit ? 'future' : null);
-    if (why) { skippedReasons[why] = (skippedReasons[why] || 0) + 1; gap = true; continue; }
+    if (why) { skippedReasons[why] = (skippedReasons[why] || 0) + 1; if (why !== 'zero') gap = true; tail.push(why); continue; }
     if (gap) { it.gapBefore = true; gap = false; }
+    tail = [];
     items.push(it);
   }
   const skippedTotal = Object.values(skippedReasons).reduce((a, b) => a + b, 0);
@@ -236,7 +245,7 @@ async function run(input, opts) {
     // подсчёт удалённого — по описанию; маска своей кредитной карты остаётся в подписи и не считается.
     // У перевода сообщение отправителя (в кавычках, после «сообщение:») считается отдельно: правило «имя в хвосте
     // перевода» к нему не применяется. Место, найденное контрольным проходом в подписи, тоже в отчёте
-    redactor.redact(cls.body, { mode: 'description', transfer: cls.transfer, keepCardMask: cls.kind === 'loan' });
+    redactor.redact(cls.body, { mode: 'description', transfer: cls.transfer, keepCardMask: cls.kind === 'loan', looseNames: cls.looseNames });
     if (cls.message) redactor.redact(cls.message, { mode: 'description' });
     if (cls.leak) redactor.countPlace(cls.leak);
     if (row.card) redactor.redact(row.card, { mode: 'column' });
@@ -257,15 +266,24 @@ async function run(input, opts) {
     op.category = cat.id;
     op.confidence = rowConfidence(it, row, cat);
     ops.push(op);
-    // переводы людям группируем по сумме (имя получателя не используем даже в виде хеша)
-    const groupKey = cls.kind === 'p2p_in' || cls.kind === 'p2p_out' ? `p2p:${Math.round(Math.abs(it.kop) / 100)}` : foldText(cls.counterparty);
+    // переводы людям группируем по сумме (имя получателя не используем даже в виде хеша), «ИП» с MCC — по MCC
+    const cpKey = foldText(cls.counterparty);
+    const groupKey = cls.kind === 'p2p_in' || cls.kind === 'p2p_out' ? `p2p:${Math.round(Math.abs(it.kop) / 100)}`
+      : SHARED_LABEL_RE.test(cpKey) && Number.isInteger(cls.mcc) ? `${cpKey}|mcc:${cls.mcc}` : cpKey;
     info.push({ kind: cls.kind, groupKey });
   }
   progress(o, 'rows', { n: ops.length });
   progress(o, 'redact');
   const dates = ops.map((x) => x.date).sort();
-  const periodFrom = meta.periodFrom || dates[0];
-  const periodTo = meta.periodTo || dates[dates.length - 1];
+  // конец периода — не позже сегодняшнего дня устройства (от него прогноз считает обычные траты) и не раньше
+  // последней операции; начало — не позже конца
+  const lastOp = dates[dates.length - 1];
+  let periodTo = meta.periodTo || lastOp;
+  const todayLimit = addDays(limit, -1);
+  if (periodTo > todayLimit) periodTo = todayLimit;
+  if (periodTo < lastOp) periodTo = lastOp;
+  let periodFrom = meta.periodFrom || dates[0];
+  if (periodFrom > periodTo) periodFrom = dates[0];
   const accountMask = meta.accountMask || meta.cardMask || null;
   const base = hashLetters(`${periodFrom}|${periodTo}|${accountMask}|${layout}|${ops.length}|${ops.reduce((s, x) => s + Math.round(x.amount * 100), 0)}`);
   ops.forEach((op, i) => { op.id = `st-${base}-${String(i + 1).padStart(4, '0')}`; });
@@ -279,11 +297,14 @@ async function run(input, opts) {
     op.counterparty = op.type === 'transfer' ? (op.amount > 0 ? LABELS.p2pIn : LABELS.p2pOut) : (op.amount > 0 ? LABELS.income : LABELS.pay);
   }
   progress(o, 'check');
-  const checks = reconcile(items, meta, { trailingGap: gap });
-  // входящий и исходящий остатки: напечатанные в выписке, иначе — из колонки остатка, если цепочка сошлась
+  const futureTail = tail.includes('future') && !tail.includes('currency');
+  const checks = reconcile(items, meta, { trailingGap: tail.includes('currency'), futureTail });
+  // входящий и исходящий остатки: напечатанные в выписке, иначе — из колонки остатка, если цепочка сошлась.
+  // Строки с датой позже сегодняшней в конце: напечатанный остаток — на конец периода, на сегодня — по колонке остатка
   const openingKop = meta.openingKop != null ? meta.openingKop : checks.derivedOpeningKop != null ? checks.derivedOpeningKop : null;
-  const closingKop = meta.closingKop != null ? meta.closingKop : checks.derivedClosingKop != null ? checks.derivedClosingKop : null;
-  const fromColumn = (meta.openingKop == null && openingKop != null) || (meta.closingKop == null && closingKop != null);
+  const closingKop = futureTail && checks.derivedClosingKop != null ? checks.derivedClosingKop
+    : meta.closingKop != null ? meta.closingKop : checks.derivedClosingKop != null ? checks.derivedClosingKop : null;
+  const fromColumn = (meta.openingKop == null && openingKop != null) || (closingKop != null && closingKop !== meta.closingKop);
   const balanceSource = openingKop == null && closingKop == null ? null : fromColumn ? 'column' : 'printed';
   const today = typeof o.today === 'string' && ISO_DATE_RE.test(o.today) ? o.today : periodTo;
   const recurring = findRecurring(ops, info, { today, periodFrom, periodTo, knownOps: o.knownOps });

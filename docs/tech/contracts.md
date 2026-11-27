@@ -30,7 +30,8 @@ app/                      веб-приложение — один код для
   test/                   тесты на node:test (запуск — npm test)
 android/                  Android-оболочка (Gradle, Java, без сторонних библиотек)
 tools/                    служебные скрипты: генерация тестовых выписок, сборка APK, локальный сервер, разбор выписок
-  ci/                     npm test, шаги CI на своём компьютере (npm run ci:local), проверки в Chrome и контракта API
+  ci/                     npm test, шаги CI на своём компьютере (npm run ci:local), проверки в Chrome, контракта API
+                          и переводов строк в индексе git, выбор Python 3 для служебных скриптов
 release/                  готовые APK для установки и их контрольные суммы
 decks/                    презентации (HTML → PDF, PPTX)
 docs/                     документация: analytics/ — для внешнего читателя, tech/, ux/, security/ — проектная
@@ -58,7 +59,9 @@ importStatement(input, opts) → Promise<ImportResult>   // никогда не 
 //        name используется только для расширения файла и в результат не попадает
 // opts:  { pdfjs?,                // объект pdf.js; по умолчанию globalThis.pdfjsLib (так он подключён в app/index.html),
 //                                 // в Node — из app/vendor/pdfjs (tools/statement-cli.mjs, loadPdfjs)
-//          today?: 'YYYY-MM-DD',  // для разметки «прошло / будет» и следующей даты регулярных
+//          today?: 'YYYY-MM-DD',  // «сегодня» календаря: разметка «прошло / будет» и следующая дата регулярных
+//          deviceToday?: 'YYYY-MM-DD', // 3.1.0: дата устройства — операции позже неё (с допуском в один день на часовой
+//                                 // пояс) не добавляются; без неё граница — более поздняя из today и часов устройства
 //          knownOps?: Operation[],// операции банка и ранее добавленных выписок — для поиска дублей
 //          password?: string,     // если PDF защищён паролем (вводит клиент); в результат не попадает
 //          onProgress?: (stage, info) => void,  // этапы для экрана разбора: 'read', 'table', 'rows' ({ n } — сколько
@@ -74,11 +77,18 @@ ImportResult = {
                                    // encrypted | encrypted_wrong | no_text_layer | no_table | too_large | empty
             message: string },     // фиксированный текст, без фрагментов файла
   statement: { periodFrom, periodTo, accountMask /* '••1234' или null */, currency: 'RUB',
-               openingBalance, closingBalance,           // null, если в выписке нет
+               openingBalance, closingBalance,           // напечатанные в выписке; если их нет — выведенные из колонки
+                                                         // остатка, когда цепочка остатков сошлась (3.1.0); иначе null
+               balanceSource,                            // 3.1.0: 'printed' — остатки напечатаны в выписке, 'column' — хотя
+                                                         // бы один выведен из колонки остатка, null — остатков нет
                layout,                                   // код распознанного макета: 'pdf:table:in-out', 'csv:table:signed'…
                pages },                                  // число страниц PDF; у CSV — null
   operations: Operation[],
-  checks: { rowsParsed, rowsSkipped, incomeTotal, expenseTotal,
+  checks: { rowsParsed, rowsSkipped,                       // rowsSkipped — все пропущенные строки
+            skippedReasons?: { zero?, future?, currency? },// 3.1.0: сколько из них пропущено и почему — нулевая сумма, дата
+                                                           // позже «сегодня», сумма в валюте без суммы в рублях; поля нет,
+                                                           // если таких строк нет
+            incomeTotal, expenseTotal,
             declaredIncomeTotal?, declaredExpenseTotal?,   // итоги, напечатанные в выписке
             totalsMatch: true | false | null,              // null — итогов в выписке нет
             balanceChain: true | false | null,             // сходится ли цепочка остатков; null — остатков нет
@@ -112,6 +122,14 @@ RecurringCandidate = {
   operationIds
 }
 ```
+
+Версия контракта — `STATEMENT_PARSER_VERSION` в `app/src/statement/index.js` (сейчас `'3.1.0'`, в результате — `diagnostics.parserVersion`). Версия 3.1.0 добавила `opts.deviceToday`, `statement.balanceSource` и `checks.skippedReasons`. Все новые поля необязательные: вызовы версии 3.0 работают без изменений. Изменился смысл `openingBalance` и `closingBalance`: раньше они были `null`, если остатки не напечатаны, теперь выводятся из колонки остатка, когда цепочка остатков сошлась; откуда взят остаток, показывает `balanceSource`.
+
+Как интерфейс (`app/src/app.js`) пользуется контрактом 3.1.0:
+- `opts.today` — «сегодня» календаря: у демо-клиента — дата данных (11.10.2026), в режиме «Мои выписки» — дата устройства;
+- `opts.deviceToday` — дата устройства; передаётся только в режиме «Мои выписки». У демо-клиента её нет, и граница будущего — более поздняя из даты данных и часов устройства;
+- `checks.skippedReasons` — каждая причина отдельной строкой отчёта «Выписка разобрана», в порядке `future`, `currency`, `zero` (ключи `import.report.skipped_future`, `_currency`, `_zero` в `app/copy.md`); строка «не удалось разобрать» (`import.report.skipped`) — только для остальных пропущенных строк: `rowsSkipped` минус строки с причиной. В журнал событий причины не пишутся: в `statement_import_parsed` — только `rows_skipped`;
+- `statement.balanceSource` интерфейсом пока не используется.
 
 Гарантии:
 - В `ImportResult` нет ФИО клиента и других физлиц, паспортных данных, даты рождения, адреса, ИНН, СНИЛС, телефонов, e-mail, полных номеров карт и счетов (остаются последние 4 цифры). Тест-инвариант: `JSON.stringify(result)` не содержит ни одного значения из поля `pii` эталона `*.truth.json`, в том числе в других падежах и без разделителей.
@@ -160,10 +178,13 @@ isOwnTransfer(op)        // перевод между своими счетам�
 | `npm start` | `node tools/serve.mjs` → http://127.0.0.1:8787, установка как приложение (`--port`, `--no-open`) |
 | `npm run check` | офлайн-режим собранного файла: политика CSP и ни одного внешнего адреса |
 | `npm run verify` | `npm test`, `npm run build` и `npm run check` подряд — перед коммитом |
-| `npm run ci:local` | шаги CI на своём компьютере (`--quick` — без Chrome, `--log <файл.md>` — журнал прогона) |
-| `node tools/statement-cli.mjs --eval --summary` | разбор синтетических выписок против эталонов и поиск утечек персональных данных (`npm run statement -- --eval --summary`). В CI вывод `--eval` дополнительно проходит строгую сверку `EVAL_GATE` из `ci.yml`: провал — любое расхождение операции с эталоном (не найдена или лишняя, знак, тип, категория, контрагент), а не только итогов |
-| `npm run android` | `tools/android/build_apk.py` (python3, python или `py -3`): копирует `app/index.html` в оболочку и собирает `release/Finkalendar-<версия>.apk`; `npm run android -- --check-fresh` — APK собран из текущего `app/index.html` |
+| `npm run ci:local` | шаги CI на своём компьютере — те же команды, что в `ci.yml` и `android.yml`, кроме матрицы версий Node, сборки APK в Gradle и клона на Windows: `--quick` — без Chrome, `--log <файл.md>` — журнал прогона с датой, версиями и итогом каждого шага, `--strict` — код 2, если шаг пропущен или дал предупреждение. Итог «пройдено N из N» — только когда выполнены и пройдены все шаги; шаг без инструмента помечается «пропущен», и прогон считается неполным |
+| журнал прогона для отчёта | `npm run ci:local -- --strict --log <файл.md>` на машине со всеми инструментами: Python 3, Playwright для Python с Google Chrome (`python -m pip install playwright==1.64.1`) и валидатор контракта — `python -m pip install "openapi-spec-validator==0.9.0" "PyYAML==6.0.4"`, те же версии, что ставит `ci.yml` |
+| `python -X utf8 tools/ci/check_contract.py` | контракт API: `docs/tech/openapi.yaml` — валидный OpenAPI 3.0, примеры и `data/mock-bank-api.json` — по схемам (нужен валидатор, строка выше) |
+| `node tools/statement-cli.mjs --eval --summary` | разбор синтетических выписок против эталонов и поиск утечек персональных данных (`npm run statement -- --eval --summary`); код 1 — есть расхождение. В CI вывод `--eval` дополнительно проходит строгую сверку `EVAL_GATE` из `ci.yml`: провал — любое расхождение операции с эталоном (не найдена или лишняя, знак, тип, категория, контрагент), а не только итогов. Раз в сутки тот же шлюз проверяет отложенные наборы seed 2026–2039 (544 файла); единственный допуск — известный остаток из `docs/tech/statement-parser.md`, раздел 13: по одному лишнему кандидату в регулярные в seed 2034 и 2037 (`EVAL_ALLOW_RECURRING_EXTRA`) |
+| `node tools/ci/eol.mjs` | переводы строк в индексе git — по `.gitattributes`, только чтение (`git ls-files --eol`): список файлов, которые хранятся с CRLF вопреки правилам (i/crlf или i/mixed у файла без `-text` и без `eol=crlf`); код 1, если они есть. Тот же шаг — в `npm run ci:local` и первым в задании `eol` |
+| `npm run android` | `node tools/ci/python.mjs tools/android/build_apk.py`: копирует `app/index.html` в оболочку и собирает `release/Finkalendar-<версия>.apk`; `npm run android -- --check-fresh` — APK собран из текущего `app/index.html`. Python 3 — переменная `PYTHON` или первый кандидат, который на `--version` отвечает «Python 3.»: в Windows `py -3`, `python`, `python3`, в Linux и macOS `python3`, `python`; псевдонимы Python из Microsoft Store так отсеиваются |
 
-Переводы строк задаёт `.gitattributes`: текст — LF в любом клоне, `app/index.html` и примеры выписок — байты как есть. Поэтому сборка, APK и контрольные суммы совпадают побайтно на Windows, Linux и macOS; CI проверяет это заданием `eol`.
+Переводы строк задаёт `.gitattributes`: текст — LF в любом клоне, `app/index.html` и примеры выписок — байты как есть. Поэтому сборка, APK и контрольные суммы совпадают побайтно на Windows, Linux и macOS; CI проверяет это заданием `eol`. Файл, который попал в индекс с CRLF раньше правила, git при обычном `git add` не перекодирует (при `text=auto` файл с CRLF в индексе остаётся как есть). Такие файлы показывает `node tools/ci/eol.mjs`, исправление — `git add --renormalize .` отдельным коммитом, в котором меняются только переводы строк; файлы с пометкой skip-worktree перед этим снимают с неё — иначе `git add` их пропустит.
 
 Версия MVP — `3.0.0`; `applicationId` — `ru.kaizen.fincalendar`.

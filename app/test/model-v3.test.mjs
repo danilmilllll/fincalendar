@@ -1,5 +1,5 @@
 // Тесты модели MVP v3: вывод блока 1, траты по категориям, выписки других банков в прогнозе, правило И-4,
-// хранение на устройстве и проверка журнала. npm test (node --test app/test/). Node 18+, без зависимостей.
+// хранение на устройстве и проверка журнала. npm test (tools/ci/run-tests.mjs) или node --test app/test/model-v3.test.mjs. Node 18+, без зависимостей.
 // Ожидания — docs/ux/mvp-v3-spec.md (разделы 4–8) и синтетический пример app/samples/statements/story-other-bank.*.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -97,7 +97,7 @@ test('Добавление выписки к демо-клиенту: счёт �
 test('И-4: выписка может только уменьшить или убрать кредитный лимит — не больше, чем до импорта, и только если нехватку видит прогноз банка', () => {
   const before = M.offers(demo());
   const limBefore = Object.values(before.byId).find((o) => o.type === 'limit');
-  // согласие «Учитывать выписки в предложениях банка» (решение 1): выписка может только уменьшить или убрать лимит
+  // согласие «Учитывать выписки в предложениях банка» (mvp-v3-spec, И-4; data-protection.md, раздел 5): выписка может только уменьшить или убрать лимит
   const s = M.addStatement({ ...demo(), statementOffers: true }, story);
   const after = M.offers(s);
   const limAfter = Object.values(after.byId).find((o) => o.type === 'limit');
@@ -141,8 +141,8 @@ test('DP-12: без согласия «Учитывать выписки» пр�
   const before = M.offers(demo());
   const sigBefore = creditSig(before);
   assert.ok(sigBefore.filter((x) => x.startsWith('limit|')).length >= 2, 'у демо-клиента два лимита к нехватке');
-  // выписка с остатком: с ней денег хватает в дни нехватки по данным банка (export-currency-column.csv — 1 ноября,
-  // export-comma-overdraft.csv — 1 ноября и 26 декабря), сама нехватка другая или её нет
+  // выписка с остатком: с ней денег хватает в день нехватки по данным банка (export-currency-column.csv — 1 ноября)
+  // или нехватка календаря другая (export-comma-overdraft.csv — 7 ноября и 26 декабря вместо 1 ноября и 26 декабря)
   const rich = await csvSample('export-comma-overdraft.csv');
   const fx = await csvSample('export-currency-column.csv');
   for (const [name, res] of [['story-other-bank.pdf', story], ['story-other-bank.csv', storyCsv], ['export-comma-overdraft.csv', rich], ['export-currency-column.csv', fx]]) {
@@ -165,7 +165,13 @@ test('DP-12: без согласия «Учитывать выписки» пр�
         assert.ok(g.offers.every((o) => o.group === g.id && o.bankGap === true && o.basis === 'bank'));
         assert.ok(!M.monthView(s, '2026-10', after).cards.some((c) => c.id === g.id));
       }
-      if (name === 'export-comma-overdraft.csv') assert.equal(extra.length, 2, 'оба лимита — в группах «по данным банка»');
+      if (name === 'export-currency-column.csv') assert.deepEqual(extra.map((g) => g.id), ['bank_gap:2026-11-01'], 'лимит к 1 ноября — в группе «по данным банка»');
+      // нехватка календаря с выпиской есть, но другая: лимит стоит у неё, сумма и стоимость — по данным банка
+      if (name === 'export-comma-overdraft.csv') {
+        const lim = Object.values(after.byId).filter((o) => o.type === 'limit' && o.status === 'new');
+        assert.equal(lim.length, 2, 'оба лимита на месте');
+        for (const o of lim) assert.ok(after.needs.some((n) => n.id === o.group) && o.bankOnly === true && o.basis === 'bank', `${o.id}: у нехватки календаря, по данным банка`);
+      }
     }
   }
   // с согласием выписка, с которой денег хватает, убирает лимит; больше, чем без выписки, лимит не становится
@@ -236,7 +242,7 @@ test('Правка категории: «для всех» — по контра
   assert.equal(M.ruleAllowed(op), true);
 });
 
-test('P-9: правки категорий по выписке удаляются вместе с ней, правки по данным банка остаются; хранение — с источником', () => {
+test('Удаление выписки: правки категорий по выписке удаляются вместе с ней, правки по данным банка остаются; хранение — с источником', () => {
   let s = M.addStatement(demo(), story);
   const acc = s.accounts[0];
   const stOp = M.spendOps(s).find((o) => o.accountId === acc.id && o.counterparty);
@@ -301,12 +307,12 @@ test('«Мои выписки»: «сегодня» — дата устройс�
   assert.equal(fc2.estimated, true);
   assert.ok(fc2.days.some((d) => d.events.some((e) => e.payout === true)), 'регулярные поступления выписки — выплаты');
   assert.ok(M.statementHistory(pdf), 'история выписки длиннее 4 недель');
-  // вне года производственного календаря — праздники ст. 112 ТК РФ без переносов (T-10)
+  // вне года производственного календаря — праздники ст. 112 ТК РФ без переносов
   assert.equal(M.isOffDay('2027-01-04', sctx.cal), true, '4 января 2027 — новогодние каникулы');
   assert.equal(M.inCalendar('2027-01', sctx.cal), false);
 });
 
-test('Стык 2026 и 2027 годов: праздники ст. 112 ТК РФ без переносов, выплата с праздников — накануне (T-10)', () => {
+test('Стык 2026 и 2027 годов: праздники ст. 112 ТК РФ без переносов, выплата с праздников — накануне', () => {
   const cal = M.makeCalendar(calJson);
   // январь 2027: 1–8 — праздники, 9–10 — выходные, 11-е — первый рабочий день
   const jan = M.monthDays('2027-01').slice(0, 12).map((d) => M.isOffDay(d, cal));
@@ -329,7 +335,7 @@ test('Стык 2026 и 2027 годов: праздники ст. 112 ТК РФ �
   assert.deepEqual([info.off, info.holiday], [true, true]);
 });
 
-test('Подпись дня: выплата и платёж от 50 000 ₽ или больше поступления в один день — «платёж», иначе «доход» (U-19)', () => {
+test('Подпись дня: выплата и платёж от 50 000 ₽ или больше поступления в один день — «платёж», иначе «доход»', () => {
   // клиент с запасом: 10 декабря зарплата 64 598 ₽ и оплата обучения 120 000 ₽, остаток в плюсе
   const reserve = M.initialState({ ...ctx, balance: 120000 });
   const fc = M.forecast(reserve);
@@ -389,7 +395,7 @@ test('auditEvents: коды, числа, даты и флаги проходят
   assert.equal(M.auditEvents(bad).length, 5);
 });
 
-test('P-6: журнал при выписке — коды сеанса r1, r2…, корзины сумм и размера файла, без дат и значений из данных выписки', () => {
+test('Журнал при выписке: коды сеанса r1, r2…, корзины сумм и размера файла, без дат и значений из данных выписки', () => {
   const s = M.addStatement(demo(), story);
   assert.ok(s.stRec.length >= 2, 'в примере есть регулярные операции выписки');
   // всё, что вычислено из данных выписки: идентификаторы, маска, описания, контрагенты, суммы
@@ -443,7 +449,7 @@ test('P-6: журнал при выписке — коды сеанса r1, r2�
   assert.deepEqual(rp, { id: 'r1', source: 'statement', category: null, kind: 'subscription' });
 });
 
-test('P-6: ни одно значение журнала при выписке не совпадает с данными выписки и с хешами от них', () => {
+test('Журнал при выписке: ни одно значение не совпадает с данными выписки и с хешами от них', () => {
   const s = M.addStatement(demo(), story);
   // хеши, из которых модуль разбора строит идентификаторы, — и от полей выписки, и части самих идентификаторов
   const secret = new Set();
@@ -506,4 +512,144 @@ test('Регулярная операция выписки: даты повто�
   assert.deepEqual(M.recurringDates(r, '2026-10-31', '2027-01-31'), ['2026-11-30', '2026-12-31', '2027-01-31']);
   const w = { period: 'week', lastDate: '2026-10-05' };
   assert.deepEqual(M.recurringDates(w, '2026-10-10', '2026-10-27'), ['2026-10-12', '2026-10-19', '2026-10-26']);
+});
+
+test('Лимит по данным банка в календаре с выпиской: закрывает только часть минуса — так и сказано, «не уйдёт в минус» не обещаем (DP-12, 25.4)', () => {
+  const s = M.addStatement(demo(), storyCsv);
+  const o = M.offers(s);
+  const lim = Object.values(o.byId).filter((x) => x.type === 'limit' && x.status === 'new');
+  assert.ok(lim.length >= 1, 'лимит к нехватке календаря есть');
+  const sigBefore = Object.values(M.offers(demo()).byId).filter((x) => x.type === 'limit').map((x) => [x.limit, x.payday, x.cost].join('|'));
+  for (const l of lim) {
+    const n = o.needs.find((x) => x.id === l.group);
+    assert.ok(n, `${l.id}: у нехватки календаря`);
+    assert.equal(l.bankOnly, true);
+    assert.equal(l.basis, 'bank');
+    assert.equal(l.partialWhy, 'bank');
+    assert.equal(l.deficit, n.deficit, 'нехватка — по календарю с выпиской');
+    assert.equal(l.groupDate, n.date, 'дата в заголовке листа — дата нехватки календаря');
+    assert.ok(l.partial && l.minAfter < 0, `${l.id}: после лимита минус остаётся (${l.minAfter})`);
+    assert.ok(sigBefore.includes([l.limit, l.payday, l.cost].join('|')), `${l.id}: сумма, срок и цена — как без выписки`);
+  }
+  const first = lim.find((l) => l.group === 'gap:2026-10-31');
+  assert.deepEqual([first.limit, first.deficit, Math.round(first.minAfter)], [13000, 23698, -10698]);
+});
+
+test('Своя выписка на устройстве: пример выписки не считается; после удаления последней своей выписки — false', () => {
+  const s = M.addStatement(demo(), storyCsv);
+  assert.equal(M.hasOwnStatements(s), true);
+  assert.equal(M.hasOwnStatements({ ...s, accounts: s.accounts.map((a) => ({ ...a, sample: true })) }), false, 'пример — не выписка клиента');
+  const after = M.removeStatement(s, s.accounts[0].id);
+  assert.equal(M.hasOwnStatements(after), false);
+  assert.equal(M.hasOwnStatements(demo()), false);
+});
+
+test('Крупный платёж, своих денег не хватает: рядом с рассрочкой — бесплатная оплата в два срока; копилка меньше 10 % суммы — не вариант', () => {
+  const s = demo();
+  const o = M.offers(s);
+  const g = o.groups.find((x) => x.id === 'big_payment:2026-12-10');
+  const n = o.needs.find((x) => x.id === g.id);
+  assert.ok(n.deficit > 0 && !n.ownLow, 'в дни платежа остаток уходит в минус');
+  const bm = g.offers.find((x) => x.type === 'bill_move');
+  assert.ok(bm && bm.kind === 'advice' && bm.status === 'new', 'бесплатный совет');
+  assert.deepEqual([bm.now, bm.rest, bm.from, bm.to, bm.partial], [56000, 64000, '2026-12-10', '2026-12-17', false]);
+  assert.ok(bm.minAfter >= 0, 'в два срока минуса нет');
+  const sv = g.offers.find((x) => x.type === 'savings');
+  assert.ok(sv && sv.saved < sv.amount * M.RULES.saveUseful && sv.useful === false, 'копилка к 10 декабря собирает меньше 10 % — строка без кнопки');
+  assert.ok(g.offers.some((x) => x.type === 'installment'), 'рассрочка — рядом с бесплатной альтернативой');
+  assert.equal(n.freeAlt, true);
+  // «Учесть в прогнозе»: первая часть в срок, вторая — в день выплаты; между ними остаток не ниже нуля
+  const fc = M.forecast(M.acceptOffer(s, bm));
+  const day = (d) => fc.days.find((x) => x.date === d);
+  assert.ok(day('2026-12-10').events.some((e) => e.part === 1 && e.amount === -56000));
+  assert.ok(day('2026-12-17').events.some((e) => e.part === 2 && e.amount === -64000 && e.movedFrom === '2026-12-10'));
+  assert.ok(fc.days.filter((d) => d.date >= '2026-12-10' && d.date <= '2026-12-17').every((d) => d.balance >= 0));
+});
+
+test('Крупный платёж, своих денег хватает: на главном — статус без вариантов, кредитный слот не занят; копилка и рассрочка — в «Предложениях»', () => {
+  const s = { ...demo(), settings: { balance: 120000 } };
+  const o = M.offers(s);
+  const n = o.needs.find((x) => x.trigger === 'big_payment');
+  assert.equal(n.deficit, 0);
+  assert.deepEqual(n.ownLow, { date: '2026-12-16', balance: 32526 });
+  const card = M.monthView(s, '2026-12', o).cards.find((c) => c.id === n.id);
+  assert.ok(card && !card.slot && card.variants.length === 0, 'на главном вариантов нет');
+  const g = o.groups.find((x) => x.id === n.id);
+  assert.ok(g.offers.some((x) => x.type === 'savings') && g.offers.some((x) => x.type === 'installment'));
+});
+
+test('«Мои выписки», выписка за 30 дней: вместо «не хватит…, а следующей выплаты нет» — «выписок мало»; нехватки нет ни в сетке, ни в «Что можно сделать»; разовый перевод человеку не растягивается на каждый день', async () => {
+  const lines = ['"Дата и время","Описание","Сумма","Валюта","Остаток"'];
+  let bal = 30000;
+  const add = (d, text, a) => { bal = Math.round((bal + a) * 100) / 100; lines.push(`"${d}T12:00:00","${text}","${a.toFixed(2)}","RUB","${bal.toFixed(2)}"`); };
+  for (let i = 0; i < 30; i++) {
+    const d = new Date(Date.UTC(2026, 8, 26 + i)).toISOString().slice(0, 10);
+    if (d === '2026-10-05') add(d, 'Поступление заработной платы, ООО «Вектор Плюс»', 60000);
+    if (d === '2026-10-20') add(d, 'Аванс по заработной плате, ООО «Вектор Плюс»', 40000);
+    if (d === '2026-10-07') add(d, 'Перевод физлицу по номеру телефона', -30000);
+    add(d, 'Оплата. Продукты «Северный двор»', -(500 + ((i * 677) % 2001)));
+  }
+  const res = await importStatement({ bytes: new TextEncoder().encode(lines.join('\n')), name: 'month.csv' }, { today: '2026-10-26' });
+  assert.ok(res.ok, res.error && res.error.code);
+  const s = M.addStatement(M.initialState(M.buildStatementsContext(calJson, '2026-10-26')), res);
+  const fc = M.forecast(s);
+  assert.equal(M.verdict(fc).key, 'short_nopay', 'по одной выплате регулярное поступление не найти');
+  const v = M.verdictFor(s, fc);
+  assert.equal(v.key, 'thin');
+  assert.deepEqual(v.thin, { days: 30, short: true, noIncome: true });
+  // такой прогноз не показываем нигде: thin — в самом прогнозе, потребностей «не хватит» нет, у будущих дней нет
+  // остатка и подписи «не хватит»; остаток на сегодня — как есть
+  assert.deepEqual(fc.thin, v.thin);
+  assert.deepEqual(M.offers(s, fc).needs, []);
+  const neg = fc.days.find((d) => d.balance < 0);
+  assert.ok(neg, 'прогноз без выплат уходит в минус');
+  const di = M.dayInfo(s, neg.date, fc, []);
+  assert.equal(di.balance, null);
+  assert.notEqual(di.char.key, 'short');
+  assert.equal(M.dayInfo(s, s.ctx.asOf, fc, []).balance, fc.opening);
+  // разовый перевод 30 000 ₽ в средний день не входит: траты — только покупки
+  const acc = s.accounts[0];
+  const buys = s.stOps.filter((x) => x.amount < 0 && x.type !== 'transfer').reduce((a, x) => a - x.amount, 0);
+  assert.equal(Math.round(M.accountDaily(s, acc)), Math.round(buys / 30));
+  // в демо и при длинной истории вывод прежний
+  assert.equal(M.verdictFor(demo(), M.forecast(demo())).key, M.verdict(M.forecast(demo())).key);
+  assert.equal(M.forecast(demo()).thin, undefined, 'в демо прогноз показывается целиком');
+  const long = M.addStatement(M.initialState(M.buildStatementsContext(calJson, '2026-10-11')), story);
+  assert.equal(M.statementsThin(long), null, 'выписка за 3 месяца с зарплатой — прогноз как есть');
+  assert.equal(M.forecast(long).thin, undefined);
+});
+
+test('Правило «для всех» у подписи «ИП»: по подписи и MCC — кафе у одного предпринимателя не делает кафе аптеку у другого; без MCC — одна операция', () => {
+  const acc = { id: 'acc-ip', mask: '••1111', periodFrom: '2026-10-01', periodTo: '2026-10-10', closing: 1000 };
+  const op = (id, mcc, day) => ({ id, accountId: acc.id, date: `2026-10-0${day}`, amount: -700, counterparty: 'ИП', mcc, type: 'purchase' });
+  const s = { ...demo(), accounts: [acc], stOps: [op('ip1', 5814, 2), op('ip2', 5411, 3), op('ip3', 7230, 4), op('ip4', 5912, 5), op('ip5', null, 6)] };
+  const ips = () => M.spendOps(s).filter((x) => x.accountId === acc.id);
+  const before = Object.fromEntries(ips().map((x) => [x.id, M.categoryInfo(x, []).id]));
+  assert.deepEqual(before, { ip1: 'cafe', ip2: 'groceries', ip3: 'health', ip4: 'health', ip5: 'other' });
+  const [ip1, , , , ip5] = ips();
+  assert.equal(M.ruleAllowed(ip1), true);
+  assert.equal(M.ruleScope(s, ip1), 1, 'правка затронет одну операцию: другие ИП — с другим MCC');
+  const r = M.withCategoryRule(s, ip1, 'groceries', 'all');
+  assert.deepEqual(r.rules.at(-1).match, { counterparty: 'ИП', mcc: 5814 });
+  const after = Object.fromEntries(M.spendOps(r).filter((x) => x.accountId === acc.id).map((x) => [x.id, M.categoryInfo(x, r.rules).id]));
+  assert.deepEqual(after, { ...before, ip1: 'groceries' });
+  // правило для «ИП» с другим MCC не заменяет первое
+  const r2 = M.withCategoryRule(r, ips()[1], 'home', 'all');
+  assert.equal(r2.rules.filter((x) => x.match.counterparty === 'ИП').length, 2);
+  // без MCC и у других общих подписей
+  assert.equal(M.ruleAllowed(ip5), false, 'без MCC — только правка одной операции');
+  assert.equal(M.ruleAllowed({ counterparty: 'Самозанятый', mcc: 7230, amount: -1 }), true);
+  assert.equal(M.ruleAllowed({ counterparty: 'ИП Цветы', amount: -1 }), false);
+  assert.equal(M.ruleAllowed({ counterparty: 'Кофейня «Утро»', amount: -1 }), true, 'у обычного магазина — по названию, как раньше');
+});
+
+test('«Что банк узнаёт» от выписок не зависит: до и после импорта, после подтверждения платежа из выписки и с согласием «Учитывать выписки»', () => {
+  const s0 = demo();
+  const sig0 = M.scoringSignals(s0);
+  const s1 = M.addStatement(s0, storyCsv);
+  assert.deepEqual(M.scoringSignals(s1), sig0, 'после импорта');
+  const s2 = M.setRecurringStatus(s1, 'statement', s1.stRec[0].id, 'confirmed');
+  assert.equal(s2.stRec.find((r) => r.id === s1.stRec[0].id).status, 'confirmed');
+  assert.deepEqual(M.scoringSignals(s2), sig0, 'после подтверждения регулярного платежа из выписки');
+  assert.deepEqual(M.scoringSignals({ ...s2, statementOffers: true }), sig0, 'с согласием «Учитывать выписки в предложениях банка»');
 });

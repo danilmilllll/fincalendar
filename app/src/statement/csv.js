@@ -197,7 +197,8 @@ export function csvToRows(table, opts) {
     const row = {
       page: 1, y: i, date: d ? d.iso : null, time: (d && d.time) || parseTimeCell(one('time')) || null,
       postDate: one('postDate') && parseDateCell(one('postDate')) ? parseDateCell(one('postDate')).iso : null,
-      description: cleanText((cells.description || []).join(' ')), extCategory: cleanText((cells.category || []).join(' ')),
+      description: cleanText((cells.description || []).join(' ')), message: cleanText((cells.message || []).join(' ')),
+      extCategory: cleanText((cells.category || []).join(' ')),
       card: one('card'), mcc: /^\d{1,4}$/.test(one('mcc')) ? Number(one('mcc')) : null, status: one('status'), currency: one('currency') || null,
       amount: one('amount') ? parseAmount(one('amount')) : null, income: one('income') ? parseAmount(one('income')) : null,
       expense: one('expense') ? parseAmount(one('expense')) : null, balance: one('balance') ? parseAmount(one('balance')) : null,

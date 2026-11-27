@@ -1,23 +1,30 @@
 #!/usr/bin/env node
-// npm run ci:local — шаги непрерывной проверки на этом компьютере: задания web, browser и contract из
+// npm run ci:local — шаги непрерывной проверки на этом компьютере: задания web, browser, contract и eol из
 // .github/workflows/ci.yml и проверки android.yml, которым не нужны JDK и Android SDK.
 //
 //   npm run ci:local                       все шаги (около 5 минут: дольше всего сценарии интерфейса в Chrome)
-//   npm run ci:local -- --quick            без Chrome: синтаксис, тесты, сборка, офлайн, разбор выписок, контракт, Android
+//   npm run ci:local -- --quick            без Chrome: синтаксис, тесты, сборка, офлайн, разбор выписок, контракт,
+//                                          переводы строк, Android
 //   npm run ci:local -- --log <файл.md>    журнал прогона: дата, система, версии, команды и итог каждого шага
-//   npm run ci:local -- --strict           код 2, если какой-то шаг пропущен
+//   npm run ci:local -- --strict           код 2, если какой-то шаг пропущен или дал предупреждение
 //
-// Команды те же, что в CI. Шаг без нужного инструмента (Python, Playwright с Google Chrome, валидатор OpenAPI)
-// помечается «пропущен» с причиной и подсказкой и пройденным не считается. Сборка сверяется без записи
-// (node app/build.mjs --check), поэтому рабочая копия не меняется; скриншоты — во временной папке системы.
-// Чего здесь нет: матрицы Node 18–24 на Linux и Windows, сборки APK в Gradle и проверки клона на Windows
-// по .gitattributes — это делают конвейеры на GitHub.
-// Код возврата: 0 — ошибок нет; 1 — есть ошибка; 2 — с --strict, если шаг пропущен.
+// Журнал для отчёта снимается командой npm run ci:local -- --strict --log <файл.md> на машине со всеми инструментами:
+// Python 3, Playwright для Python с Google Chrome, пакеты валидатора контракта
+// (python -m pip install "openapi-spec-validator==0.9.0" "PyYAML==6.0.4" — те же версии, что в ci.yml).
+//
+// Команды те же, что в CI. Шаг без нужного инструмента (Python, Playwright с Google Chrome, валидатор OpenAPI, git)
+// помечается «пропущен» с причиной и подсказкой и пройденным не считается; такой прогон — неполный. Сборка сверяется
+// без записи (node app/build.mjs --check), переводы строк — чтением индекса git (git ls-files --eol), поэтому
+// рабочая копия и индекс не меняются; скриншоты — во временной папке системы.
+// Чего здесь нет: матрицы Node 18–24 на Linux и Windows, сборки APK в Gradle и клона на Windows с настройками Git
+// по умолчанию — это делают конвейеры на GitHub.
+// Код возврата: 0 — ошибок нет; 1 — есть ошибка; 2 — с --strict, если шаг пропущен или дал предупреждение.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { release, tmpdir, type } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findPython, PYTHON_HINT, pythonMissing } from './python.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -29,6 +36,7 @@ if (logIndex >= 0 && !logFile) {
   process.exit(1);
 }
 const quick = opt('--quick');
+const strict = opt('--strict');
 const tmp = mkdtempSync(join(tmpdir(), 'fincal-ci-'));
 const seconds = (ms) => `${(ms / 1000).toFixed(1).replace('.', ',')} с`;
 const rel = (p) => relative(ROOT, p).split('\\').join('/');
@@ -38,21 +46,13 @@ function run(cmd, cmdArgs, { env = {}, quiet = false } = {}) {
   return { code: r.error ? 127 : r.status ?? 1, out: (r.stdout || '') + (r.stderr || '') };
 }
 
-// Python: переменная PYTHON или python3 / python / py -3 — первый, который отвечает
-function findPython() {
-  const candidates = process.env.PYTHON ? [[process.env.PYTHON]]
-    : process.platform === 'win32' ? [['python'], ['py', '-3'], ['python3']] : [['python3'], ['python']];
-  for (const [cmd, ...pre] of candidates) {
-    const r = run(cmd, [...pre, '--version'], { quiet: true });
-    if (r.code === 0 && /Python 3\./.test(r.out)) return { cmd, pre, version: r.out.trim() };
-  }
-  return null;
-}
+// Python: переменная PYTHON или первый из py -3 / python / python3, который отвечает «Python 3.» (tools/ci/python.mjs)
 const py = findPython();
 const pyRun = (script) => (py ? [py.cmd, [...py.pre, '-X', 'utf8', ...script]] : null);
 const pyCheck = (code) => py && run(py.cmd, [...py.pre, '-X', 'utf8', '-c', code], { quiet: true }).code === 0;
 
 const PLAYWRIGHT_HINT = 'python -m pip install playwright==1.64.1 и установленный Google Chrome';
+const VALIDATOR_HINT = 'python -m pip install "openapi-spec-validator==0.9.0" "PyYAML==6.0.4"';
 let chromeState = null;
 function chromeReady() {
   if (chromeState) return chromeState;
@@ -61,8 +61,10 @@ function chromeReady() {
   const ok = pyCheck("from playwright.sync_api import sync_playwright\nwith sync_playwright() as p:\n    p.chromium.launch(channel='chrome').close()");
   return (chromeState = ok ? 'ok' : `Playwright не запускает Google Chrome (${PLAYWRIGHT_HINT})`);
 }
-const needPython = () => (py ? null : 'нет Python 3 (переменная PYTHON или python3 / python в PATH)');
+const needPython = () => (py ? null : `${pythonMissing()}; ${PYTHON_HINT}`);
 const needChrome = () => (quick ? 'режим --quick' : chromeReady() === 'ok' ? null : chromeReady());
+const needGit = () => (!existsSync(join(ROOT, '.git')) ? 'папка не репозиторий git (архив без истории)'
+  : run('git', ['--version'], { quiet: true }).code === 0 ? null : 'нет git в PATH');
 
 function walk(dir, test, out = []) {
   if (!existsSync(dir)) return out;
@@ -109,12 +111,16 @@ const steps = [
   },
   {
     job: 'contract', name: 'Контракт API: OpenAPI 3.0, примеры и демо-данные', cmdline: 'python -X utf8 tools/ci/check_contract.py',
-    skip: () => needPython() || (pyCheck('import yaml, openapi_spec_validator') ? null : 'нет пакетов openapi-spec-validator и PyYAML (python -m pip install "openapi-spec-validator==0.9.0" "PyYAML>=6,<7")'),
+    skip: () => needPython() || (pyCheck('import yaml, openapi_spec_validator') ? null : `нет пакетов openapi-spec-validator и PyYAML (${VALIDATOR_HINT})`),
     get cmd() { return pyRun(['tools/ci/check_contract.py']); },
   },
   {
     job: 'contract', name: 'Справочник MCC в демо-данных', cmdline: 'python -X utf8 tools/data/enrich_mcc.py --check', skip: needPython,
     get cmd() { return pyRun(['tools/data/enrich_mcc.py', '--check']); },
+  },
+  {
+    job: 'eol', name: 'Переводы строк: текст хранится в репозитории по .gitattributes (git ls-files --eol, только чтение)', cmdline: 'node tools/ci/eol.mjs', skip: needGit,
+    cmd: [process.execPath, ['tools/ci/eol.mjs']],
   },
   {
     job: 'android', name: 'Android: статическая проверка оболочки и контракта с веб-частью', cmdline: 'python -X utf8 tools/android/check_shell.py --strict', skip: needPython,
@@ -149,12 +155,14 @@ function commitOf() {
 
 const started = new Date();
 const stamp = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' }).format(started);
+const mode = [quick ? 'без Chrome (--quick)' : 'все шаги', strict ? 'строгий (--strict)' : null].filter(Boolean).join(', ');
 const env = {
   'Дата': stamp,
   'Система': `${type()} ${release()} (${process.platform}, ${process.arch})`,
   'Node.js': process.version,
   'Python': py ? py.version.replace('Python ', '') : 'нет',
   'Коммит': commitOf(),
+  'Режим': mode,
 };
 console.log(`ci:local — ${Object.entries(env).map(([k, v]) => `${k}: ${v}`).join('; ')}`);
 
@@ -181,11 +189,16 @@ steps.forEach((s, i) => {
 });
 
 const count = (st) => results.filter((r) => r.status === st).length;
-const failed = count('failed'), skipped = count('skipped'), warnings = count('warning');
+const total = results.length;
+const passed = count('ok'), failed = count('failed'), skipped = count('skipped'), warnings = count('warning');
 const LABEL = { ok: 'ok', failed: 'ошибка', skipped: 'пропущен', warning: 'предупреждение' };
-const verdict = failed ? `ошибок ${failed}` : skipped ? 'ошибок нет, но часть шагов пропущена' : 'ошибок нет';
+// Итог: «пройдено N из N» — только когда каждый шаг выполнен и прошёл; пропущенный шаг не проверен, и итог так и говорит
+const verdict = failed ? `ошибок ${failed}`
+  : skipped ? `прогон неполный: ${skipped} из ${total} шагов пропущено, их результат неизвестен — для журнала в отчёт нужен прогон всех шагов (--strict)`
+    : warnings ? `ошибок нет, предупреждений ${warnings}` : 'все шаги пройдены';
 const totalMs = Date.now() - started.getTime();
-console.log(`\nИтог ci:local: шагов ${results.length}, пройдено ${count('ok')}, ошибок ${failed}, предупреждений ${warnings}, пропущено ${skipped} — ${verdict} (${seconds(totalMs)})`);
+const tally = `пройдено ${passed} из ${total}, ошибок ${failed}, предупреждений ${warnings}, пропущено ${skipped}`;
+console.log(`\nИтог ci:local: ${tally} — ${verdict} (${seconds(totalMs)})`);
 for (const r of results) console.log(`  ${LABEL[r.status].padEnd(14)} ${r.name}${r.reason ? ` — ${r.reason}` : ''}`);
 
 if (logFile) {
@@ -202,7 +215,7 @@ if (logFile) {
     '| --- | --- | --- | --- | --- | --- |',
     ...results.map((r, i) => `| ${i + 1} | ${r.job} | ${r.name} | \`${r.cmdline}\` | ${LABEL[r.status]}${r.reason ? `: ${r.reason}` : ''}${r.status === 'failed' ? ` (код ${r.code})` : ''} | ${r.status === 'skipped' ? '—' : seconds(r.ms)} |`),
     '',
-    `Итог: шагов ${results.length}, пройдено ${count('ok')}, ошибок ${failed}, предупреждений ${warnings}, пропущено ${skipped} — ${verdict}. Общее время — ${seconds(totalMs)}.`,
+    `Итог: ${tally} — ${verdict}. Общее время — ${seconds(totalMs)}.`,
     '',
     'Не проверяется локально: матрица Node 18, 20, 22 и 24 на Linux и Windows, сборка APK в Gradle, клон на Windows с настройками Git по умолчанию — это делают конвейеры на GitHub.',
     '',
@@ -211,4 +224,4 @@ if (logFile) {
   console.log(`Журнал: ${resolve(logFile)}`);
 }
 
-process.exit(failed ? 1 : opt('--strict') && skipped ? 2 : 0);
+process.exit(failed ? 1 : strict && (skipped || warnings) ? 2 : 0);

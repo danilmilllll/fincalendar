@@ -7,7 +7,9 @@ import { fromKop, toKop, dayDiff, foldText } from './text.js';
 /**
  * Сверка итогов. items — [{ kop, balanceKop, gapBefore? }] в хронологическом порядке; meta — из extractMeta.
  * gapBefore — перед строкой пропущены операции (другая валюта, дата позже сегодняшней): цепочка начинается заново.
- * opts.trailingGap — пропущены операции после последней строки: исходящий остаток выписки не сверяем.
+ * opts.trailingGap — после последней строки пропущены операции в другой валюте: исходящий остаток не сверяем и не выводим.
+ * opts.futureTail — после последней строки только строки с датой позже сегодняшней (и нулевые): напечатанный исходящий
+ * остаток (на конец периода) не сверяем, а остаток на сегодня выводим по последней принятой строке.
  * → { incomeTotal, expenseTotal, declaredIncomeTotal?, declaredExpenseTotal?, totalsMatch, balanceChain, chainChecks, chainBreaks,
  *     derivedOpeningKop?, derivedClosingKop? } — входящий и исходящий остатки по колонке остатка, если цепочка сошлась.
  */
@@ -36,6 +38,7 @@ export function reconcile(items, meta, opts) {
   let prevBal = meta.openingKop != null ? meta.openingKop : null;
   let since = 0;
   const trailingGap = !!(opts && opts.trailingGap);
+  const futureTail = !!(opts && opts.futureTail);
   for (const it of items) {
     if (it.gapBefore) { prevBal = null; since = 0; }
     since += it.kop;
@@ -48,7 +51,7 @@ export function reconcile(items, meta, opts) {
       since = 0;
     }
   }
-  if (meta.closingKop != null && prevBal != null && !trailingGap) {
+  if (meta.closingKop != null && prevBal != null && !trailingGap && !futureTail) {
     checks++;
     if (Math.abs(prevBal + since - meta.closingKop) > 1) breaks++;
   }

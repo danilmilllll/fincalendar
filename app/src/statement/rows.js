@@ -45,6 +45,7 @@ function rowFromRecords(recs, groupDate) {
     time: null,
     postDate: null,
     description: '',
+    message: '',
     extCategory: '',
     card: '',
     mcc: null,
@@ -59,6 +60,7 @@ function rowFromRecords(recs, groupDate) {
     lines: recs.length,
   };
   const desc = [];
+  const msg = [];
   const cat = [];
   for (const r of recs) {
     const a = r.a;
@@ -66,6 +68,7 @@ function rowFromRecords(recs, groupDate) {
     if (!row.postDate && a.dates.postDate) row.postDate = a.dates.postDate.iso;
     if (r !== anchor && r.date && !row.postDate) row.postDate = r.date.iso;
     if (a.texts.description) desc.push(...a.texts.description);
+    if (a.texts.message) msg.push(...a.texts.message);
     if (a.texts.category) cat.push(...a.texts.category);
     if (a.texts.card && !row.card) row.card = a.texts.card.join(' ');
     if (a.texts.status && !row.status) row.status = a.texts.status.join(' ');
@@ -80,6 +83,7 @@ function rowFromRecords(recs, groupDate) {
     }
   }
   row.description = cleanText(desc.join(' '));
+  row.message = cleanText(msg.join(' '));
   row.extCategory = cleanText(cat.join(' '));
   return row;
 }
@@ -235,8 +239,13 @@ export function parseTable(lines) {
       const furniture = b.recs.some((r) => PAGE_NO_RE.test(r.line.text) || (r.line.ph && (r.line.y > 0.95 * r.line.ph || r.line.y < 0.04 * r.line.ph)));
       if (!furniture && last && !(pageTop && rowsOnPage === 0) && !b.recs.some((r) => r.afterBarrier)) {
         const t = cleanText(b.recs.map((r) => r.descText).join(' '));
-        const othersOnly = b.recs.every((r) => !Object.keys(r.a.texts).some((k) => k !== 'description' && k !== 'category'));
-        if (t && othersOnly && b.recs[0].line.page === last.page && b.recs[0].line.y - last.y < 4 * pitch + gapLimit) { last.description = cleanText(`${last.description} ${t}`); continue; }
+        const m = cleanText(b.recs.map((r) => (r.a.texts.message || []).join(' ')).join(' '));
+        const othersOnly = b.recs.every((r) => !Object.keys(r.a.texts).some((k) => k !== 'description' && k !== 'category' && k !== 'message'));
+        if ((t || m) && othersOnly && b.recs[0].line.page === last.page && b.recs[0].line.y - last.y < 4 * pitch + gapLimit) {
+          if (t) last.description = cleanText(`${last.description} ${t}`);
+          if (m) last.message = cleanText(`${last.message || ''} ${m}`); // продолжение сообщения отправителя (колонка «Комментарий»)
+          continue;
+        }
       }
       // колонтитулы и подписи внутри таблицы: в операции не попадают, но проходят подсчёт удалённого как шапка
       for (const r of b.recs) trailingLines.push(r.line);

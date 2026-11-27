@@ -9,6 +9,8 @@
 import { daysInMonth, pad2, fromKop, hashLetters, foldText, dayDiff } from './text.js';
 
 const SKIP_KINDS = new Set(['cashback', 'interest', 'refund', 'cash', 'own']);
+// магазин по названию, когда MCC в выписке нет («Книжный «Абзац»», «Канцтовары «Скрепка»»): покупка, а не счёт
+const SHOP_NAME_RE = /(?:^|[^а-яё])(?:книжн|канцеляр|канцтовар|магазин|супермаркет|гипермаркет|маркетплейс|бутик|лавк)/i;
 
 function median(values) {
   const s = [...values].sort((a, b) => a - b);
@@ -68,9 +70,9 @@ function kindOf(op, info, salaryNames) {
     return 'income';
   }
   if (op.category === 'subscriptions') return 'subscription';
-  // покупка с MCC розницы (5000–5999: книжный, канцтовары) — обычная покупка, а не счёт, даже в категории «Образование»:
-  // два похода в книжный за месяц с небольшим — не расписание
-  const retail = Number.isInteger(op.mcc) && op.mcc >= 5000 && op.mcc <= 5999;
+  // покупка с MCC розницы (5000–5999: книжный, канцтовары) или в магазине по названию (MCC нет) — обычная покупка,
+  // а не счёт, даже в категории «Образование»: два похода в книжный за месяц с небольшим — не расписание
+  const retail = (Number.isInteger(op.mcc) && op.mcc >= 5000 && op.mcc <= 5999) || SHOP_NAME_RE.test(op.counterparty || '');
   if (op.type === 'payment' || ((op.category === 'utilities' || op.category === 'education') && !retail)) return 'bill';
   return 'payment';
 }

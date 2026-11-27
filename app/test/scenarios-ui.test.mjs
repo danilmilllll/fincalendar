@@ -1,7 +1,7 @@
 // Тесты встраивания сценариев «что будет, если…» в интерфейс: тексты app/copy.md, раздел 24, без стоп-слов,
 // дословные строки защиты данных, решения клиента в прогнозе (перевод, покупка, план «Копить к дате»).
 // Расчёт сценариев проверяет app/test/scenarios.test.mjs; экраны — qa/tools/app_flows.py, поток scenarios.
-// npm test (node --test app/test/). Node 18+, без зависимостей.
+// npm test (tools/ci/run-tests.mjs) или node --test app/test/scenarios-ui.test.mjs. Node 18+, без зависимостей.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -97,7 +97,7 @@ test('тексты для клиента (data-protection.md, раздел 9: 9.
   assert.equal(norm(COPY['mydata.delete.all.confirm_text']), 'Удалим выписки, ваши правки и планы, согласия и настройки. Данные банка останутся в банке.');
 });
 
-test('P-10: каждое событие таблицы журнала (data-protection.md, §3) пишет интерфейс или модуль сценариев', () => {
+test('Журнал: каждое событие таблицы журнала (data-protection.md, §3) пишет интерфейс или модуль сценариев', () => {
   const dp = readText('../../docs/analytics/data-protection.md');
   const i = dp.indexOf('**Журнал событий для метрик**');
   const j = dp.indexOf('\n## 4.', i);
@@ -115,7 +115,7 @@ test('P-10: каждое событие таблицы журнала (data-prot
 test('ТС-20 в интерфейсе: срок получения денег по лимиту — creditWaitHours по итоговому лимиту; у 13 000 ₽ строки нет', () => {
   assert.match(appSrc, /const waitHours = \(limit\) => creditWaitHours\(limit\);/);
   // строка лимита на главном, в «Предложениях» и в листе — со сроком по сумме самого лимита
-  assert.match(fnSource('variantRow'), /creditLegalRow\(\{ hours: waitHours\(v\.limit\) \}\)/);
+  assert.match(fnSource('variantRow'), /creditLegalRow\(\{ hours: waitHours\(v\.limit\)[ ,]/);
   assert.match(fnSource('itemHtml'), /hours: waitHours\(o\.limit\)/);
   assert.match(fnSource('offerSheetHtml'), /hours: waitHours\(o\.limit\)/);
   // строка срока — только при hours > 0: creditWaitHours(13 000) = 0

@@ -9,7 +9,7 @@ import { foldText, cleanText, parseAmount, parseDateCell, parseTimeCell } from '
 
 export const AMOUNT_ROLES = Object.freeze(['amount', 'income', 'expense', 'balance', 'amountOp', 'fee']);
 export const DATE_ROLES = Object.freeze(['date', 'postDate', 'time']);
-export const TEXT_ROLES = Object.freeze(['description', 'category', 'card', 'currency', 'status', 'docNo', 'mcc', 'num']);
+export const TEXT_ROLES = Object.freeze(['description', 'message', 'category', 'card', 'currency', 'status', 'docNo', 'mcc', 'num']);
 
 const isAmountRole = (r) => AMOUNT_ROLES.includes(r);
 const isDateRole = (r) => DATE_ROLES.includes(r);
@@ -40,7 +40,7 @@ export function headerRole(text) {
   if (/^(валюта|currency|вал\.?)( операции| счета)?$/.test(t)) return 'currency';
   if (/статус|status|состояние/.test(t)) return 'status';
   if (/номер карты|^карта$|^card|карта\/счет|^по карте$/.test(t)) return 'card';
-  if (/описани|назначени|наименовани|содержани|детал|операци|контрагент|получател|плательщик|корреспондент|место|торгов|details|description|merchant|payee|комментари|примечани/.test(t)) return 'description';
+  if (/описани|назначени|наименовани|содержани|детал|операци|контрагент|получател|плательщик|корреспондент|место|торгов|details|description|merchant|payee|комментари|примечани|сообщени|message|comment/.test(t)) return 'description';
   if (/номер|№|код авторизац|документ|reference|ref\b|rrn/.test(t)) return 'docNo';
   return null;
 }
@@ -72,6 +72,13 @@ function headerLikeLine(line) {
   return line.cells.length > 0 && line.cells.every((c) => !isDataLike(c.text) && c.text.length <= 40 && !/[:;]$/.test(c.text));
 }
 
+// Сообщение отправителя (D-7): «Комментарий», «Сообщение», «Примечание» рядом с другой колонкой описания, «Назначение» —
+// рядом с колонкой «Описание» или «Детали». Из него — только подсказка категории, в описание и контрагента оно не попадает.
+// «Назначение платежа» рядом только с «Получателем» — основное описание операции и остаётся описанием
+const MESSAGE_HEADER_RE = /комментари|сообщени|примечани|message|comment/;
+const PURPOSE_HEADER_RE = /назначени/;
+const MAIN_DESCRIPTION_RE = /описани|детал|операци|details|description/;
+
 /** Ячейки шапки → колонки [{ role, x0, x1, text }] слева направо, повторы ролей разведены. */
 export function columnsFromCells(cells) {
   const cols = cells.map((c) => ({ role: headerRole(c.text), x0: c.x0, x1: c.x1, text: cleanText(c.text) })).sort((a, b) => a.x0 - b.x0);
@@ -91,6 +98,16 @@ export function columnsFromCells(cells) {
   if (!cols.some((c) => c.role === 'amount' || c.role === 'income' || c.role === 'expense')) {
     const op = cols.find((c) => c.role === 'amountOp');
     if (op) op.role = 'amount';
+  }
+  const descs = cols.filter((c) => c.role === 'description');
+  const msgOf = (c) => MESSAGE_HEADER_RE.test(foldText(c.text)) || PURPOSE_HEADER_RE.test(foldText(c.text));
+  const main = descs.filter((c) => !msgOf(c));
+  if (main.length) {
+    const withMain = main.some((c) => MAIN_DESCRIPTION_RE.test(foldText(c.text)));
+    for (const c of descs) {
+      const t = foldText(c.text);
+      if (MESSAGE_HEADER_RE.test(t) || (PURPOSE_HEADER_RE.test(t) && withMain)) c.role = 'message';
+    }
   }
   return cols.filter((c) => c.role);
 }

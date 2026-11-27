@@ -11,7 +11,7 @@ import { importStatement } from '../src/statement/index.js';
 import { PDFJS_OPTIONS } from '../src/statement/pdf.js';
 import { ERROR_MESSAGES } from '../src/statement/errors.js';
 import { LABELS } from '../src/statement/classify.js';
-import { loadPdfjs, SAMPLES_DIR } from '../../tools/statement-cli.mjs';
+import { loadPdfjs, importFile, SAMPLES_DIR } from '../../tools/statement-cli.mjs';
 
 /** Номер карты с верной суммой Луна: префикс + контрольная цифра. */
 function luhnComplete(prefix) {
@@ -38,9 +38,9 @@ const norm = (s) => String(s).toLowerCase().replace(/ё/g, 'е');
  * не видит ПДн в очищенном тексте; повторная очистка ничего не меняет (И-8).
  */
 function expectRedaction(red, c, label) {
-  const { text, mode = 'description', transfer = false, found = [], gone = [], keep = [], out } = c;
+  const { text, mode = 'description', transfer = false, looseNames = false, found = [], gone = [], keep = [], out } = c;
   const name = label || text;
-  const r = red.redact(text, { mode, transfer });
+  const r = red.redact(text, { mode, transfer, looseNames });
   assert.deepEqual([...r.found].sort(), [...found].sort(), `${name}: места ${JSON.stringify(r.found)} → «${r.text}»`);
   for (const g of gone) {
     assert.ok(!norm(r.text).includes(norm(g)), `${name}: осталось «${g}» в «${r.text}»`);
@@ -51,7 +51,7 @@ function expectRedaction(red, c, label) {
   if (out !== undefined) assert.equal(r.text, out, name);
   if (mode === 'description') {
     assert.equal(red.leaks(r.text), false, `${name}: контрольный проход видит ПДн в «${r.text}»`);
-    assert.equal(red.redact(r.text, { mode, transfer, count: false }).text, r.text, `${name}: повторная очистка меняет текст`);
+    assert.equal(red.redact(r.text, { mode, transfer, looseNames, count: false }).text, r.text, `${name}: повторная очистка меняет текст`);
   }
   return r;
 }
@@ -328,7 +328,10 @@ test('5.3 Имя без отчества: «Имя Фамилия» и «Фам�
     { text: 'Оплата Анне С. за уроки', found: ['person_name'], gone: ['Анне'], out: 'Оплата за уроки' },
     { text: 'Пекарня Анна', found: [], out: 'Пекарня Анна' },
     { text: 'Кафе «Мария»', found: [], out: 'Кафе «Мария»' },
-    { text: 'Салон «Анна Петрова»', found: [], out: 'Салон «Анна Петрова»' },
+    // пара «имя + фамилия» занимает кавычки целиком — это имя человека и внутри кавычек (форма 7, с 25.11.2026)
+    { text: 'Салон «Анна Петрова»', found: ['person_name'], gone: ['Анна', 'Петров'], out: 'Салон' },
+    { text: 'Кафе «Анна Пицца»', found: [], out: 'Кафе «Анна Пицца»' },
+    { text: 'Ресторан «Пётр Первый»', found: [], out: 'Ресторан «Пётр Первый»' },
     { text: 'Кофейня «Вера и Надежда»', found: [], out: 'Кофейня «Вера и Надежда»' },
   ]);
   // три месяца оплаты репетитору: регулярный платёж «репетитору», категория «Образование», имени нет нигде
@@ -430,6 +433,213 @@ test('5.3, 5.10 ИП без имени и e-mail словами: «ИП Ким �
     ['ИП', 'card', 'groceries']]);
   assert.equal(countOf(r, 'person_name'), 4);
   assert.ok(!/кузнецов|иванович|анна|ким л/i.test(JSON.stringify(r)));
+});
+
+test('5.3 Латиница: ИП латиницей → «ИП», ФИО с отчеством латиницей (D-1), пара «имя + фамилия» латиницей, «SBP Perevod» — перевод', async () => {
+  const red = createRedactor();
+  runAll(red, [
+    // восемь строк из проверки 26.11.2026 и формы того же правила
+    { text: 'Оплата товаров и услуг. IP SMIRNOVA A.S. MOSCOW RUS', found: ['person_name'], gone: ['SMIRNOVA', 'MOSCOW'], out: 'Оплата товаров и услуг. ИП' },
+    { text: 'Оплата товаров и услуг. IP SMIRNOVA A.A. MOSKVA RUS', found: ['person_name'], gone: ['SMIRNOVA', 'MOSKVA'], out: 'Оплата товаров и услуг. ИП' },
+    { text: 'Покупка. IP KUZNETSOV PETR IVANOVICH', found: ['person_name'], gone: ['KUZNETSOV', 'IVANOVICH'], out: 'Покупка. ИП' },
+    { text: 'Покупка. IP IVANOV IVAN IVANOVICH', found: ['person_name'], gone: ['IVANOV'], out: 'Покупка. ИП' },
+    { text: 'Оплата. IP Smirnova Anna', found: ['person_name'], gone: ['Smirnova', 'Anna'], out: 'Оплата. ИП' },
+    { text: 'Оплата INDIVIDUALNYY PREDPRINIMATEL IVANOV', found: ['person_name'], gone: ['IVANOV', 'PREDPRINIMATEL'], out: 'Оплата ИП' },
+    { text: 'Оплата IP KIM L.', found: ['person_name'], gone: ['KIM'], out: 'Оплата ИП' },
+    { text: 'I.P. SIDOROV', found: ['person_name'], gone: ['SIDOROV'], out: 'ИП' },
+    { text: 'IE PETROVA O.', found: ['person_name'], gone: ['PETROVA'], out: 'ИП' },
+    // отчество латиницей — достаточный признак: -OVICH, -EVICH, -OVNA, -EVNA, -INICHNA; -ICH — только после имени из словаря
+    { text: 'Оплата SMIRNOVA ANNA SERGEEVNA маникюр', found: ['person_name'], gone: ['SMIRNOVA', 'SERGEEVNA'], out: 'Оплата маникюр' },
+    { text: 'Оплата Smirnova Anna Sergeevna', found: ['person_name'], gone: ['Smirnova'], out: 'Оплата' },
+    { text: 'Оплата KUZMINA OLGA ILINICHNA', found: ['person_name'], gone: ['KUZMINA', 'ILINICHNA'], out: 'Оплата' },
+    { text: 'Оплата PETR ILICH', found: ['person_name'], gone: ['PETR', 'ILICH'], out: 'Оплата' },
+    // имя из словаря (обе схемы транслитерации) рядом с фамилией, короткой фамилией или инициалом — в любом порядке
+    { text: 'Оплата Sidorov Petr', found: ['person_name'], gone: ['Sidorov', 'Petr'], out: 'Оплата' },
+    { text: 'Оплата ANNA KIM', found: ['person_name'], gone: ['ANNA', 'KIM'], out: 'Оплата' },
+    { text: 'Оплата ANNA S.', found: ['person_name'], gone: ['ANNA'], out: 'Оплата' },
+    { text: 'SBP Perevod IVANOV IVAN', transfer: true, found: ['person_name'], gone: ['IVANOV'], out: 'SBP Perevod' },
+    // точность: латинские названия магазинов остаются
+    ...['SANDWICH BAR', 'PETROVICH STROY', 'COFFEE S.A.', 'IVAN TEA', 'ANNA MARKET', 'BURGER KING', 'KFC MOSCOW RUS', 'LEON GRILL', 'MIRA CAFE']
+      .map((text) => ({ text, found: [], out: text })),
+  ]);
+  // в выписке: подпись «ИП», категория по MCC, перевод ИП — оплата, «SBP Perevod» — перевод физлицу; регулярный платёж — без имени
+  const text = ['Выписка по счёту ••4410', 'Период: 01.07.2026 - 30.09.2026', 'Дата;Описание;MCC;Сумма',
+    ...['05.07.2026', '05.08.2026', '05.09.2026'].map((d) => `${d};Оплата товаров и услуг. IP SMIRNOVA A.S. MOSCOW RUS;7230;-1500,00`),
+    '06.09.2026;Покупка. IP KUZNETSOV PETR IVANOVICH;5814;-310,00', '07.09.2026;SBP Perevod IVANOV IVAN;;-2000,00', '08.09.2026;Perevod IP Smirnova Anna;;-900,00',
+    '09.09.2026;Оплата SMIRNOVA ANNA SERGEEVNA маникюр;;-2100,00'].join('\n');
+  const r = await importStatement({ text }, { today: '2026-09-30' });
+  assert.deepEqual(r.operations.map((op) => [op.counterparty, op.type, op.category]), [['ИП', 'card', 'health'], ['ИП', 'card', 'health'], ['ИП', 'card', 'health'],
+    ['ИП', 'card', 'cafe'], [LABELS.p2pOut, 'transfer', 'transfers'], ['ИП', 'payment', 'other'], ['маникюр', 'card', 'health']]);
+  assert.equal(countOf(r, 'person_name'), 7);
+  assert.ok(!/smirnov|kuznetsov|ivanov|sergeevna|moscow|anna/i.test(JSON.stringify(r)), counterparties(r));
+});
+
+test('5.3 Латиница при известном владельце: его отчество или имя внутри чужого имени — место целиком, «IP» → «ИП», перевод — физлицу', async () => {
+  // отложенный набор 28.11.2026: «IP NOSKOV MATVEY DENISOVICH» при владельце «Шилов Прохор Денисович» давал подпись «IP»
+  const red = createRedactor();
+  red.learn(['Клиент: Шилов Савва Романович']);
+  runAll(red, [
+    { text: 'Покупка. IP ERSHOV PROKHOR ROMANOVICH', found: ['person_name'], gone: ['ERSHOV', 'PROKHOR', 'ROMANOVICH'], out: 'Покупка. ИП' },
+    { text: 'Оплата товаров и услуг. IP NOSKOV M.R. KAZAN RUS', found: ['person_name'], gone: ['NOSKOV', 'KAZAN'], out: 'Оплата товаров и услуг. ИП' },
+    { text: 'Оплата ERSHOV PROKHOR ROMANOVICH маникюр', found: ['person_name'], gone: ['ERSHOV', 'PROKHOR'], out: 'Оплата маникюр' },
+    { text: 'Оплата PROKHOR ROMANOVICH маникюр', found: ['person_name'], gone: ['PROKHOR', 'ROMANOVICH'], out: 'Оплата маникюр' }, // раньше — «Оплата PROKHOR маникюр»
+    // одно имя владельца латиницей — не владелец: фамилия рядом не остаётся (раньше «SBP Perevod ERSHOV»)
+    { text: 'SBP Perevod ERSHOV SAVVA', transfer: true, found: ['person_name'], gone: ['ERSHOV', 'SAVVA'], out: 'SBP Perevod' },
+    { text: 'SBP Perevod PROKHOR ROMANOVICH', transfer: true, found: ['person_name'], gone: ['PROKHOR', 'ROMANOVICH'], out: 'SBP Perevod' },
+    { text: 'Перевод SHILOVA ANNA', transfer: true, found: ['person_name'], gone: ['SHILOVA', 'ANNA'], out: 'Перевод' },
+    // сам владелец: фамилия с именем или инициалами — его место
+    { text: 'SBP Perevod SHILOV SAVVA', transfer: true, found: ['fio'], gone: ['SHILOV', 'SAVVA'], out: 'SBP Perevod' },
+    { text: 'Покупка. IP SHILOV SAVVA ROMANOVICH', found: ['fio'], gone: ['SHILOV'], out: 'Покупка. ИП' },
+  ]);
+  // в выписке: подпись «ИП» и перевод физлицу, а не «между своими счетами»
+  const text = ['Клиент: Шилов Савва Романович', 'Выписка по счёту ••4410', 'Период: 01.09.2026 - 30.09.2026', 'Дата;Описание;Сумма',
+    '05.09.2026;Покупка. IP ERSHOV PROKHOR ROMANOVICH;-663,38', '06.09.2026;SBP Perevod PROKHOR ROMANOVICH;-1000,00', '07.09.2026;SBP Perevod ERSHOV SAVVA;-1200,00'].join('\n');
+  const r = await importStatement({ text }, { today: '2026-09-30' });
+  assert.deepEqual(r.operations.map((op) => op.counterparty), ['ИП', LABELS.p2pOut, LABELS.p2pOut]);
+  assert.ok(!/ershov|prokhor|romanovich|savva|shilov/i.test(JSON.stringify(r)), counterparties(r));
+});
+
+test('5.3 Слово о роли и пары без словарной фамилии: «репетитору Элеоноре Кац», «Няня Марта Белова», «Чингизу Айтматову»; роль остаётся', async () => {
+  const red = createRedactor();
+  runAll(red, [
+    { text: 'Оплата репетитору Элеоноре Кац', found: ['person_name'], gone: ['Элеонор', 'Кац'], out: 'Оплата репетитору' },
+    { text: 'Оплата. Репетитор Ким Зарина', found: ['person_name'], gone: ['Ким', 'Зарин'], out: 'Оплата. Репетитор' },
+    { text: 'Оплата. Тренер: Цой Виктор', found: ['person_name'], gone: ['Цой', 'Виктор'], keep: ['Тренер'] },
+    { text: 'Оплата. Няня Марта Белова', found: ['person_name'], gone: ['Марта', 'Белов'], out: 'Оплата. Няня' },
+    { text: 'Оплата занятий Чингизу Айтматову', found: ['person_name'], gone: ['Чингиз', 'Айтматов'], out: 'Оплата занятий' },
+    { text: 'Покупка. ИП ПЕТРОВ П.П.', found: ['person_name'], gone: ['ПЕТРОВ', 'П.П.'], out: 'Покупка. ИП' },
+    { text: 'Оплата репетитору Анне Ким', found: ['person_name'], gone: ['Анне', 'Ким'], out: 'Оплата репетитору' },
+    { text: 'Оплата репетитору Ольге Бондарь', found: ['person_name'], gone: ['Ольге', 'Бондарь'], out: 'Оплата репетитору' },
+    { text: 'Оплата репетитору Ивану Цою', found: ['person_name'], gone: ['Ивану', 'Цою'], out: 'Оплата репетитору' },
+    { text: 'Оплата мастеру Джамшуду Рахимову', found: ['person_name'], gone: ['Джамшуд', 'Рахимов'], out: 'Оплата мастеру' },
+    { text: 'Оплата логопеду Аглае Смирновой', found: ['person_name'], gone: ['Аглае', 'Смирнов'], out: 'Оплата логопеду' },
+    { text: 'Оплата репетитору Смирновой', found: ['person_name'], gone: ['Смирнов'], out: 'Оплата репетитору' },
+    { text: 'ОПЛАТА РЕПЕТИТОРУ АННЕ КИМ', found: ['person_name'], gone: ['АННЕ', 'КИМ'], out: 'ОПЛАТА РЕПЕТИТОРУ' },
+    { text: 'Учителю Марине Петровне', found: ['person_name'], gone: ['Марин', 'Петровн'], out: 'Учителю' },
+    // пара занимает кавычки целиком (можно вместе со словом о роли) — имя и в кавычках
+    { text: 'Оплата по QR СБП «Смирнова Анна»', found: ['person_name'], gone: ['Смирнов', 'Анна'], out: 'Оплата по QR СБП' },
+    { text: 'Оплата по QR СБП «Репетитор Ким Зарина»', found: ['person_name'], gone: ['Ким', 'Зарин'], out: 'Оплата по QR СБП «Репетитор»' },
+    // в оплате без MCC и правовой формы — имя из словаря рядом с любым словом с заглавной; слово о заведении перед парой — название
+    { text: 'Оплата Ирина Мельник', looseNames: true, found: ['person_name'], gone: ['Ирина', 'Мельник'], out: 'Оплата' },
+    { text: 'Оплата Мельник Ирина', looseNames: true, found: ['person_name'], gone: ['Ирина', 'Мельник'], out: 'Оплата' },
+    { text: 'Кофейня Лев Толстой', looseNames: true, found: [], out: 'Кофейня Лев Толстой' },
+    { text: 'Ресторан Пётр Великий', looseNames: true, found: [], out: 'Ресторан Пётр Великий' },
+    // точность: слово о роли рядом с названием, а не с именем; названия заведений с именами
+    ...['Мастер Пицца', 'Мастер Чистоты', 'Сиделка Плюс', 'Тренер Онлайн', 'Мастер-класс по рисованию', 'Кафе «Анна Пицца»', 'Пекарня Анна', 'Кофейня Лев Толстой',
+      'Ресторан «Пётр Первый»', 'Глория Джинс', 'Вера Маркет'].map((text) => ({ text, found: [], out: text })),
+  ]);
+  // в выписке: подпись — слово о роли или «Оплата», регулярный платёж няне — «Няня», имени нет нигде
+  const r = await importStatement({ text: statementCsv([
+    ...['16.07.2026', '16.08.2026', '16.09.2026'].map((d) => [d, 'Оплата. Няня Марта Белова', '-5000,00']),
+    ['17.09.2026', 'Оплата. Тренер: Цой Виктор', '-3000,00'], ['18.09.2026', 'Оплата Ирина Мельник', '-700,00'], ['19.09.2026', 'Кофейня Лев Толстой', '-350,00'],
+    ['20.09.2026', 'Оплата репетитору Элеоноре Кац', '-2000,00']]) }, { today: '2026-09-30' });
+  assert.deepEqual(r.operations.map((op) => op.counterparty), ['Няня', 'Няня', 'Няня', 'Тренер', 'Оплата', 'Кофейня Лев Толстой', 'репетитору']);
+  assert.equal(r.operations[6].category, 'education');
+  assert.deepEqual(r.recurring.map((c) => [c.title, c.occurrences]), [['Няня', 3]]);
+  assert.equal(countOf(r, 'person_name'), 6);
+  assert.ok(!/март|белов|цой|виктор|ирин|мельник|элеонор|кац/i.test(JSON.stringify(r)), counterparties(r));
+  // колонки «Получатель» и «Комментарий»: комментарий — сообщение отправителя (только подсказка категории), имя получателя удалено
+  const m = await importStatement({ text: ['Выписка по счёту ••4410', 'Период: 01.09.2026 - 30.09.2026', 'Дата;Описание;Получатель;Комментарий;Сумма',
+    '05.09.2026;Оплата услуг;Ким Ирина;за уроки Пети;-1500,00', '07.09.2026;Перевод;Смирнова Анна;за аренду;-30000,00'].join('\n') }, { today: '2026-09-30' });
+  assert.deepEqual(m.operations.map((op) => [op.counterparty, op.category]), [['Оплата', 'education'], [LABELS.p2pOut, 'utilities']]);
+  assert.ok(!/ким|ирин|пет|урок|смирнов|аренд/i.test(JSON.stringify(m)), counterparties(m));
+});
+
+test('5.6 Адрес полными словами и редкие типы улиц: «улица, дом 7, квартира 15», «пр.», «проезд», «мкр.», «площадь», «по адресу»', async () => {
+  const red = createRedactor();
+  runAll(red, [
+    { text: 'Оплата ЖКУ Примерная улица, дом 7, квартира 15', found: ['address'], gone: ['Примерная', 'квартира 15', 'дом 7'], out: 'Оплата ЖКУ' },
+    { text: 'Оплата ЖКУ Примерный пр., 7-15', found: ['address'], gone: ['Примерный', '7-15'], out: 'Оплата ЖКУ' },
+    { text: 'Домофон проезд Тихий 3-4', found: ['address'], gone: ['Тихий', '3-4'], out: 'Домофон' },
+    { text: 'Оплата ЖКУ по адресу Примерная улица, дом 7, квартира 15', found: ['address'], gone: ['адрес', 'Примерная', 'квартира'], out: 'Оплата ЖКУ' },
+    { text: 'Квартплата мкр. Солнечный, д. 5, кв. 12', found: ['address'], gone: ['Солнечный', 'кв. 12'], out: 'Квартплата' },
+    { text: 'Квартплата микрорайон Северный 12-40', found: ['address'], gone: ['Северный', '12-40'], out: 'Квартплата' },
+    { text: 'Капремонт площадь Победы, дом 3, корпус 2, квартира 45', found: ['address'], gone: ['Победы', 'корпус', 'квартира'], out: 'Капремонт' },
+    { text: 'Оплата ЖКУ пр-д Лесной, 4, корп. 2, кв. 8', found: ['address'], gone: ['Лесной', 'корп', 'кв. 8'], out: 'Оплата ЖКУ' },
+    { text: 'Оплата ЖКУ ул. Мира, д. 7, корп. 2', found: ['address'], gone: ['Мира', 'корп'], out: 'Оплата ЖКУ' },
+    { text: 'Электроэнергия пл. Ленина, 3-17', found: ['address'], gone: ['Ленина', '3-17'], out: 'Электроэнергия' },
+    // адрес магазина — шум без счёта; слова «проезд», «площадь» без номера дома — не адрес
+    { text: 'Аптека пр. Ленина 12', found: [], out: 'Аптека' },
+    ...['Оплата проездной', 'Проезд в метро', 'Пл. Победы', 'Площадь Ленина кафе', 'Дом книги'].map((text) => ({ text, found: [], out: text })),
+  ]);
+  // контрольный проход видит квартиру с номером в любом падеже, «дом N,» и корпус
+  for (const s of ['ЖКУ квартира 15', 'ЖКУ квартиры 15', 'ЖКУ дом 7, кв', 'ЖКУ корп. 2', 'ЖКУ мкр 5']) assert.equal(red.leakType(s), 'address', s);
+  for (const s of ['ЖКУ', 'Квартплата', 'Дом книги', 'Кофейня «Ветка»']) assert.equal(red.leakType(s), null, s);
+  // три месяца оплаты ЖКУ: регулярный платёж «ЖКУ», категория «ЖКУ и связь», адреса нет ни в операциях, ни в регулярных
+  const r = await importStatement({ text: statementCsv(['09.07.2026', '09.08.2026', '09.09.2026'].map((d) => [d, 'Оплата ЖКУ Примерная улица, дом 7, квартира 15', '-6000,00'])) },
+    { today: '2026-09-30' });
+  assert.deepEqual(r.operations.map((op) => [op.counterparty, op.type, op.category]), Array(3).fill(['ЖКУ', 'payment', 'utilities']));
+  assert.deepEqual(r.recurring.map((c) => [c.title, c.category, c.occurrences]), [['ЖКУ', 'utilities', 3]]);
+  assert.deepEqual(r.redaction.removed, [{ type: 'address', count: 3 }]);
+  assert.ok(!/примерн|квартира|дом 7/i.test(JSON.stringify(r)));
+});
+
+test('6. Зарплата переводом: «зарплата», «аванс», «отпускные» — «Зарплата», а не «Перевод от физлица»; название в кавычках не хранится', async () => {
+  const r = await importStatement({ text: statementCsv([
+    ['05.09.2026', 'Зачисление перевода «Северный ветер» зарплата за октябрь', '50000,00'], ['20.09.2026', 'Входящий перевод «Северный ветер» аванс', '20000,00'],
+    ['21.09.2026', 'Перевод от организации, сообщение: отпускные', '30000,00'], ['22.09.2026', 'Входящий перевод «подарок»', '1000,00'],
+    ['23.09.2026', 'Перевод по СБП от Кузнецов Пётр Ильич', '1500,00']]) }, { today: '2026-09-30' });
+  assert.deepEqual(r.operations.map((op) => [op.amount, op.counterparty, op.type]), [[50000, LABELS.salary, 'income'], [20000, LABELS.salary, 'income'],
+    [30000, LABELS.salary, 'income'], [1000, LABELS.p2pIn, 'transfer'], [1500, LABELS.p2pIn, 'transfer']]);
+  assert.ok(!/северн|ветер|подар|кузнецов/i.test(JSON.stringify(r)), counterparties(r));
+});
+
+test('10. Вторая таблица состязательных примеров правил маскирования — целиком, и родственник с двойной фамилией владельца', async () => {
+  const owner = ['Клиент: Иванова-Петрова Мария Сергеевна'];
+  const csv = (rows, head = owner) => statementCsv(rows.map(([d, desc, a]) => [d, desc, a]), head);
+  // переводы с сообщением: сообщения нет в результате, имя удалено; аренда — регулярный перевод с категорией по слову «аренда»
+  const t = await importStatement({ text: csv([['01.09.2026', 'Перевод «подарок» Смирновой Анне', '-1000,00'], ['02.09.2026', 'Перевод по номеру телефона Смирнов Андрей «долг»', '-1100,00'],
+    ['03.09.2026', 'Входящий перевод Смирнов Андрей «за билеты»', '+1200,00'], ['04.09.2026', 'Перевод Смирновой Анне, сообщение "С днём рождения"', '-1300,00'],
+    ...['10.07.2026', '10.08.2026', '10.09.2026'].map((d) => [d, 'Перевод «аренда» Кузнецову Петру', '-30000,00'])], []) }, { today: '2026-09-30' });
+  assert.deepEqual(t.operations.slice(0, 4).map((op) => op.counterparty), [LABELS.p2pOut, LABELS.p2pOut, LABELS.p2pIn, LABELS.p2pOut]);
+  const rent = t.recurring.find((c) => c.amount === -30000);
+  assert.deepEqual([rent.title, rent.category], ['Регулярный перевод физлицу', 'utilities']);
+  assert.ok(!/подар|долг|билет|рожден|аренд|смирнов|кузнецов|петру|анне|андрей/i.test(JSON.stringify(t)), counterparties(t));
+  // перевод человеку с фамилией владельца — «Перевод физлицу»; в том числе с двойной фамилией и с чужим инициалом
+  const rel = await importStatement({ text: csv([['01.09.2026', 'Перевод Ивановой Анне', '-500,00'], ['02.09.2026', 'Перевод Иванову-Петрову Олегу', '-600,00'],
+    ['03.09.2026', 'Перевод Иванову-Петрову О.', '-700,00'], ['04.09.2026', 'Перевод от Иванова-Петрова Олега', '+800,00'], ['05.09.2026', 'Перевод Ивановой-Петровой Марии', '-900,00']]) },
+  { today: '2026-09-30' });
+  assert.deepEqual(rel.operations.map((op) => [op.counterparty, !!op.ownTransfer]), [[LABELS.p2pOut, false], [LABELS.p2pOut, false], [LABELS.p2pOut, false], [LABELS.p2pIn, false],
+    [LABELS.own, true]]);
+  const kor = await importStatement({ text: csv([['01.09.2026', 'Перевод Королёвой Ольге', '-500,00']], ['Клиент: Королёва Алёна Семёновна']) }, { today: '2026-09-30' });
+  assert.equal(kor.operations[0].counterparty, LABELS.p2pOut);
+  // оплаты людям без отчества и короткие адреса
+  const pay = await importStatement({ text: csv([['01.09.2026', 'Оплата репетитору Анне Смирновой', '-2000,00'], ['02.09.2026', 'Оплата Смирнова Анна репетитор', '-2000,00'],
+    ['03.09.2026', 'Оплата услуг няни Смирновой Анне', '-2000,00'], ['04.09.2026', 'Оплата ЖКУ Примерная ул., 7-15', '-5300,00'], ['05.09.2026', 'Квартплата Примерная ул. 7/15', '-5400,00'],
+    ['06.09.2026', 'Аптека Ленинский пр-т, 12', '-300,00']], []) }, { today: '2026-09-30' });
+  assert.deepEqual(pay.operations.map((op) => op.counterparty), ['репетитору', 'репетитор', 'услуг няни', 'ЖКУ', 'Квартплата', 'Аптека']);
+  assert.deepEqual(pay.redaction.removed, [{ type: 'person_name', count: 3 }, { type: 'address', count: 2 }]);
+  // выписка без таблицы: подвал «Исполнитель: …» не приклеен к последней операции
+  const lines = await importFile(join(SAMPLES_DIR, 'layout-lines.pdf'), { today: '2026-10-11' });
+  assert.equal(lines.operations[lines.operations.length - 1].counterparty, 'Аптека «Зелёный лист»');
+  // ФИО владельца с двойной фамилией при разных шапках; «е» и «ё» взаимозаменяемы
+  const ops = [['01.09.2026', 'Перевод от Ивановой-Петровой Марии', '+1000,00'], ['02.09.2026', 'Перевод за Иванову-Петрову Марию', '-1000,00'],
+    ['03.09.2026', 'Мария Иванова абонемент', '-1500,00'], ['04.09.2026', 'Петрова курсы', '-1600,00'], ['05.09.2026', 'Оплата PETROVA', '-1700,00']];
+  for (const head of ['Владелец счёта: Мария Сергеевна Иванова-Петрова', 'Cardholder: MARIIA IVANOVA-PETROVA', 'Клиент: Иванова-Петрова М.С.', 'Клиент: М.С. Иванова-Петрова']) {
+    const r = await importStatement({ text: csv(ops, [head]) }, { today: '2026-09-30' });
+    assert.deepEqual(r.operations.map((op) => op.counterparty), [LABELS.own, LABELS.own, 'абонемент', 'курсы', 'Оплата'], head);
+    assert.ok(!/иванов|петров|мари|ivanov|petrov/i.test(JSON.stringify(r.operations)), head);
+  }
+  const korOps = [['01.09.2026', 'Оплата KOROLYOVA ALYONA', '-100,00'], ['02.09.2026', 'Оплата KOROLEVA ALENA', '-200,00'], ['03.09.2026', 'Перевод от Королёвой Алёны', '+300,00'],
+    ['04.09.2026', 'Перевод Королевой А.С.', '-400,00']];
+  for (const head of ['Клиент: Королёва Алёна Семёновна', 'Cardholder: ALYONA KOROLYOVA']) {
+    const r = await importStatement({ text: csv(korOps, [head]) }, { today: '2026-09-30' });
+    assert.deepEqual(r.operations.map((op) => op.counterparty), ['Оплата', 'Оплата', LABELS.own, LABELS.own], head);
+  }
+  // e-mail словами, ИП, оплата по QR: покупка, имени нет, название магазина остаётся
+  const red = createRedactor();
+  runAll(red, [
+    { text: 'Чек на ivan.petrov(at)example.org', found: ['email'], gone: ['ivan.petrov'] },
+    { text: 'Чек ivan [at] example [dot] org', found: ['email'], out: 'Чек' },
+    { text: 'Чек ivan собака example точка ru', found: ['email'], out: 'Чек' },
+    { text: 'Оплата ИП Ким Л.', found: ['person_name'], out: 'Оплата ИП' },
+    { text: 'Оплата ИП Анна (уроки)', found: ['person_name'], out: 'Оплата ИП (уроки)' },
+    ...['Кондитерская Анна', 'Пекарня Анна', 'SHOP AT MARKET.COM'].map((text) => ({ text, found: [], out: text })),
+  ]);
+  const qr = await importStatement({ text: csv([['01.09.2026', 'Оплата по QR СБП ИП Кузнецов Пётр Иванович', '-930,00'], ['02.09.2026', 'Оплата по QR СБП «Кофейня Ветка»', '-250,00']], []) },
+    { today: '2026-09-30' });
+  assert.deepEqual(qr.operations.map((op) => [op.counterparty, op.type]), [['ИП', 'card'], ['«Кофейня Ветка»', 'card']]);
+  assert.ok(!/кузнецов|иванович/i.test(JSON.stringify(qr)));
 });
 
 test('5.3, 5.13 Точность: названия магазинов и организаций с именами, номера магазинов, суммы, MCC и слова операций остаются', () => {
@@ -645,6 +855,26 @@ test('7. Отчёт «Что мы удалили»: виды в порядке �
   assert.deepEqual(r.redaction.removed.map((x) => x.type), PII_TYPES);
   const json = JSON.stringify(r);
   for (const v of ['Зорин', 'ZORINA', '07.03.1994', '000123', 'Примерная', INN, '112-233-445', '000-12-34', 'vera.zorina', '40817810000000004417', 'Кузнецов']) assert.ok(!json.includes(v), v);
+});
+
+test('7. Повтор одного описания: очистка запоминается, а места в отчёте считаются при каждом повторе; новые данные о владельце сбрасывают запомненное', () => {
+  const red = createRedactor();
+  const desc = 'Перевод Зориной Вере Тихоновне';
+  const first = red.redact(desc, { transfer: true });
+  assert.deepEqual(first.found, ['person_name']); // владелец ещё не известен — другой человек
+  first.found.push('email'); // изменение ответа не портит запомненный результат
+  assert.deepEqual(red.redact(desc, { transfer: true }).found, ['person_name']);
+  red.redact(desc, { transfer: true, count: false });
+  assert.deepEqual(red.report().removed, [{ type: 'person_name', count: 2 }]);
+  assert.equal(red.leakType('Зорина Вера'), 'person_name');
+  red.learn(['Клиент: Зорина Вера Тихоновна']);
+  assert.deepEqual(red.redact(desc, { transfer: true }).found, ['fio']); // теперь это владелец — перевод себе
+  assert.equal(red.leakType('Зорина Вера'), 'fio');
+  // шапка не запоминается: продолжение адреса на следующей строке зависит от предыдущей строки
+  const h = createRedactor();
+  assert.deepEqual(h.redact('ул. Примерная, д. 7, кв. 15', { mode: 'header' }).found, ['address']);
+  assert.deepEqual(h.redact('Адрес регистрации: 125000, г. Москва,', { mode: 'header' }).found, ['address']);
+  assert.deepEqual(h.redact('ул. Примерная, д. 7, кв. 15', { mode: 'header' }).found, []); // та же строка — продолжение адреса
 });
 
 test('8. pdf.js: без исполнения кода, шрифтов, XFA и сети; метаданные PDF не читаются; пароль и имя файла не возвращаются', async () => {

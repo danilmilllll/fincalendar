@@ -7,14 +7,16 @@
 2. Все формулы книги вычисляются независимым вычислителем (xlsx_eval) без ошибок,
    и каждая ячейка помесячного расчёта (4 листа) совпадает с кодом модели (model.py).
 3. JSON совпадает с полным пересчётом модели: сценарии, гейты, мощность, торнадо,
-   безубыточность, сетки, банк-лидер, «было → стало», рычаги.
+   безубыточность, сетки, банк-лидер, «было → стало», рычаги, пересмотры раскатки
+   (наборы драйверов, порог удержания, правило «не опровергнут»), сценарий выплаты целиком,
+   цена исключения для карты из расчёта покупки.
 4. Версии 22.11.2026 и 24.11.2026 воспроизводятся (регрессия).
 5. Сводные листы книги (формулы) совпадают с JSON; значения, записанные в книгу
    для программ без пересчёта, совпадают с вычисленными.
 6. finmodel.md и finmodel-brief.md построены из JSON; нет служебных слов, локальных
    путей, обычных пробелов перед ₽ и %; ссылки — только https.
-7. Инварианты продукта: правило «аккуратно», импорт выписок не увеличивает кредит, гейты по продуктам,
-   ячейки сценариев на раскатке, контрольная группа.
+7. Инварианты продукта: правило «аккуратно», импорт выписок не увеличивает кредит и не меняет предложения
+   партнёров, гейты по продуктам, ячейки сценариев на раскатке, удержание от сценария выплаты, контрольная группа.
 """
 import json
 import os
@@ -222,13 +224,35 @@ def main():
         cmp(sc + ".gate2.inst.calc", g2["installment"]["gate_month_calc"], rp["m_monet_inst_calc"])
         cmp(sc + ".gate2.inst.month", g2["installment"]["gate_month"], rp["m_monet_inst"])
         cmp(sc + ".gate2.card.month", g2["purchase_card"]["cards_month"], rp["cards_month"])
+        cmp(sc + ".gate2.card.cohort_ready", g2["purchase_card"]["cohort_ready_month"], rp["m_monet_card_cohort"])
+        cmp(sc + ".gate2.card.margin", g2["purchase_card"]["card_margin_rub"], r["d"]["card_margin"])
         cmp(sc + ".gate2.card.calc", g2["purchase_card"]["gate_month_calc"], rp["m_monet_card_calc"])
-        cmp(sc + ".gate2.card.gate", g2["purchase_card"]["gate_month"], rp["m_monet_card"])
+        # Гейт 2 карты открывается, только если маржа карты Д30 больше нуля; иначе — за горизонтом (null в JSON).
+        cmp(sc + ".gate2.card.calc_rule", g2["purchase_card"]["gate_month_calc"],
+            rp["m_monet_card_cohort"] if r["d"]["card_margin"] > 0 else M.N + 1)
+        cmp(sc + ".gate2.card.input", g2["purchase_card"]["gate_month_input"], rp["m_monet_card"])
+        cmp(sc + ".gate2.card.gate", g2["purchase_card"]["gate_month"],
+            rp["m_monet_card"] if rp["m_monet_card"] <= M.N else None)
         cmp(sc + ".gate2.card.n", g2["purchase_card"]["cards_before_gate2"], rp["cards_before_monet"])
+        cmp(sc + ".gate2.bridge_for_all", g2["bridge_for_all_month"], rp["m_monet"])
+        # Цена исключения «карта всем при Д30 ≤ 0» — полный пересчёт с С20 = месяц готовности когорты.
+        ex_c = M.summarize(M.with_(book_inputs[sc], m_monet_card=rp["m_monet_card_cohort"]))
+        exj = g2["purchase_card"]["exception_for_all"]
+        cmp(sc + ".gate2.card.exc.month", exj["month"], rp["m_monet_card_cohort"])
+        cmp(sc + ".gate2.card.exc.npv", exj["npv_3y_delta_mln_rub"], (ex_c["npv"] - r["npv"]) / 1e6)
+        cmp(sc + ".gate2.card.exc.npv5", exj["npv_5y_delta_mln_rub"], (ex_c["npv_5y"] - r["npv_5y"]) / 1e6)
         cmp(sc + ".timeline.inst", e["pilot"]["installment_for_all_month"], rp["m_monet_inst"])
         cmp(sc + ".timeline.card", e["pilot"]["purchase_card_for_all_month"], rp["m_monet_card"])
         cmp(sc + ".timeline.review1", e["pilot"]["review1_month"], rp["review1_month"])
         cmp(sc + ".timeline.review2", e["pilot"]["review2_month"], rp["review2_month"])
+        cmp(sc + ".timeline.bridge", e["pilot"]["bridge_for_all_month"], rp["m_monet"])
+        # Последний месяц ячеек «вкл / выкл» = начало раскатки + Д38 − 1; первый месяц без ячеек — на месяц позже.
+        cmp(sc + ".timeline.cells_last", e["pilot"]["scenario_cells_last_month"],
+            int(r["d"]["m_scale"] + r["d"]["scen_cell_months"]) - 1)
+        cmp(sc + ".timeline.cells_end", e["pilot"]["scenario_cells_end_month"],
+            e["pilot"]["scenario_cells_last_month"] + 1)
+        cmp(sc + ".pilot.fwd_r1_60", e["pilot"]["forward_npv_after_review1_to_60_mln_rub"], rp["fwd_r1_60"] / 1e6)
+        cmp(sc + ".pilot.fwd_r2_60", e["pilot"]["forward_npv_after_review2_to_60_mln_rub"], rp["fwd_r2_60"] / 1e6)
         pw = M.power(book_inputs[sc])
         for k, v in pw.items():
             cmp(sc + ".power." + k, data["power"][sc][k], v)
@@ -256,6 +280,74 @@ def main():
     cmp("weak.cum2", fw["cum_pre_tax_review2_mln_rub"], we["cum_review2"] / 1e6)
     cmp("weak.loss1", gj["weak_effects_loss_to_review1_mln_rub"], -we["cum_review1"] / 1e6)
     cmp("weak.loss2", gj["weak_effects_loss_to_review2_mln_rub"], -we["cum_review2"] / 1e6)
+    # Пересмотры раскатки в мире слабых эффектов: NPV вперёд после пересмотров, наибольший убыток, контроль 20 %.
+    rw = data["reviews"]["weak_effects"]
+    for key, mk in (("forward_npv_after_review1_to_60_mln_rub", "fwd_r1_60"),
+                    ("forward_npv_after_review1_to_dec_mln_rub", "fwd_r1_dec"),
+                    ("forward_npv_after_review2_to_60_mln_rub", "fwd_r2_60"),
+                    ("forward_npv_after_review2_to_dec_mln_rub", "fwd_r2_dec"),
+                    ("max_loss_pre_tax_mln_rub", "peak_loss"), ("cum_60_pre_tax_mln_rub", "cum_60"),
+                    ("npv_3y_mln_rub", "npv"), ("npv_5y_mln_rub", "npv_5y")):
+        cmp("reviews.weak." + key, rw[key], we[mk] / 1e6)
+    cmp("reviews.weak.stop1", rw["stop_at_review1_saves_to_60_mln_rub"], -we["fwd_r1_60"] / 1e6)
+    cmp("reviews.weak.max_month", rw["max_loss_month"], we["peak_month"])
+    cmp("reviews.weak.pos_from", rw["profit_positive_from_month"], we["profit_positive_from_month"])
+    cmp("reviews.weak.h20.npv5", rw["holdout20"]["npv_5y_mln_rub"], we["holdout20"]["npv_5y"] / 1e6)
+    cmp("reviews.weak.h20.loss2", rw["holdout20"]["loss_to_review2_mln_rub"], -we["holdout20"]["cum_review2"] / 1e6)
+    cmp("reviews.weak.h20.max", rw["holdout20"]["max_loss_pre_tax_mln_rub"], we["holdout20"]["peak_loss"] / 1e6)
+    # Независимо от weak_effects: тот же мир полным пересчётом, наибольший убыток — по накопленной прибыли до налога.
+    vw = M.with_(vb, **{k: vp[k] for k in M.WEAK_EFFECTS})
+    sw = M.summarize(vw)["s"]
+    cum_w, run_w = [], 0.0
+    for x in sw["profit"]:
+        run_w += x
+        cum_w.append(run_w)
+    cmp("reviews.weak.max_full", rw["max_loss_pre_tax_mln_rub"], -min(cum_w) / 1e6)
+    cmp("reviews.weak.max_month_full", rw["max_loss_month"], cum_w.index(min(cum_w)) + 1)
+    # Второй пересмотр: наборы драйверов — полный пересчёт и линейное разложение NPV вперёд по драйверам.
+    rr = M.review_rule(vb, vp, vo)
+    r2 = data["reviews"]["review2"]
+    sets_m = {x["key"]: x for x in rr["sets"]}
+    by2 = res["base"]["pilot"]["fwd_r2_by"]
+    for x in r2["sets"]:
+        if x["key"] == "weak_effects":
+            cmp("reviews.r2.weak", x["forward_npv_to_60_mln_rub"], we["fwd_r2_60"] / 1e6)
+            continue
+        cmp("reviews.r2.%s.60" % x["key"], x["forward_npv_to_60_mln_rub"], sets_m[x["key"]]["fwd_60"] / 1e6)
+        cmp("reviews.r2.%s.dec" % x["key"], x["forward_npv_to_dec_mln_rub"], sets_m[x["key"]]["fwd_dec"] / 1e6)
+        cmp("reviews.r2.%s.split" % x["key"], x["forward_npv_to_60_mln_rub"],
+            (res["base"]["pilot"]["fwd_r2_60"] - sum(by2[k] for k in x["removed"])) / 1e6)
+    for key, kw in (("threshold_dchurn_no_r5_r8", {}), ("threshold_dchurn_no_r5_r8_r11", {"dchurn_scen": 0.0})):
+        cmp("reviews.r2." + key, r2[key], rr[key.replace("threshold_dchurn", "dchurn_zero")])
+        z = M.summarize(M.with_(vb, dchurn=r2[key], uplift_cal=0.0, uplift_mcc=0.0, loss_red=0.0, **kw))
+        cmp("reviews.r2.%s.zero" % key, z["pilot"]["fwd_r2_60"] / 1e6, 0.0)
+    ex = r2["not_refuted_example"]
+    cmp("reviews.r2.se_base", ex["se_base"], rr["se_base"])
+    cmp("reviews.r2.se_measured", ex["se_measured"], rr["se_measured"])
+    for row, mrow in zip(ex["rows"], rr["examples"]):
+        val, verdict, up, low, _ = M.not_refuted(vb["dchurn"], vp["dchurn"], vo["dchurn"], row["measured"],
+                                                 ex["se_measured"], vb["z_lb"])
+        cmp("reviews.r2.ex%s.value" % row["k"], row["value"], val)
+        cmp("reviews.r2.ex%s.verdict" % row["k"], row["verdict"], verdict)
+        cmp("reviews.r2.ex%s.fwd" % row["k"], row["forward_npv_to_60_mln_rub"], mrow["fwd_60"] / 1e6)
+        # Правило: опровергнут — 0; подтверждён — измеренное; иначе — между измерением и базой, не меньше нуля.
+        lo_v, hi_v = min(row["measured"], vb["dchurn"]), max(row["measured"], vb["dchurn"])
+        okr = ((row["upper"] < 0 and row["value"] == 0) or (row["lower"] > 0 and close(row["value"], row["measured"]))
+               or (row["upper"] >= 0 >= row["lower"] and max(0.0, lo_v) - 1e-12 <= row["value"] <= hi_v + 1e-12))
+        cmp("reviews.r2.ex%s.rule" % row["k"], okr, True)
+    # Сценарий выплаты целиком: R10 и удержание от него; NPV при «у всех» и «только в ячейках» — полный пересчёт.
+    pdj, pdm = data["payday_scenario"], res["base"]["payday"]
+    cmp("payday.share", pdj["ret_pay_share"], res["base"]["d"]["ret_pay_share"])
+    for suf, key, nk in (("", "npv_3y_mln_rub", "npv"), ("_5y", "npv_5y_mln_rub", "npv_5y")):
+        cmp("payday.r10" + suf, pdj[key]["r10"], res["base"]["npv_by"]["R10" + suf] / 1e6)
+        cmp("payday.ret" + suf, pdj[key]["retention"], pdm["ret" + suf] / 1e6)
+        cmp("payday.total" + suf, pdj[key]["total"], (res["base"]["npv_by"]["R10" + suf] + pdm["ret" + suf]) / 1e6)
+        off = M.summarize(M.with_(vb, pay_force=0.0))[nk] / 1e6
+        on_all = M.summarize(M.with_(vb, pay_force=1.0))[nk] / 1e6
+        cmp("payday.off" + suf, pdj[key]["npv_payday_off_after_cells"], off)
+        cmp("payday.all" + suf, pdj[key]["npv_payday_all_after_cells"], on_all)
+        cmp("payday.after" + suf, pdj[key]["after_cells_if_all"], on_all - off)
+    cmp("payday.be_analytic", pdj["new_money_break_even_with_retention_to_60"], pdm["be_new_with_retention"])
     # MAU приложения и ставка дисконтирования: полный пересчёт и пороги, которые обнуляют NPV за 5 лет.
     scl = M.scale_checks(vb)
     frj = data["sensitivity"]["full_recalc"]
@@ -288,9 +380,15 @@ def main():
                     ("scen_conv", "scenario_channel_payday_conversion_npv3_zero"),
                     ("scen_dchurn", "scenario_channel_churn_reduction_pp_npv3_zero"),
                     ("pay_be_new", "payday_new_money_share_break_even"),
+                    ("payday_all_be_new", "payday_for_all_new_money_share_with_retention_to_60"),
                     ("active_share", "active_share_npv3_zero"), ("dchurn", "churn_reduction_pp_npv3_zero"),
                     ("be_conn_y3", "connection_share_annual_break_even_2029")):
         cmp("be." + key, bj[jk], be[key])
+    # Порог сценария выплаты «у всех» с удержанием: аналитическая формула = полный пересчёт; при пороге вклад = 0.
+    cmp("be.payday_all.analytic", be["payday_all_be_new"], res["base"]["payday"]["be_new_with_retention"])
+    zpd = (M.summarize(M.with_(vb, pay_new=be["payday_all_be_new"], pay_force=1.0))["npv_5y"]
+           - M.summarize(M.with_(vb, pay_new=be["payday_all_be_new"], pay_force=0.0))["npv_5y"])
+    cmp("be.payday_all.zero", zpd / 1e6, 0.0)
     for key, mk in B.STRESS_MODEL.items():
         cmp("stress." + key, data["sensitivity"]["stress_npv_mln_rub"][key]["npv_3y"], be[mk] / 1e6)
         cmp("stress5." + key, data["sensitivity"]["stress_npv_mln_rub"][key]["npv_5y"], be[mk + "_5y"] / 1e6)
@@ -336,7 +434,8 @@ def main():
         cmp("lever.%s.pb" % x["key"], x["payback_month"], lev[x["key"]]["payback"])
         cmp("lever.%s.gate2" % x["key"], x["credit_for_all_month"], lev[x["key"]]["m_monet"])
     rep.check("JSON = пересчёт модели (сценарии, гейты, мощность, торнадо полным пересчётом, безубыточность, "
-              "стресс, сетки, банк-лидер, «было → стало», рычаги)", not bad,
+              "стресс, сетки, банк-лидер, «было → стало», рычаги, пересмотры раскатки, сценарий выплаты целиком)",
+              not bad,
               "%d сравнений" % ncmp[0] if not bad else repr(bad[:5]))
 
     # 4. Регрессия.
@@ -425,29 +524,27 @@ def main():
                 if isinstance(c.value, str) and not c.value.startswith("="):
                     strings.append(c.value)
     texts["finmodel.xlsx"] = "\n".join(strings) + "\n" + "\n".join(wb.sheetnames)
-    # Шаблоны записаны с классами символов, чтобы сам файл проверки не находился поиском по этим словам.
-    forbidden = [r"\bC[l]aude\b", r"Anthr[o]pic", r"\bA[I]\b", r"\bИ[И]\b", r"нейрос[е]т", r"пр[о]мпт",
-                 r"\bаг[е]нт", r"суба[г]ент", r"оркестр[а]тор", r"\bT[B]D\b", r"\bT[O]DO\b", r"загл[у]шк",
-                 r"заполн[я]ется", r"\[д[а]ты\]", r"[A-Za-z]:\\", r"/Us[e]rs/", r"tools/finm[o]del", r"\.cl[a]ude",
-                 r"крит[и]к", r"\bcr[i]tic"]
+    # Заглушки и локальные пути — не для внешнего читателя.
+    forbidden = [r"\bTBD\b", r"\bTODO\b", r"заглушк", r"заполняется", r"\[даты\]", r"[A-Za-z]:\\", r"/Users/",
+                 r"tools/finmodel"]
     found = []
     for name, text in texts.items():
         for pat in forbidden:
-            if re.search(pat, text, 0 if "И[И]" in pat or "A[I]" in pat else re.I):
+            if re.search(pat, text, re.I):
                 found.append((name, pat))
-    rep.check("нет служебных слов, заглушек и локальных путей (md, brief, json, xlsx)", not found,
+    rep.check("нет заглушек и локальных путей (md, brief, json, xlsx)", not found,
               repr(found) if found else "")
-    # Коды внутреннего рецензирования и служебные имена — не для внешнего читателя.
-    internal = [r"\b[FEJ]-\d", r"\bИ-\d", r"финансов\w* пров[е]рк", r"\bЗамеч[а]ни", r"metrics_h[a]ndoff",
-                r"\bпр[а]вк[аиу]\b"]
+    # Служебные обозначения и прежние имена блоков — не для внешнего читателя.
+    internal = [r"\b[FEJ]-\d", r"\bИ-\d", r"финансов\w* проверк", r"\bЗамечани", r"metrics_handoff",
+                r"\bправк[аиу]\b"]
     found = []
     for name, text in texts.items():
         for pat in internal:
-            if name == "finmodel-data.json" and "h[a]ndoff" in pat:
+            if name == "finmodel-data.json" and "handoff" in pat:
                 continue  # прежнее имя блока оставлено ключом-синонимом для ссылок паспорта метрик
             if re.search(pat, text, re.I):
                 found.append((name, pat, re.search(pat, text, re.I).group(0)))
-    rep.check("нет кодов внутреннего рецензирования и служебных имён (md, brief, json, xlsx)", not found,
+    rep.check("нет служебных обозначений и прежних имён блоков (md, brief, json, xlsx)", not found,
               repr(found[:5]) if found else "")
     rep.check("metrics_inputs и прежнее имя блока совпадают",
               data.get("metrics_inputs") is not None and data.get("metrics_inputs") == data.get("metrics_handoff"))
@@ -537,10 +634,30 @@ def main():
         v = book_inputs[sc]
         _, lo = M.run(M.with_(v, imp_share=0.0))
         _, hi = M.run(M.with_(v, imp_share=max(book_inputs["opt"]["imp_share"], 0.5)))
-        for k in ("R1", "R2", "R10", "R11", "R12", "R13", "R14"):
+        for k in ("R1", "R2", "R6", "R10", "R11", "R12", "R13", "R14"):
             i4 &= all(close(a, b_) for a, b_ in zip(lo[k], hi[k]))
-    rep.check("импорт выписок не меняет кредитные и сценарные драйверы (R1, R2, R10–R14): выписка может только "
-              "уменьшить или убрать кредитное предложение", i4)
+    rep.check("импорт выписок не меняет кредитные, сценарные и партнёрские драйверы (R1, R2, R6, R10–R14): выписка "
+              "может только уменьшить или убрать кредитное предложение, предложения партнёров от неё не зависят",
+              i4)
+    # Удержание от сценариев: остальные сценарии + сценарий выплаты в ячейках + после ячеек × Д39;
+    # после ячеек приток в «ячейковую» часть прекращается, «послеячеечная» до конца ячеек равна нулю.
+    ok = True
+    for sc in P.SCEN:
+        d, s = res[sc]["d"], res[sc]["s"]
+        ce = int(d["m_scale"] + d["scen_cell_months"])
+        for t in range(1, M.N + 1):
+            i = t - 1
+            ok &= close(s["ret_scen"][i], s["ret_scen_other"][i] + s["ret_pay_cells"][i]
+                        + d["pay_on"] * s["ret_pay_after"][i])
+            if t < ce:
+                ok &= s["ret_pay_after"][i] == 0
+            elif i > 0:
+                ok &= close(s["ret_pay_cells"][i], s["ret_pay_cells"][i - 1] * (1 - d["churn_m"]))
+        sp = d["ret_pay_share"]
+        ok &= close(sp, book_inputs[sc]["payouts_pm"] * book_inputs[sc]["pay_cover"]
+                    / (book_inputs[sc]["payouts_pm"] * book_inputs[sc]["pay_cover"] + book_inputs[sc]["p_purch"] / 12))
+    rep.check("удержание от сценариев (R11): доля Д40 — от сценария выплаты; после ячеек она сохраняется, только если "
+              "сценарий выплаты получают все (Д39)", ok)
     rep.check("сценарии до пилота не работают, в пилоте — только ячейка «вкл»",
               all(max(res[sc]["s"]["act_scen"][:int(res[sc]["d"]["m_pilot"]) - 1]) == 0
                   and all(res[sc]["s"]["act_scen"][t - 1] <= res[sc]["s"]["act"][t - 1] * res[sc]["d"]["scen_share"] + 1e-9

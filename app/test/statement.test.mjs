@@ -3,15 +3,20 @@
 // node --test app/test/ — Node 18, без зависимостей (pdf.js — из app/vendor/pdfjs через tools/statement-cli.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { importStatement, statementMonths, LOW_CONFIDENCE, STATEMENT_PARSER_VERSION } from '../src/statement/index.js';
 import { LIMITS, ERROR_MESSAGES } from '../src/statement/errors.js';
 import { PII_TYPES } from '../src/statement/pii.js';
 import { LABELS } from '../src/statement/classify.js';
 import { ALL_CATEGORIES, spendingByCategory } from '../src/categories.js';
-import { importFile, loadPdfjs, evaluateResult, findPiiLeaks, normText, SAMPLES_DIR } from '../../tools/statement-cli.mjs';
+import { importFile, loadPdfjs, evaluateResult, evalIssues, findPiiLeaks, normText, SAMPLES_DIR } from '../../tools/statement-cli.mjs';
+
+const CLI = fileURLToPath(new URL('../../tools/statement-cli.mjs', import.meta.url));
 
 const TRUTHS = readdirSync(SAMPLES_DIR).filter((n) => n.endsWith('.truth.json')).sort()
   .map((n) => ({ name: n, ...JSON.parse(readFileSync(join(SAMPLES_DIR, n), 'utf8')) }));
@@ -51,11 +56,59 @@ test('Каждый пример совпадает с эталоном: опер
     await t.test(truth.name, async () => {
       const m = evaluateResult(await resultOf(truth), truth);
       assert.deepEqual(m.errors, [], m.errors.join('; '));
+      // тип, категория и контрагент каждой операции — тоже часть эталона: расхождение не проходит молча
+      assert.deepEqual(m.misses || [], [], (m.misses || []).join('; '));
+      assert.deepEqual(evalIssues(m), []);
       if (m.expectedOk) {
         assert.equal(m.matched, m.truthOps, (m.misses || []).join('; '));
         assert.equal(m.extra, 0, (m.extraOps || []).join('; '));
       }
     });
+  }
+});
+
+test('Сверка ловит порчу эталона во временной копии: тип, категория, контрагент, лишняя и ненайденная операция, знак, лишняя регулярная — ошибка, код 1 и ✗', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fc-eval-'));
+  try {
+    const name = 'export-cp1251-csv.truth.json';
+    const truth = JSON.parse(readFileSync(join(SAMPLES_DIR, name), 'utf8'));
+    copyFileSync(join(SAMPLES_DIR, truth.file), join(dir, truth.file));
+    const result = await importFile(join(dir, truth.file), { today: truth.today, password: truth.password, knownOps: truth.knownOps });
+    assert.deepEqual(evalIssues(evaluateResult(result, truth)), [], 'неиспорченный эталон должен совпасть');
+    const spoil = {
+      категория: (t) => { t.operations[0].category = t.operations[0].category === 'transport' ? 'groceries' : 'transport'; },
+      тип: (t) => { t.operations[1].type = t.operations[1].type === 'fee' ? 'card' : 'fee'; },
+      контрагент: (t) => { t.operations[2].counterparty = 'Такого названия в выписке нет'; },
+      'лишних операций': (t) => { t.operations.splice(3, 1); },
+      // операция эталона, которой нет в выписке, — «нет»; та же сумма с другим знаком — «знак»
+      ': нет': (t) => { t.operations.push({ date: t.operations[0].date, amount: -123.45, type: 'card', category: 'other' }); },
+      ': знак': (t) => { t.operations[0].amount = -t.operations[0].amount; },
+    };
+    for (const [what, fn] of Object.entries(spoil)) {
+      const bad = structuredClone(truth);
+      fn(bad);
+      const issues = evalIssues(evaluateResult(result, bad));
+      assert.ok(issues.some((e) => e.includes(what)), `${what}: ${issues.join('; ')}`);
+    }
+    // лишняя регулярная операция: из эталона выписки с регулярными платежами убрали одну
+    const story = JSON.parse(readFileSync(join(SAMPLES_DIR, 'story-other-bank-csv.truth.json'), 'utf8'));
+    const storyResult = await resultOf({ name: 'story-other-bank-csv.truth.json', ...story });
+    const fewer = structuredClone(story);
+    fewer.recurring.pop();
+    assert.ok(evalIssues(evaluateResult(storyResult, fewer)).some((e) => e.startsWith('лишних регулярных операций')));
+    // командная строка: испорченный эталон — код 1 и ✗, исправленный — код 0 и ✓
+    const bad = structuredClone(truth);
+    spoil.категория(bad);
+    writeFileSync(join(dir, name), JSON.stringify(bad));
+    const failed = spawnSync(process.execPath, [CLI, '--eval', dir, '--summary'], { encoding: 'utf8' });
+    assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+    assert.match(failed.stdout, /✗ export-cp1251\.csv — 11\/11 операций: операция 2026-10-01 41000: категория/);
+    writeFileSync(join(dir, name), JSON.stringify(truth));
+    const passed = spawnSync(process.execPath, [CLI, '--eval', dir, '--summary'], { encoding: 'utf8' });
+    assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+    assert.match(passed.stdout, /✓ export-cp1251\.csv — 11\/11 операций/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

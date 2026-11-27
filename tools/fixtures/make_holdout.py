@@ -217,6 +217,7 @@ def build_ops(rnd, sp, owner, start, end):
     p_pii += [dict(type='person_name', value=f'{p2["first"]} {p2["sur"][0]}.', tokens=[]), dict(type='phone', value=phone4)]
     p_pii += [dict(type='account', value=loan_no), dict(type='account', value=ls_no)]
     p_pii += extra_ops(add, owner, start, end)
+    p_pii += extra_ops_r2(add, owner, start, end)
     return o.sorted(), recurring, pii, p_pii, [s[0] for s in shops]
 
 
@@ -245,7 +246,8 @@ def dat_sur(sur, g):
 def extra_ops(add, owner, start, end):
     """Операции, которых не было в первых прогонах отложенного набора (добавлены 25.11.2026): сообщение отправителя
     в кавычках и после «сообщение:», оплата человеку без отчества, оплата ИП по QR-коду, короткий адрес в квартплате.
-    Свой генератор случайных чисел: основная последовательность и остальные операции файла не меняются."""
+    Свой генератор случайных чисел: остальные операции этого файла не меняются. Строки таблицы (время, дата списания)
+    оформляются из общей последовательности, поэтому следующие файлы набора с тем же seed — уже другие."""
     rnd = random.Random(f'{owner["fio"]}|{start.isoformat()}|{end.isoformat()}|extra')
     span = (end - start).days
     day = lambda: start + dt.timedelta(days=rnd.randint(0, span))  # noqa: E731
@@ -270,6 +272,103 @@ def extra_ops(add, owner, start, end):
     add(day(), f'Квартплата {street}', -round(rnd.uniform(3000, 6500), 2), 'payment', 'utilities', 'Квартплата', kinds=('address',))
     out = [dict(type='person_name', value=f'{p["sur"]} {p["first"]}', tokens=[p['sur'][:-1] if p['g'] == 'f' else p['sur']]) for p in (q1, q2, q3, q4)]
     out += [dict(type='person_name', value=f'{ip["sur"]} {ip["first"]} {ip["pat"]}'), dict(type='address', value=street)]
+    return out
+
+
+# Операции, добавленные 28.11.2026 (extra_ops_r2): редкие имена без словаря, короткие фамилии, слова о роли, адрес полными словами
+RARE_FIRST = {'f': ['Марта', 'Аглая', 'Эльмира', 'Зарина'], 'm': ['Чингиз', 'Джамшуд', 'Ринат', 'Тимур']}
+SHORT_SUR = ['Ким', 'Цой', 'Пак', 'Ли', 'Кац']
+ROLES = [('Репетитор', 'education'), ('Няня', 'other'), ('Тренер:', 'other')]
+ROLE_LABEL = {'Репетитор': 'Репетитор', 'Няня': 'Няня', 'Тренер:': 'Тренер'}
+STREET_WORDS = ['Садовая', 'Полевая', 'Заречная', 'Лесная', 'Тихая']
+PASSAGE_WORDS = ['Тихий', 'Лесной', 'Садовый', 'Озёрный']
+DISTRICT_WORDS = ['Солнечный', 'Северный', 'Южный']
+EMPLOYER_NAMES = ['Северный ветер', 'Тёплый дом', 'Лесная школа', 'Вектор-Плюс']
+MONTHS_NOM = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
+
+
+def extra_ops_r2(add, owner, start, end):
+    """Операции, добавленные 28.11.2026: имя предпринимателя и ФИО латиницей («IP SMIRNOVA A.S. KAZAN RUS», «SBP Perevod …»),
+    слово о роли и имя без словаря или с короткой фамилией («Няня Марта Ким»), пара в дательном падеже без словаря
+    («Оплата занятий Чингизу Котову»), пара в кавычках, адрес клиента полными словами и редкие типы улиц, зарплата переводом,
+    сообщение в кавычках перед именем. Свой генератор случайных чисел: остальные операции этого файла не меняются,
+    но следующие файлы набора с тем же seed — другие (как и после extra_ops)."""
+    rnd = random.Random(f'{owner["fio"]}|{start.isoformat()}|{end.isoformat()}|extra-r2')
+    span = (end - start).days
+    day = lambda: start + dt.timedelta(days=rnd.randint(0, span))  # noqa: E731
+    people = []
+    while len(people) < 6:
+        p = person(rnd)
+        if p['sur'][:4] != owner['sur'][:4] and p['first'] != owner['first'] and all(p['sur'][:4] != q['sur'][:4] for q in people):
+            people.append(p)
+    ip, lat, sbp, pair, quoted, msg = people
+    out = []
+    # 1. предприниматель латиницей: «ИП», категория — по описанию (MCC в описании нет)
+    sur_l = translit(ip['sur']).upper()
+    city_l = translit(owner['city']).upper()
+    form = rnd.randrange(4)
+    if form == 0:
+        desc = f'Оплата товаров и услуг. IP {sur_l} {translit(ip["first"])[0].upper()}.{translit(ip["pat"])[0].upper()}. {city_l} RUS'
+    elif form == 1:
+        desc = f'Покупка. IP {sur_l} {translit(ip["first"]).upper()} {translit(ip["pat"]).upper()}'
+    elif form == 2:
+        desc = f'Оплата. I.P. {sur_l}'
+    else:
+        desc = f'Оплата INDIVIDUALNYY PREDPRINIMATEL {sur_l}'
+    add(day(), desc, -round(rnd.uniform(150, 2500), 2), 'card', 'other', 'ИП', kinds=('person_name',))
+    out.append(dict(type='person_name', value=f'{sur_l} {translit(ip["first"]).upper()}', tokens=[sur_l]))
+    # 2. ФИО с отчеством латиницей в оплате: остаётся слово об услуге
+    lat_fio = f'{translit(lat["sur"]).upper()} {translit(lat["first"]).upper()} {translit(lat["pat"]).upper()}'
+    add(day(), f'Оплата {lat_fio} маникюр', -round(rnd.uniform(900, 3000), -1), 'card', 'health', 'маникюр', kinds=('person_name',))
+    out.append(dict(type='person_name', value=lat_fio, tokens=[translit(lat['sur'])]))
+    # 3. перевод латиницей: «Перевод физлицу»
+    sbp_name = f'{translit(sbp["sur"]).upper()} {translit(sbp["first"]).upper()}'
+    add(day(), f'SBP Perevod {sbp_name}', -round(rnd.uniform(300, 5000), -1), 'transfer', 'transfers', None, kinds=('person_name',))
+    out.append(dict(type='person_name', value=sbp_name, tokens=[translit(sbp['sur'])]))
+    # 4. слово о роли и имя: редкое имя или короткая фамилия; роль остаётся в подписи. Сумма — от 4000 ₽: оплата
+    # репетитору из extra_ops (до 3000 ₽) с той же подписью не складывается с этой в «регулярный платёж» (разброс больше 25 %)
+    role, role_cat = rnd.choice(ROLES)
+    g = rnd.choice('fm')
+    first = rnd.choice(RARE_FIRST[g])
+    sur = rnd.choice(SHORT_SUR) if rnd.random() < 0.5 else rnd.choice(SURNAMES)[0 if g == 'f' else 1]
+    who = f'{first} {sur}' if rnd.random() < 0.5 else f'{sur} {first}'
+    add(day(), f'Оплата. {role} {who}', -round(rnd.uniform(4000, 7000), -2), 'card', role_cat, ROLE_LABEL[role], kinds=('person_name',))
+    out.append(dict(type='person_name', value=who, tokens=[w for w in who.split() if len(w) >= 5]))
+    # 5. пара в дательном падеже: имя не из словаря, фамилия с окончанием фамилии
+    g = pair['g']
+    rare = rnd.choice(RARE_FIRST[g])
+    dat = f'{dat_first(rare, g)} {dat_sur(pair["sur"], g)}'
+    add(day(), f'Оплата занятий {dat}', -round(rnd.uniform(800, 3000), -2), 'card', 'other', 'занятий', kinds=('person_name',))
+    out.append(dict(type='person_name', value=f'{pair["sur"]} {rare}', tokens=[pair['sur'][:-1] if g == 'f' else pair['sur']]))
+    # 6. пара «Фамилия Имя» занимает кавычки целиком — имя и в кавычках; покупка по QR без названия → «Оплата»
+    add(day(), f'Оплата по QR СБП «{quoted["sur"]} {quoted["first"]}»', -round(rnd.uniform(200, 3000), 2), 'card', 'other', 'Оплата', kinds=('person_name',))
+    out.append(dict(type='person_name', value=f'{quoted["sur"]} {quoted["first"]}', tokens=[quoted['sur'][:-1] if quoted['g'] == 'f' else quoted['sur']]))
+    # 7. адрес клиента полными словами и редкие типы улиц в платеже за жильё
+    n, m = rnd.randint(1, 120), rnd.randint(1, 300)
+    form = rnd.randrange(4)
+    if form == 0:
+        addr = f'{rnd.choice(STREET_WORDS)} улица, дом {n}, квартира {m}'
+        desc, cp = f'Оплата ЖКУ {addr}', 'ЖКУ'
+    elif form == 1:
+        addr = f'проезд {rnd.choice(PASSAGE_WORDS)} {n}-{m}'
+        desc, cp = f'Домофон {addr}', 'Домофон'
+    elif form == 2:
+        addr = f'{rnd.choice(STREET_WORDS)} улица, дом {n}, квартира {m}'
+        desc, cp = f'Оплата ЖКУ по адресу {addr}', 'ЖКУ'
+    else:
+        addr = f'мкр. {rnd.choice(DISTRICT_WORDS)}, д. {n}, кв. {m}'
+        desc, cp = f'Капремонт {addr}', 'Капремонт'
+    add(day(), desc, -round(rnd.uniform(300, 4000), 2), 'payment', 'utilities', cp, kinds=('address',))
+    out.append(dict(type='address', value=addr))
+    # 8. зарплата переводом от организации без правовой формы: «Зарплата», название в кавычках не хранится (D-6)
+    d = day()
+    add(d, f'Зачисление перевода «{rnd.choice(EMPLOYER_NAMES)}» зарплата за {MONTHS_NOM[(d.month - 2) % 12]}', round(rnd.uniform(8000, 20000), -2), 'income', 'income',
+        'Зарплата')
+    # 9. сообщение в кавычках перед именем: сообщения и имени нет в результате
+    m1, c1 = rnd.choice(MESSAGES)
+    add(day(), f'Перевод «{m1}» {dat_first(msg["first"], msg["g"])} {dat_sur(msg["sur"], msg["g"])}', -round(rnd.uniform(300, 6000), -1), 'transfer', c1, None,
+        kinds=('person_name',))
+    out.append(dict(type='person_name', value=f'{msg["sur"]} {msg["first"]}', tokens=[msg['sur'][:-1] if msg['g'] == 'f' else msg['sur']]))
     return out
 
 

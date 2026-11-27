@@ -8,13 +8,15 @@
 операции, итоги, регулярные платежи, ожидаемый отчёт «Что мы удалили» и список ПДн (поле pii),
 которых не должно быть в результате разбора.
 
-Запуск из корня репозитория:
-    python -X utf8 tools/fixtures/make_statements.py            # всё, главный пример печатается в Chrome
-    python -X utf8 tools/fixtures/make_statements.py --no-chrome # без Chrome: PDF из Chrome не пересобираются
-    python -X utf8 tools/fixtures/make_statements.py --only layout7  # только названные макеты, манифест дополняется
-    python -X utf8 tools/fixtures/make_statements.py --out <папка>   # в другую папку (по умолчанию app/samples/statements)
-    python -X utf8 tools/fixtures/make_statements.py --with-encrypted     # пересобрать и PDF под паролем
-    python -X utf8 tools/fixtures/make_statements.py --check-determinism  # собрать дважды во временные папки и сравнить SHA-256
+Запуск из корня репозитория (без --write и --out результат пишется во временную папку, примеры в репозитории не меняются):
+    python -X utf8 tools/fixtures/make_statements.py --help         # справка по ключам; неизвестный ключ — код 2
+    python -X utf8 tools/fixtures/make_statements.py                # весь набор во временную папку (список файлов — в выводе)
+    python -X utf8 tools/fixtures/make_statements.py --write        # весь набор в app/samples/statements; главный пример — из Chrome
+    python -X utf8 tools/fixtures/make_statements.py --write --no-chrome   # без Chrome: PDF из Chrome не пересобираются
+    python -X utf8 tools/fixtures/make_statements.py --write --only layout7  # только названные макеты, манифест дополняется
+    python -X utf8 tools/fixtures/make_statements.py --out <папка>  # в другую папку
+    python -X utf8 tools/fixtures/make_statements.py --write --with-encrypted  # пересобрать и PDF под паролем
+    python -X utf8 tools/fixtures/make_statements.py --check-determinism       # собрать дважды во временные папки и сравнить SHA-256
 
 Файлы воспроизводимы: у PDF постоянный /ID и постоянные метаданные (даты, программа), PDF из Chrome
 после печати приводятся к тем же метаданным, случайные данные — от постоянного seed. Исключение — PDF
@@ -22,8 +24,9 @@
 пересобирается только по флагу --with-encrypted (эталон к нему пишется всегда).
 
 Нужно: PyMuPDF (pymupdf), шрифты DejaVu (берутся из matplotlib), для PDF из Chrome — playwright и Chrome.
-Результат: app/samples/statements/*.pdf|*.csv|*.truth.json и manifest.json.
+Результат (с --write): app/samples/statements/*.pdf|*.csv|*.truth.json и manifest.json.
 """
+import argparse
 import datetime as dt
 import hashlib
 import json
@@ -37,7 +40,7 @@ import pymupdf
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / 'app' / 'samples' / 'statements'
-OUT = SAMPLES  # папка результата; --out меняет её
+OUT = SAMPLES  # папка результата: задаёт main (--write, --out или временная папка); make_holdout.py задаёт свою
 WITH_ENCRYPTED = False  # --with-encrypted: пересобрать PDF под паролем
 NB = '\u00a0'
 MINUS = '−'
@@ -1648,14 +1651,30 @@ def digests(folder):
     return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(Path(folder).iterdir()) if f.is_file()}
 
 
-def main():
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(
+        prog='make_statements.py', add_help=False,
+        description='Тестовые выписки для импорта: PDF разных макетов, CSV, негативные примеры, эталоны *.truth.json и manifest.json. '
+                    'Без --write и без --out результат пишется во временную папку: примеры в репозитории не меняются.')
+    ap.add_argument('-h', '--help', action='help', help='показать эту справку и выйти')
+    ap.add_argument('--write', action='store_true',
+                    help='записать результат в app/samples/statements (то же, что --out app/samples/statements)')
+    ap.add_argument('--out', metavar='ПАПКА', help='папка результата; по умолчанию — новая временная папка')
+    ap.add_argument('--only', metavar='МАКЕТЫ', help='только названные макеты через запятую (например, layout7,csv_cp1251); манифест дополняется')
+    ap.add_argument('--no-chrome', action='store_true', help='без Chrome: PDF, напечатанные из HTML, берутся готовыми из app/samples/statements')
+    ap.add_argument('--with-encrypted', action='store_true', help='пересобрать и PDF под паролем (байты каждый раз новые)')
+    ap.add_argument('--check-determinism', action='store_true', help='собрать дважды во временные папки и сравнить SHA-256 всех файлов')
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
     global OUT, WITH_ENCRYPTED
-    argv = sys.argv[1:]
-    use_chrome = '--no-chrome' not in argv
-    WITH_ENCRYPTED = '--with-encrypted' in argv
-    if '--out' in argv:
-        OUT = Path(argv[argv.index('--out') + 1]).resolve()
-    if '--check-determinism' in argv:
+    args = parse_args(argv)
+    use_chrome = not args.no_chrome
+    WITH_ENCRYPTED = args.with_encrypted
+    if args.check_determinism:
+        if args.write or args.out or args.only:
+            raise SystemExit('--check-determinism собирает весь набор во временные папки: --write, --out и --only с ним не задаются')
         # два запуска в пустые временные папки: все файлы должны совпасть байт в байт (SHA-256)
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             runs = []
@@ -1671,11 +1690,16 @@ def main():
             if diff:
                 raise SystemExit(1)
         return
+    if args.write and args.out and Path(args.out).resolve() != SAMPLES.resolve():
+        raise SystemExit('--write пишет в app/samples/statements; другая папка — только через --out')
+    # в репозиторий — только по явному --write или --out app/samples/statements; иначе — временная папка
+    OUT = SAMPLES if args.write else Path(args.out).resolve() if args.out else Path(tempfile.mkdtemp(prefix='fc-statements-'))
     OUT.mkdir(parents=True, exist_ok=True)
-    if '--only' in argv:
-        build_only(argv[argv.index('--only') + 1].split(','))
-        return
-    build_all(use_chrome)
+    print(f'папка результата: {OUT}' + ('' if args.write or args.out else ' (временная; в репозиторий — с --write)'))
+    if args.only:
+        build_only([n for n in args.only.split(',') if n])
+    else:
+        build_all(use_chrome)
     for f in sorted(OUT.iterdir()):
         print(f'{f.name:40} {f.stat().st_size:>8}')
 

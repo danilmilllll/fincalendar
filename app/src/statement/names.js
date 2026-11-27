@@ -4,7 +4,8 @@
 // «Перевод Кузнецову Петру». Одно имя без соседней фамилии («Пекарня Анна», «Кафе «Мария»») не удаляется —
 // это решает pii.js, словарь только отвечает, похоже ли слово на имя.
 // Здесь же обратная транслитерация латинской шапки («MARIIA IVANOVA» → «мария», «иванова»): по ней ФИО
-// владельца находится и в описаниях кириллицей.
+// владельца находится и в описаниях кириллицей, — и словарь латиницей (isFirstNameLatin): имя постороннего
+// человека в названии терминала («IP SMIRNOVA ANNA», «IVAN PETROV»).
 // =====================================================================
 
 import { foldText } from './text.js';
@@ -85,6 +86,53 @@ const NOMINATIVE = new Set([...MALE, ...FEMALE, ...SHORT].map((n) => foldText(n)
 
 /** Сколько имён в словаре (полные формы и уменьшительные) — для документации и тестов. */
 export const FIRST_NAME_COUNT = MALE.length + FEMALE.length + SHORT.length;
+
+// ---------------------------------------------------------------------
+// Латиница. Две схемы транслитерации — те же, что для ФИО владельца: как в загранпаспорте (ж → zh, х → kh,
+// ц → ts, щ → shch, й → i, ю → iu, я → ia) и упрощённая (х → h, ц → c, щ → sch, й → y, ю → yu, я → ya).
+// Терминалы и выгрузки пишут имя по-разному («MARIIA», «MARIYA», «MARIA»; «ALEKSEY», «ALEXEY»), поэтому
+// слова сравниваются по ключу, в котором варианты схем совпадают (latinKey).
+// ---------------------------------------------------------------------
+
+const TRANSLIT = Object.freeze({
+  1: { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: 'ie', ы: 'y', ь: '', э: 'e', ю: 'iu', я: 'ia' },
+  2: { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' },
+});
+
+/** Слово кириллицей → латиница по схеме 1 (загранпаспорт) или 2 (упрощённая), строчными. */
+export function toLatin(word, scheme) {
+  const A = TRANSLIT[scheme === 1 ? 1 : 2];
+  return [...String(word ?? '').toLowerCase()].map((c) => (c in A ? A[c] : c)).join('');
+}
+
+/**
+ * Ключ латинского написания: варианты схем и привычные написания сводятся к одному
+ * (x → ks, kh → h, ts → c, щ → sh, yo/io/ye → e, iya/iia/ya → ia, yu → iu, y и j → i, ii → i).
+ * «MARIIA», «MARIYA», «MARIA» → «maria»; «ALEKSEY», «ALEXEI» → «aleksei»; «YULIYA», «IULIIA» → «iulia».
+ */
+export function latinKey(word) {
+  let s = String(word ?? '').toLowerCase().replace(/['’`]/g, '');
+  if (!/^[a-z]+$/.test(s)) return '';
+  s = s.replace(/x/g, 'ks').replace(/kh/g, 'h').replace(/t[sc]/g, 'c').replace(/shch|sch/g, 'sh')
+    .replace(/[yi]o/g, 'e').replace(/ye/g, 'e').replace(/iya|iia|ya/g, 'ia').replace(/yu/g, 'iu').replace(/[yj]/g, 'i');
+  while (s.includes('ii')) s = s.replace(/ii/g, 'i');
+  return s;
+}
+
+// Именительный падеж имён словаря латиницей (терминал пишет имя в именительном: «IP SMIRNOVA ANNA», «IVAN PETROV»)
+const LATIN_NAMES = (() => {
+  const set = new Set();
+  for (const n of [...MALE, ...FEMALE, ...SHORT]) for (const scheme of [1, 2]) set.add(latinKey(toLatin(n, scheme)));
+  set.delete('');
+  return set;
+})();
+
+/** Латинское слово — имя из словаря в именительном падеже по любой из схем («ANNA», «Ivan», «MARIIA», «ALEXEY»). */
+export function isFirstNameLatin(word) {
+  const w = String(word ?? '').replace(/[.,:;!?()«»"]+$/g, '');
+  if (w.length < 2 || !/^[A-Za-z'’]+$/.test(w)) return false;
+  return LATIN_NAMES.has(latinKey(w));
+}
 
 function folded(word) {
   return foldText(String(word ?? '').replace(/[.,:;!?()«»"]+$/g, ''));

@@ -3,8 +3,8 @@ import {
   scoringSignals, auditCareful, auditEvents, shownPayload, acceptOffer, cancelOffer, hideOffer, restoreOffer, forecast,
   balanceOn, minBetween, workingDays, advance, monthKey, monthParts, monthDays, shiftMonth, addDays, diffDays,
   weekday, daysInMonth, isOffDay, inCalendar, spendCharacter, verdict, spendView, spendOps, categoryOps, categoryInfo,
-  ruleAllowed, ruleScope, withCategoryRule, regularView, foundList, setRecurringStatus, planImport, addStatement,
-  removeStatement, removeAllStatements, storedRecords, restoreRecords, STORE_KEYS, bankOffersAllowed, basisOf, bankOnly, avgDaily, statementHistory,
+  ruleAllowed, ruleScope, ruleCovers, ruleKey, sharedLabel, withCategoryRule, regularView, foundList, setRecurringStatus, planImport, addStatement,
+  removeStatement, removeAllStatements, hasOwnStatements, storedRecords, restoreRecords, STORE_KEYS, bankOffersAllowed, basisOf, bankOnly, avgDaily, statementHistory, statementsThin, verdictFor,
   recurringIdFor, BANK_NAME_ID, ymd, sizeBand, scrubParams, recurringEventParams,
   cardBalance, savingsBalance, withTransfer, withoutTransfer, withPurchase, withoutPurchase, withSavePlan, withoutSavePlan,
   transfersOf, purchasesOf, savePlansOf,
@@ -36,7 +36,7 @@ const NB = ' ';
 // Параметры адреса (bridge.js, launchParams). Проверочные — ?debug=1, ?api=fail, ?today=, ?offers=v1 — действуют только
 // с диска и с локального адреса, где работают сценарии проверки и CI; в Android-оболочке и на других адресах их нет.
 // ?hints=0 — сессия юзабилити-теста: «Что посмотреть за 3 минуты» и «Что попробовать» скрыты, чтобы подсказки
-// не решали задачи за участника (U-23)
+// не решали задачи за участника
 const LP = launchParams(location);
 const DEBUG = LP.debug;
 const FAIL_API = LP.failApi;
@@ -154,7 +154,7 @@ const ICON = {
 let counterTimer = 0;
 /**
  * «Мои выписки»: в журнале нет дат и сумм календаря клиента — только коды и счётчики (7.4, П-9). Демо-клиент
- * с выпиской в прогнозе: даты — null, суммы — корзинами шкалы amount_band (metrics.md, B-M17; замечание P-6).
+ * с выпиской в прогнозе: даты — null, суммы — корзинами шкалы amount_band (metrics.md, B-M17): по журналу нельзя восстановить операции выписки.
  */
 function scrub(params) {
   const how = MODE === 'statements' ? 'statements' : basisOf(S) === 'bank_statement' ? 'bank_statement' : null;
@@ -245,7 +245,7 @@ function saveSettings() { store.set(SETTINGS_KEY, { mode: MODE === 'statements' 
 
 /** Согласия: вид, значение, версия текста, дата (без ФИО). offers — только у демо-клиента и только в памяти. */
 const CONSENT = { statement_processing: null, offers: null, statement_offers: null };
-/** Версия текста согласия «Учитывать выписки в предложениях банка» (app/copy.md, 24.12; решение 1). */
+/** Версия текста согласия «Учитывать выписки в предложениях банка» (app/copy.md, 24.12; mvp-v3-spec, И-4; data-protection.md, раздел 5). */
 const STATEMENT_OFFERS_VERSION = 1;
 (function readConsents() {
   const list = store.get(STORE_KEYS.consents);
@@ -458,13 +458,14 @@ function renderHeader() {
   const name = monOf(mk).name;
   let html;
   if (v === 'month') {
-    html = `<button class="ttl" type="button" data-act="year" data-fk="hdr-year" aria-label="${esc(t('aria.month_btn', { month: `${name} ${mk.slice(0, 4)}` }))}"${UI.loading ? ' disabled' : ''}><small>${esc(mk.slice(0, 4))}</small><strong>${te('hdr.month', { month: name })}${ICON.down}</strong></button>`;
+    html = `<button class="ttl" type="button" data-act="year" data-fk="hdr-year" aria-label="${esc(t('aria.month_btn', { month: `${name} ${mk.slice(0, 4)}` }))}"${UI.loading ? ' disabled' : ''}><small>${esc(mk.slice(0, 4))}</small><strong><span class="tt">${te('hdr.month', { month: name })}</span>${ICON.down}</strong></button>`;
   } else if (v === 'spend') {
-    html = `<div class="ttl"><small>${te('hdr.spend_small')}</small><strong>${te('hdr.month', { month: name })} ${esc(+mk.slice(0, 4) !== YEAR ? mk.slice(0, 4) : '')}</strong></div>`;
+    html = `<div class="ttl"><small>${te('hdr.spend_small')}</small><strong><span class="tt">${te('hdr.month', { month: name })}${+mk.slice(0, 4) !== YEAR ? ` ${esc(mk.slice(0, 4))}` : ''}</span></strong></div>`;
   } else if (v === 'offers') {
-    html = `<div class="ttl"><small>${te('hdr.offers_small')}</small><strong>${te('hdr.offers_title')}</strong></div>`;
+    // надзаголовка нет: «к событиям календаря» уже сказано строкой под шапкой (offers.sub)
+    html = `<div class="ttl"><strong><span class="tt">${te('hdr.offers_title')}</span></strong></div>`;
   } else {
-    html = `<div class="ttl"><small>${te('hdr.accounts_small')}</small><strong>${te('hdr.accounts_title')}</strong></div>`;
+    html = `<div class="ttl"><small>${te('hdr.accounts_small')}</small><strong><span class="tt">${te('hdr.accounts_title')}</span></strong></div>`;
   }
   const keepFocus = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.fk === 'hdr-year';
   $('hdrTtl').innerHTML = html;
@@ -533,7 +534,7 @@ function evName(e) {
   }
 }
 function evNote(e) {
-  // месяц выплаты — по графику, а не по дате зачисления: зарплату 10 января 2027 перед праздниками платят 30 декабря (T-10)
+  // месяц выплаты — по графику, а не по дате зачисления: зарплату 10 января 2027 перед праздниками платят 30 декабря
   const mk = e.month || monthKey(e.date);
   const shiftNote = (requested) => {
     if (!requested || requested === e.date) return '';
@@ -554,6 +555,10 @@ function evNote(e) {
     if (e.movedFrom) return t('month.list.note.moved', { old_date: fdate(e.movedFrom) });
     return t(e.status === 'found' && !e.hist ? 'day.event.statement_found' : 'day.event.statement', { mask: e.mask || '' });
   }
+  // оплата в два срока: первая часть — в срок, вторая — в день выплаты; перенос целиком — «перенесено с …»
+  const split = e.src === 'planned' && e.productId ? (S.products || []).find((x) => x.id === e.productId) : null;
+  if (split && e.part === 1) return t('month.list.note.split_now', { to: fdate(split.to) });
+  if (e.src === 'planned' && e.movedFrom) return t(e.part === 2 ? 'month.list.note.split_rest' : 'month.list.note.moved', { old_date: fdate(e.movedFrom) });
   if (e.src === 'planned') return t('month.list.note.semi_planned');
   if (e.src === 'manual') return t(e.freq === 'semi' ? 'month.list.note.manual_semi' : e.freq === 'once' ? 'month.list.note.manual_once' : 'month.list.note.manual_monthly');
   if (e.src === 'save_pay') return `${nameOf(e.billId).lc} · ${rub(e.info)}`;
@@ -577,7 +582,7 @@ function legendOf(key) {
 function charFull(info) {
   const c = CH[info.char.key];
   if (info.char.key === 'payout') {
-    // выплата работодателя — «Выплата: аванс»; поступление из выписки — «Поступление: ООО „Студия Пиксель“» (U-20)
+    // выплата работодателя — «Выплата: аванс»; поступление из выписки — «Поступление: ООО „Студия Пиксель“»
     if (info.payout && PAY[info.payout.src]) return fill(c.full[0], { payout: payw(info.payout.src).nom });
     const name = info.payout ? evName(info.payout) : '';
     return name ? t('day.char.income', { name }) : t('day.char.income_plain');
@@ -594,7 +599,7 @@ function lcFirst(n) {
 }
 /**
  * Название события в середине фразы (aria-label дня, полоса дня): словарная форма из copy.md (17.1) или исходный
- * регистр названия из данных — «ЖКУ» и «ООО „Студия Пиксель“» диктор не читает как «жку» (U-17).
+ * регистр названия из данных — «ЖКУ» и «ООО „Студия Пиксель“» диктор не читает как «жку».
  */
 function evNameIn(e) {
   if (e.src === 'recurring') return nameOf(e.recurringId).lc;
@@ -638,7 +643,7 @@ function splitLine(fc) {
   const parts = [];
   if (fc.card != null && cardT) parts.push(fill(cardT, { card_balance: sgn(fc.card) }, 'month.hero.split'));
   for (const a of accs) parts.push(fill(a.estimated ? accE : accT || '', { mask: a.mask || '', acc_balance: sgn(a.balance) }, 'month.hero.split'));
-  // при одном счёте разбивка повторяет сумму над ней — не показываем (U-21)
+  // при одном счёте разбивка повторяет сумму над ней — не показываем
   return parts.length > 1 ? parts.join(' · ').replace(/ {2,}/g, ' ') : '';
 }
 function lastAccount() {
@@ -657,8 +662,15 @@ function verdictHtml(fc) {
     return `<div class="verdict none"><span class="vi" aria-hidden="true">?</span><span class="vt">${te('month.verdict.no_balance')}</span></div>
 <div class="acts"><button class="btn pri" type="button" data-act="balance" data-fk="set-balance">${te('month.hero.set_balance')}</button></div>`;
   }
-  const v = verdict(fc);
+  const v = verdictFor(S, fc);
   UI.verdict = v;
+  // «Мои выписки»: выписка короткая или регулярных поступлений в ней нет — нехватка «а следующей выплаты нет» была бы
+  // ложной: вместо неё нейтральная строка и кнопка «Запросить выписку» (остаток на сегодня — как есть)
+  if (v.thin) {
+    const text = thinText(v.thin, 'month.verdict.thin_short', 'month.verdict.thin_income');
+    return `<div class="verdict thin"><span class="vi" aria-hidden="true">i</span><span class="vt">${esc(text)}</span></div>
+<div class="acts"><button class="btn sec" type="button" data-act="import-open" data-entry="update" data-fk="thin-import">${te('month.verdict.thin_btn')}</button></div>`;
+  }
   const key = VERDICT_KEY[v.key];
   const p = { gap_date: v.date ? fdate(v.date) : '', deficit: num(v.deficit || 0), payout_gen: payw(v.payout).gen, payday: v.payday ? fdate(v.payday) : '', days: v.days || 0 };
   const text = t(key, p);
@@ -668,10 +680,12 @@ function verdictHtml(fc) {
     queueGap({ date: n ? n.date : v.date, deficit: v.deficit, cause: n ? n.cause : 'spending' });
   }
   const go = t(short ? 'month.verdict.go_short' : 'month.verdict.go_ok');
-  // день выплаты: к выводу — «свободно {сумма}», нажатие ведёт к карточке дня выплаты (U-5)
+  // день выплаты: к выводу — «свободно {сумма}», нажатие ведёт к карточке дня выплаты
   const free = !short && payCardOn() ? ` · ${t('month.verdict.free', { amount: num(PD.suggested) })}` : '';
   return `<button class="verdict ${v.state}" type="button" data-act="verdict" data-state="${v.state}" data-fk="verdict" aria-label="${esc(t('aria.verdict', { verdict: text + free, go }))}"><span class="vi" aria-hidden="true">${short ? '!' : ICON_OK}</span><span class="vt">${short ? teMark(key, p, ['deficit']) : esc(text + free)}</span>${ICON.chev}</button>`;
 }
+/** Почему выписок мало для прогноза: короткая история или нет регулярных поступлений (statementsThin). */
+const thinText = (thin, shortKey, incomeKey) => (thin.short ? t(shortKey, { days: thin.days }) : t(incomeKey));
 function heroHtml() {
   const fc = O.fc;
   const accs = S.accounts || [];
@@ -680,11 +694,16 @@ function heroHtml() {
 <div class="acts"><button class="btn pri full" type="button" data-act="import-open" data-entry="empty" data-fk="empty-add">${te('mode.empty.btn')}</button></div>
 <div class="links"><button class="lnk" type="button" data-act="mode" data-v="api" data-fk="empty-demo">${te('mode.empty.demo_link')}</button><button class="lnk" type="button" data-act="add-open" data-from="empty" data-fk="empty-manual">${te('mode.empty.manual')}</button></div></section>`;
   }
-  const label = accs.length ? 'month.hero.now_label_all' : 'month.hero.now_label';
-  // блок 1 — не выше 140 px на 390×844 (3.4, U-2): источник данных — в строке подписи, вход в импорт — тихой ссылкой
-  // в строке суммы; главное действие экрана остаётся одно — строка-вывод (U-6, J-9)
+  // сумма включает остаток счёта, досчитанный по прогнозу после конца выписки, а разбивки с «≈» под ней нет (один счёт
+  // в «Мои выписки»): знак «≈» — у самой суммы, подпись — «по прогнозу», диктор читает «примерно»
+  const split = fc.noBalance ? '' : splitLine(fc);
+  const own = isStatements() && S.settings && S.settings.balance != null;
+  const est = !fc.noBalance && !split && !own && (fc.accounts || []).some((a) => a.estimated && a.balance != null);
+  const label = est ? 'month.hero.now_label_est' : accs.length ? 'month.hero.now_label_all' : 'month.hero.now_label';
+  // блок 1 — не выше 140 px на 390×844 (3.4): источник данных — в строке подписи, вход в импорт — тихой ссылкой
+  // в строке суммы; главное действие экрана остаётся одно — строка-вывод
   const stale = staleAccount();
-  // «Мои выписки», последняя выписка устарела: одна строка о дате и ссылка «Запросить свежую» вместо двух строк (U-21)
+  // «Мои выписки», последняя выписка устарела: одна строка о дате и ссылка «Запросить свежую» вместо двух строк
   const staleOwn = isStatements() && stale && stale === lastAccount();
   const src = staleOwn ? t('month.hero.stale_short', { mask: stale.mask || '', until: fdate(stale.periodTo) }) : sourceLine();
   let html = `<section class="card glass hero" id="b-hero"><div class="h-top"><span class="lbl">${te(label)}</span>${src ? `<span class="src"><i aria-hidden="true"></i><span>${esc(src)}</span></span>` : ''}</div>`;
@@ -692,8 +711,8 @@ function heroHtml() {
   const link = staleOwn
     ? `<button class="lnk src-l" type="button" data-act="import-open" data-entry="update" data-fk="hero-import">${te('month.hero.stale_link')}</button>`
     : `<button class="lnk src-l" type="button" data-act="import-open" data-entry="home" data-fk="hero-import">${te(isStatements() ? 'acc.add_statements' : 'acc.add')}</button>`;
-  html += `<div class="h-mid"><div class="big${!fc.noBalance && fc.now < 0 ? ' neg' : ''}">${fc.noBalance ? '—' : rub(fc.now)}</div>${src ? link : ''}</div>`;
-  const split = fc.noBalance ? '' : splitLine(fc);
+  const amount = fc.noBalance ? '—' : est ? `<span aria-hidden="true">≈${NB}</span><span class="vh">${te('aria.hero_est')} </span>${rub(fc.now)}` : rub(fc.now);
+  html += `<div class="h-mid"><div class="big${!fc.noBalance && fc.now < 0 ? ' neg' : ''}">${amount}</div>${src ? link : ''}</div>`;
   if (split) html += `<p class="split">${esc(split)}</p>`;
   html += verdictHtml(fc);
   if (UI.pin && !isStatements()) {
@@ -708,7 +727,7 @@ function heroHtml() {
 // Блок 2 — календарь месяца (4.1.2)
 // ---------------------------------------------------------------------
 /**
- * Подпись дня в сетке (J-8, U-10): у прошедших дней подписей нет; серия дней с минусом — одна подпись на первом дне;
+ * Подпись дня в сетке: у прошедших дней подписей нет; серия дней с минусом — одна подпись на первом дне;
  * «доход» и «платёж» — как были; «много трат» — оранжевой чертой без текста, «тихо» и «отдых» — без подписи.
  * Полный текст — в aria-label и листе дня.
  */
@@ -727,7 +746,7 @@ function dayCell(info, opts = {}) {
   const lines = text ? charLines(key) : [];
   const lab = lines.length ? `<span class="cl c-${key}" aria-hidden="true">${lines.map((l) => `<span>${esc(l)}</span>`).join('')}</span>` : '';
   const busy = !past && key === 'busy' ? '<i class="ib" aria-hidden="true"></i>' : '';
-  // сетка по образцу grid (U-17): одна остановка Tab — выбранный, сегодняшний или первый день месяца
+  // сетка по образцу grid: одна остановка Tab — выбранный, сегодняшний или первый день месяца
   return `<button class="${cls.join(' ')}" type="button" role="gridcell" data-act="day" data-date="${d}" data-fk="day|${d}" tabindex="${d === opts.tabDate ? 0 : -1}" aria-selected="${d === UI.sel}" aria-label="${esc(dayAria(info))}"${d === today ? ' aria-current="date"' : ''}><span class="dn" aria-hidden="true">${+d.slice(8, 10)}</span><span class="dots" aria-hidden="true">${dots}</span>${lab}${busy}</button>`;
 }
 function calendarHtml(mk, events) {
@@ -751,13 +770,13 @@ function calendarHtml(mk, events) {
   if (found.length) foot += `<button class="found-row" type="button" data-act="found" data-from="calendar" data-fk="found-cal"><i class="dot sg" aria-hidden="true"></i><span>${te('cal.found_row', { n: found.length })}</span><span class="go" aria-hidden="true">${te('cal.found_btn')}</span></button>`;
   foot += `<div class="links"><button class="lnk" type="button" data-act="events" data-fk="events">${te('cal.events_btn', { month_gen: monOf(mk).gen })}</button><button class="lnk" type="button" data-act="legend" data-fk="legend">${te('cal.legend.open')}</button></div>`;
   if (!inCalendar(mk, S.ctx.cal)) foot += `<p class="nocal">${te('cal.no_prodcal', { year: mk.slice(0, 4) })}</p>`;
-  // выбранный день — полосой под сеткой, в той же карточке: результат нажатия виден сразу (U-2)
+  // выбранный день — полосой под сеткой, в той же карточке: результат нажатия виден сразу
   const strip = `<div id="dayStrip" aria-live="polite">${dayStripHtml(UI.sel, events)}</div>`;
   const title = `${monOf(mk).name} ${mk.slice(0, 4)}`;
   return `<section class="card glass cal" id="b-cal" aria-label="${esc(title)}"><div class="wk" aria-hidden="true">${wk}</div><div class="grid" role="grid" aria-label="${esc(t('aria.cal_grid', { month: title }))}" aria-describedby="calKeys">${grid}</div><p class="vh" id="calKeys">${te('cal.keys_hint')}</p>${strip}<div class="cal-foot">${foot}</div></section>`;
 }
 /**
- * Клавиатура в сетке календаря (U-17): стрелки — по дням и неделям, Home и End — начало и конец недели,
+ * Клавиатура в сетке календаря: стрелки — по дням и неделям, Home и End — начало и конец недели,
  * Page Up и Page Down — тот же день соседнего месяца. Фокус двигается, день выбирают Enter или пробел.
  */
 const GRID_STEP = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
@@ -801,13 +820,13 @@ function evRowHtml(e) {
   const amt = infoEv(e) ? `<span class="a mut">${rub(e.info)}</span>` : `<span class="a${e.amount > 0 ? ' pos' : ''}">${srub(e.amount)}</span>`;
   return `<div class="ev-r"><span class="t">${esc(evName(e))}${chip}</span>${amt}</div>`;
 }
-/** Карточка дня выплаты с продуктом банка на главном экране: тогда вывод называет свободную сумму (U-5). */
+/** Карточка дня выплаты с продуктом банка на главном экране: тогда вывод называет свободную сумму. */
 const payCardOn = () => !!(PD && PD.show && !isStatements() && UI.month === curMonth() && !payTransfer() && (PD.variants.find((v) => v.id === 'save') || {}).product);
 /** Тихая ссылка «Сколько можно отложить» в дне выплаты, пока карточка дня выплаты на главном (дизайн сценариев, 3.4). */
 const payLinkOn = (date) => !!(PD && PD.show && !isStatements() && date === PD.payout.date);
 const payLinkHtml = (fk) => `<button class="lnk" type="button" data-act="scn-goto" data-fk="${fk}">${te('scn.payday.day_link')}</button>`;
 /**
- * Полоса выбранного дня под сеткой (U-2): «Пт, 23 октября · аванс +58 725 ₽ · на конец дня ≈ 59 512 ₽ ›».
+ * Полоса выбранного дня под сеткой: «Пт, 23 октября · аванс +58 725 ₽ · на конец дня ≈ 59 512 ₽ ›».
  * Вся полоса — кнопка, она открывает лист дня; там — все события, «Что можно сделать» и ссылки сценариев.
  */
 function dayStripHtml(date, events) {
@@ -845,7 +864,7 @@ function selectDay(date, btn) {
   const box = $('dayStrip');
   if (box) {
     box.innerHTML = dayStripHtml(date, events);
-    // полоса не должна уйти под таб-бар на коротком экране (U-2)
+    // полоса не должна уйти под таб-бар на коротком экране
     const el = box.firstElementChild;
     if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: reduceMotion() ? 'auto' : 'smooth' });
   }
@@ -866,7 +885,7 @@ function compareText(v, where) {
 const barHtml = (cats) => `<div class="cbar" aria-hidden="true">${cats.map((c) => `<i style="width:${(c.share * 100).toFixed(2)}%;background:${esc(c.color)}"></i>`).join('')}</div>`;
 function catRowHtml(c, from, full) {
   const pct = Math.round(c.share * 100);
-  // доля меньше половины процента — «меньше 1 %», а не «0 %» (U-20)
+  // доля меньше половины процента — «меньше 1 %», а не «0 %»
   const lt1 = pct === 0 && c.amount > 0;
   const chip = full && c.deltaPct != null ? `<span class="dchip ${c.deltaPct > 0 ? 'up' : 'down'}">${te(c.deltaPct > 0 ? 'cat.delta.up' : 'cat.delta.down', { pct: Math.abs(c.deltaPct) })}</span>` : '';
   const aria = t(lt1 ? 'aria.cat_row_lt1' : 'aria.cat_row', { category: catName(c.id), amount: num(c.amount), pct });
@@ -912,6 +931,7 @@ function acceptedList() {
     else if (p.type === 'cut') parts.push(`траты до ${num(p.cap)}${NB}₽ в день`);
     else if (p.type === 'installment') parts.push(`рассрочку на ${nameOf(p.billId).acc}`);
     else if (p.type === 'savings') parts.push(`копилку на ${nameOf(p.billId).acc}`);
+    else if (p.type === 'bill_move') parts.push(`${nameOf(p.billId).acc} ${p.now > 0 ? 'в два срока' : `${fdate(p.to)}`}`);
     else if (p.type === 'income_savings') parts.push(`${num(p.amount)}${NB}₽ из отпускных на накопительный счёт`);
   }
   return parts.join(', ');
@@ -956,7 +976,14 @@ function btn(cls, act, o, label, extra = '') {
  * в минус; кредит, предложения партнёров и копилка с новым минусом главными не бывают. Сброс — в начале блока 6 и вкладки.
  */
 let PRI_USED = false;
-const priOk = (v) => !!v && v.status === 'new' && v.kind !== 'credit' && v.kind !== 'partner' && !(v.effect && !v.effect.ok);
+/**
+ * Копилка к крупному платежу (docs/ux/scenarios.md, 7): не успевает собрать заметную часть платежа (useful: false) —
+ * строка без кнопки; собирает меньше половины — свой заголовок и не главная кнопка экрана.
+ */
+const saveTiny = (v) => !!v && v.type === 'savings' && v.status === 'new' && v.useful === false;
+const saveSmall = (v) => !!v && v.type === 'savings' && v.status !== 'accepted' && v.share != null && v.share < RULES.saveMain;
+const saveTinyLine = (v) => `<p class="mline">${te('month.big.save.tiny', { date: fdate(v.date), saved: num(v.saved), amount: num(v.amount) })}</p>`;
+const priOk = (v) => !!v && v.status === 'new' && v.kind !== 'credit' && v.kind !== 'partner' && !(v.effect && !v.effect.ok) && !saveSmall(v) && !saveTiny(v);
 function priOf(list) {
   if (PRI_USED) return null;
   const v = list.find(priOk) || null;
@@ -964,12 +991,18 @@ function priOf(list) {
   return v;
 }
 /** Крупный платёж, а своих денег хватает: самый низкий день прогноза с даты платежа до конца горизонта не ниже нуля. */
-function ownEnoughLow(n) {
-  if (!n || n.trigger !== 'big_payment' || !n.bill) return null;
-  const m = minBetween(O.fc, n.bill.date, O.fc.to);
-  return m && m.balance >= 0 ? m : null;
-}
+const ownEnoughLow = (n) => (n && n.trigger === 'big_payment' && n.ownLow) || null;
 const ownEnoughRow = (m) => `<div class="vrow st"><p class="vd strong">${te('month.big.own_enough', { low: sgn(m.balance) })}</p></div>`;
+/** Своих денег на крупный платёж не хватает — тот же статус первой строкой, с теми же числами, что в «Предложениях». */
+function ownShortRow(n) {
+  const p = { payout_gen: payw(n.payout).gen, next_payday: n.payday ? fdate(n.payday) : '', min: sgn(n.min.balance) };
+  const text = n.payday ? t('month.big.own_short', p) : t('month.big.own_short', p, (x) => x.replace(/ до \{payout_gen\} \{next_payday\}/, ''));
+  return `<div class="vrow st short"><p class="vd strong">${esc(text)}</p></div>`;
+}
+/** Оплата крупного платежа в два срока или перенос на день выплаты (бесплатный совет). */
+const splitP = (o) => ({ name: nameOf(o.billId).name, name_acc: nameOf(o.billId).acc, now: num(o.now), rest: num(o.rest), date: fdate(o.from), to: fdate(o.to), payout_gen: payw(o.payout).gen });
+const splitTitle = (o, pre = 'month.big.split.title') => t(o.now > 0 ? pre : `${pre}_move`, splitP(o));
+const splitBtn = (o) => t(o.now > 0 ? 'month.big.split.btn' : 'month.big.split.btn_move', splitP(o));
 const CHIP = { credit: 'offers.chip.credit', savings: 'offers.chip.savings', partner: 'offers.chip.partner', advice: 'offers.chip.advice' };
 const chipHtml = (o) => `<span class="chip ${o.kind === 'credit' ? 'wr' : o.kind === 'partner' ? 'ac' : 'ok'}">${te(CHIP[o.kind])}</span>`;
 function termsOf(o) {
@@ -1003,14 +1036,14 @@ function pskText(range) {
 /** ПСК — раньше ставки и шрифтом не мельче (дизайн сценариев, 6.5, 7, 8). Без комиссий ПСК равна ставке — условно. */
 const pskLine = (range, tag = 'p', cls = 'vd cost') => `<${tag} class="${cls}">${te('scenario.credit.psk', { psk_range: pskText(range) })}</${tag}>`;
 const rateLine = (rateApr, cls = 'vd cost') => `<p class="${cls}">${te('scenario.credit.rate', { rate: pctOf(rateApr) })}</p>`;
-/** Ставка — только если она отличается от полной стоимости кредита: иначе это то же число дважды подряд (U-4). */
+/** Ставка — только если она отличается от полной стоимости кредита: иначе это то же число дважды подряд. */
 const rateDiff = (v, cls) => {
   const r = Array.isArray(v.pskRange) && v.pskRange.length === 2 ? v.pskRange : [];
   const same = r.length && r[0] === r[1] && pctTxt(r[0]) === pctTxt(pctNum(v.rateApr));
   return same ? '' : rateLine(v.rateApr, cls);
 };
 /**
- * Срок получения денег по лимиту (правовая рамка, 2.5; J-11): меньше 50 000 ₽ — срока нет и строки нет (0),
+ * Срок получения денег по лимиту (правовая рамка, 2.5): меньше 50 000 ₽ — срока нет и строки нет (0),
  * от 50 000 до 200 000 ₽ включительно — 4 часа, больше — 48; по итоговому лимиту (creditWaitHours в scenarios.js).
  */
 const waitHours = (limit) => creditWaitHours(limit);
@@ -1025,34 +1058,59 @@ function creditLegal(o = {}, cls = 'vd') {
   h += `<p class="${cls} lg">${te('scenario.credit.study', { site_section: t('scn.credit.site_section') })}</p><p class="${cls} lg">${te('scenario.credit.risk')}</p>`;
   return h;
 }
-/** В строке варианта те же обязательные фразы — одним абзацем одним кеглем, не мельче текста строки (U-4). */
+/**
+ * В строке варианта те же обязательные фразы — одним абзацем одним кеглем, не мельче текста строки. У лимита,
+ * посчитанного без согласия «Учитывать выписки», подпись «Посчитано по данным банка…» — первое предложение того же
+ * абзаца, ссылка в «Мои данные» — в его конце (o.note — сам лимит, o.where — место для ключа фокуса).
+ */
 function creditLegalRow(o = {}) {
   const dot = (x) => (/[.!?]$/.test(x) ? x : `${x}.`);
   const parts = [];
+  if (o.note && o.note.bankOnly) parts.push(dot(t('offer.limit.bank_only')));
   if (o.hours) parts.push(t('scenario.card.wait', { hours: o.hours }));
   parts.push(t('scenario.credit.decision'), dot(t('scenario.credit.study', { site_section: t('scn.credit.site_section') })), dot(t('scenario.credit.risk')));
-  return `<p class="vd lg">${esc(parts.join(' '))}</p>`;
+  const link = o.note && o.note.bankOnly
+    ? ` <button class="lnk inl" type="button" data-act="mydata" data-fk="bank-only|${o.where || 'row'}|${esc(o.note.id)}">${te('offer.limit.bank_only_link')}</button>`
+    : '';
+  return `<p class="vd lg${link ? ' bank-note' : ''}">${esc(parts.join(' '))}${link}</p>`;
 }
-/** Одна строка цены кредита: стоимость в рублях и полная стоимость кредита; ставка отдельно — только если она другая (U-4). */
+/** Одна строка цены кредита: стоимость в рублях и полная стоимость кредита; ставка отдельно — только если она другая. */
 function creditPrice(o) {
   const psk = pskText([pctNum(o.rate), pctNum(o.rate)]);
   if (o.type === 'limit') return `<p class="vd cost">${te('month.gap.limit.price', { cost: num(o.cost), days: o.days, psk_range: psk })}</p>`;
   const tm = termsOf(o);
   return `<p class="vd cost">${te('month.big.inst.price', { overpay: num(tm.overpay), psk_range: psk })}</p>`;
 }
-/** Лимит без согласия «Учитывать выписки»: посчитан только по данным банка — подпись и ссылка на переключатель (И-4). */
+/**
+ * Лимит закрывает не весь минус: больше лимита банк не предлагает ('cap'), взносы в копилку в лимит не входят
+ * ('savings') или сумму банк посчитал только по своим данным, а календарь учитывает выписку ('bank'). У 'bank' минус
+ * может остаться и при лимите не меньше нехватки (другие дни) — тогда текст называет минимум после лимита.
+ * where — место: row (блок 6), feed («Предложения»), sheet (лист лимита: ключи таблицы — для его строки «Что даёт»).
+ */
+const LIMIT_PARTIAL = {
+  row: { cap: 'month.gap.limit.partial', savings: 'month.gap.limit.partial_save', bank: 'month.gap.limit.partial_bank', bank_min: 'month.gap.limit.partial_bank_min' },
+  feed: { cap: 'offer.limit.feed.text_partial', savings: 'offer.limit.feed.text_partial_save', bank: 'offer.limit.feed.text_partial_bank', bank_min: 'offer.limit.feed.text_partial_bank_min' },
+  sheet: { cap: 'offer.limit.sheet.gives_partial', savings: 'offer.limit.sheet.gives_partial_save', bank: 'offer.limit.sheet.gives_partial_bank', bank_min: 'offer.limit.sheet.gives_partial_bank_min' },
+};
+const partialKind = (o) => (o.partialWhy === 'savings' ? 'savings' : o.partialWhy === 'bank' ? (o.limit < o.deficit ? 'bank' : 'bank_min') : 'cap');
+function limitPartial(o, where) {
+  return t(LIMIT_PARTIAL[where][partialKind(o)], { limit: num(o.limit), deficit: num(o.deficit), min_after: sgn(o.minAfter) });
+}
+/** Лимит без согласия «Учитывать выписки»: посчитан только по данным банка — подпись и ссылка на переключатель в листе лимита. */
 const bankOnlyNote = (o, where = 'row') => (o && o.bankOnly ? `<div class="row-link bank-note"><p class="vd sm" style="margin:0">${te('offer.limit.bank_only')}</p><button class="lnk" type="button" data-act="mydata" data-fk="bank-only|${where}|${esc(o.id)}">${te('offer.limit.bank_only_link')}</button></div>` : '');
 
 function variantRow(v, need, cls, screen) {
+  // копилка, которая не успевает, — строка без кнопки: это не вариант, offer_shown не пишется
+  if (saveTiny(v)) return saveTinyLine(v);
   queueShown(v, screen);
   const pw = payw(v.payout || (need && need.payout));
   const head = `<div class="tags">${chipHtml(v)}</div>`;
   const sc = ` data-screen="${screen}"`;
   if (v.type === 'limit') {
     if (v.status === 'hidden') return `<div class="vrow off"><p class="vd">${te('month.gap.limit.hidden')}</p><div class="acts">${btn('sec', 'offer-restore', v, te('month.gap.limit.restore'))}</div></div>`;
-    const partial = v.partial ? `<p class="vd">${te(v.partialWhy === 'savings' ? 'month.gap.limit.partial_save' : 'month.gap.limit.partial', { limit: num(v.limit), deficit: num(v.deficit) })}</p>` : '';
+    const partial = v.partial ? `<p class="vd">${esc(limitPartial(v, 'row'))}</p>` : '';
     return `<div class="vrow credit">${head}<h4>${te('month.gap.limit.title', { limit: num(v.limit), payday: fdate(v.payday) })}</h4>
-${creditPrice(v)}${partial}${bankOnlyNote(v)}${creditLegalRow({ hours: waitHours(v.limit) })}
+${creditPrice(v)}${partial}${creditLegalRow({ hours: waitHours(v.limit), note: v, where: 'row' })}
 <div class="acts pair">${btn('sec', 'offer-open', v, te('month.gap.limit.btn', { limit: num(v.limit) }), sc)}${btn('sec', 'offer-decline', v, te('offer.limit.decline'), sc)}</div></div>`;
   }
   if (v.type === 'move') {
@@ -1060,6 +1118,11 @@ ${creditPrice(v)}${partial}${bankOnlyNote(v)}${creditLegalRow({ hours: waitHours
     return `<div class="vrow">${head}<h4>${te('month.gap.move.title', { name_acc: r.acc, new_date: fdate(v.to) })}</h4>
 <p class="vd free">${te('month.gap.move.short')}</p>${v.partial ? `<p class="vd bad">${te('month.gap.move.partial', { min_after: sgn(v.minAfter) })}</p>` : ''}
 <div class="acts">${btn(cls, 'offer-apply', v, te('month.gap.move.btn', { new_date: fdate(v.to) }), sc)}</div></div>`;
+  }
+  if (v.type === 'bill_move') {
+    return `<div class="vrow">${head}<h4>${esc(splitTitle(v))}</h4>
+<p class="vd free">${te('month.big.split.short')}</p>${v.partial ? `<p class="vd bad">${te('month.big.split.partial', { min_after: sgn(v.minAfter) })}</p>` : ''}
+<div class="acts">${btn(cls, 'offer-apply', v, esc(splitBtn(v)), sc)}</div></div>`;
   }
   if (v.type === 'cut') {
     return `<div class="vrow">${head}<h4>${esc(cutTitle(v, 'month.gap.cut.title'))}</h4><p class="vd free">${te('month.gap.cut.short', cutP(v))}</p>
@@ -1073,9 +1136,10 @@ ${creditPrice(v)}${creditLegalRow()}
 <div class="acts pair">${btn('sec', 'offer-open', v, te('month.big.inst.btn', { amount: num(v.amount) }), sc)}${btn('sec', 'offer-decline', v, te('offer.inst.decline'), sc)}</div></div>`;
   }
   if (v.type === 'savings') {
-    // выполнимая копилка (U-1): взнос меньше полного, к платежу накопится только часть — так и сказано
+    // выполнимая копилка: взнос меньше полного, к платежу накопится только часть — так и сказано; меньше половины
+    // платежа — заголовок говорит, что больше откладывать без нового минуса нельзя
     const part = v.partial ? `<p class="vd">${te('month.big.save.partial', { date: fdate(v.date), saved: num(v.saved), amount: num(v.amount) })}</p>` : '';
-    return `<div class="vrow">${head}<h4>${te('month.big.save.title', { per: num(v.per) })}</h4>
+    return `<div class="vrow">${head}<h4>${te(saveSmall(v) ? 'month.big.save.title_small' : 'month.big.save.title', { per: num(v.per) })}</h4>
 ${part}<p class="vd free">${te('month.big.save.cost', { interest: num(v.interest), save_rate: pctOf(v.rate) })}</p><p class="vd${v.effect && !v.effect.ok ? ' bad' : ''}">${esc(saveEffect(v))}</p>
 <div class="acts">${btn(cls, 'offer-open', v, te('month.big.save.btn', { per: num(v.per) }), sc)}</div></div>`;
   }
@@ -1113,6 +1177,10 @@ function acceptedRows(list) {
       title = t('month.big.accepted.inst.title', { months: p.months, monthly: num(p.monthly) });
       text = t('month.big.accepted.inst.text', { date: fdate(p.date), amount: num(p.amount), first_date: fdate(p.first_date), last_date: fdate(p.last_date), overpay: num(p.overpay) });
       b = t('month.big.accepted.inst.btn');
+    } else if (p.type === 'bill_move') {
+      title = splitTitle(p, 'month.big.accepted.split.title');
+      text = t('month.big.accepted.split.text');
+      b = t('month.big.accepted.split.btn', splitP(p));
     } else if (p.type === 'savings') {
       title = t('month.big.accepted.save.title', { name_acc: nameOf(p.billId).acc, per: num(p.per) });
       const saved = p.per * p.dates.length;
@@ -1138,7 +1206,23 @@ function needHeads(n) {
   const p = { gap_date: fdate(n.date), deficit: num(n.deficit), payout_gen: payw(n.payout).gen };
   return [n.payday ? t('month.need.gap_head', p) : t('month.need.gap_head', p, (s) => s.replace(/ до \{payout_gen\}/, '')), t('month.gap.variants')];
 }
-function needSection(c) {
+/** Раздел без вариантов (бесплатных нет — нет и кредита, C-17): на главном — одна строка, как тупики «Предложений». */
+const deadEnd = (c) => !!(c.need && c.need.trigger === 'gap' && c.need.noFree && !c.variants.length && !c.accepted.length);
+/** У потребности есть варианты в «Предложениях», которых нет на главном (кредит вне слота, копилка при «своих хватит»). */
+function offersElsewhere(c) {
+  const n = c.need;
+  if (isStatements() || !n) return false;
+  if (n.creditOfferId && !c.slot) return true;
+  const g = O.groups.find((x) => x.id === n.id);
+  const allowed = bankOffersAllowed(S);
+  return !!(n.ownLow && g && g.offers.some((o) => o.status === 'new' && (allowed || (o.kind !== 'credit' && o.kind !== 'partner'))));
+}
+/**
+ * Раздел блока 6. opts.pri — раздел первый в блоке и карточки дня выплаты над ним нет: только здесь может стоять
+ * главная (залитая) кнопка экрана (4.1.6, п. 11). opts.noAll — переход в «Предложения» уже есть в строке «Ещё N раз…»
+ * внизу блока: второй такой ссылки в разделе нет.
+ */
+function needSection(c, opts = {}) {
   const n = c.need;
   if (!n) {
     const p0 = c.products[0] || {};
@@ -1146,16 +1230,20 @@ function needSection(c) {
     return `<div class="need" id="${gid(c.id)}" data-group="${esc(c.id)}" tabindex="-1"><p class="nhead">${esc(head)}</p>${acceptedRows(c.products)}</div>`;
   }
   if (n.trigger === 'gap' && n.cause !== 'savings') queueGap(n);
+  // нехватка без вариантов: заголовок «Что можно сделать» над тупиком не ставим — даты, минимум и что будет дальше одной строкой
+  if (deadEnd(c)) return `<div class="need dead" id="${gid(n.id)}" data-group="${esc(n.id)}" data-trigger="${n.trigger}" tabindex="-1"><p class="mline">${esc(deadEndsText([n]))}</p></div>`;
   const [head, title] = needHeads(n);
   let html = `<div class="need" id="${gid(n.id)}" data-group="${esc(n.id)}" data-trigger="${n.trigger}" tabindex="-1"><p class="nhead">${esc(head)}</p><h3 id="${gid(n.id)}-t">${esc(title)}</h3>`;
   html += acceptedRows(c.accepted);
-  // своих денег на крупный платёж хватает — первой строкой статус без кнопки, варианты после него (scenarios.md, 7)
+  // крупный платёж: первой строкой — хватит ли своих денег (без кнопки), варианты после неё (scenarios.md, 7).
+  // «Своих хватит» — копилка и рассрочка только в «Предложениях», на главном их нет
   const own = ownEnoughLow(n);
   if (own) html += ownEnoughRow(own);
-  // главная кнопка — одна на экран (4.1.6, п. 11); кредит не выделяется ярче бесплатных
-  const pri = priOf(c.variants);
-  // без ответа на согласие — строка «Банк может предложить…» на месте кредитной (U-8): у нехватки — первой, у платежа — после копилки
-  const teaser = offersTeaser(n, 'need');
+  else if (n.trigger === 'big_payment' && n.deficit > 0) html += ownShortRow(n);
+  // главная кнопка — одна на экран и только в первом разделе блока; кредит не выделяется ярче бесплатных
+  const pri = opts.pri ? priOf(c.variants) : null;
+  // без ответа на согласие — строка «Банк может предложить…» на месте кредитной: у нехватки — первой, у платежа — после вариантов
+  const teaser = own ? '' : offersTeaser(n, 'need');
   if (teaser && n.trigger === 'gap') html += teaser;
   html += c.variants.map((v) => variantRow(v, n, v === pri ? 'pri' : 'sec', 'month')).join('');
   if (teaser && n.trigger !== 'gap') html += teaser;
@@ -1164,16 +1252,16 @@ function needSection(c) {
   if (n.trigger === 'gap' && !n.payday) html += `<p class="mline">${esc(noPaydayText())}</p>`;
   if (n.trigger === 'gap' && n.cutInfo && !n.cutInfo.available && !n.noFree) html += `<p class="mline">${esc(cutUnavailable(n.cutInfo))}</p>`;
   if (n.trigger === 'gap' && n.noFree) html += `<p class="mline">${esc(noFreeText(n))}</p>`;
-  if (n.trigger === 'big_payment' && n.noSave) html += `<p class="mline">${te('month.big.save.none')}</p>`;
+  if (n.trigger === 'big_payment' && n.noSave && !own) html += `<p class="mline">${te('month.big.save.none')}</p>`;
   const links = [];
-  const first = c.variants.find((v) => v.status === 'new');
+  const first = c.variants.find((v) => v.status === 'new' && !saveTiny(v));
   if (first) links.push(whyLink(n.cause === 'savings' ? { ...first, whyKey: 'savings_gap' } : first, 'month'));
-  if (!isStatements() && n.creditOfferId && !c.slot) links.push(`<button class="lnk" type="button" data-act="goto-offers" data-group="${esc(n.id)}" data-fk="all|${esc(n.id)}">${te('month.all_variants')}</button>`);
+  if (!opts.noAll && offersElsewhere(c)) links.push(`<button class="lnk" type="button" data-act="goto-offers" data-group="${esc(n.id)}" data-fk="all|${esc(n.id)}">${te('month.all_variants')}</button>`);
   if (links.length) html += `<div>${links.join('')}</div>`;
   return `${html}</div>`;
 }
 function needsHtml(mk) {
-  if (O.fc.noBalance) return '';
+  if (O.fc.noBalance || O.fc.thin) return '';
   const mv = monthView(S, mk, O);
   if (mv.past) return '';
   PRI_USED = false;
@@ -1182,16 +1270,21 @@ function needsHtml(mk) {
   const pay = mk === curMonth() ? paydayHtml() : '';
   let cards = mv.cards;
   if (pay) { const big = cards.find((c) => c.need && c.need.trigger === 'big_payment'); cards = big ? [big] : cards.slice(0, 1); }
-  let html = pay + cards.map(needSection).join('');
-  const hasCreditNeed = cards.some((c) => c.need && (c.need.trigger === 'big_payment' || c.need.cause !== 'savings'));
+  // потребности сверх двух разделов — строкой «Ещё N раз…» с одной кнопкой в «Предложения»; ссылка «Все варианты»
+  // из раздела переезжает в эту строку, чтобы два перехода в одну вкладку не стояли подряд
+  const byMonth = new Map();
+  for (const n of mv.moreNeeds) { const k = monthKey(n.date); if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(n); }
+  const merged = !isStatements() && byMonth.size > 0;
+  // карточка дня выплаты — две равные кнопки, ничего не выбрано заранее: залитой кнопки на главном тогда нет (4.1.6)
+  let html = pay + cards.map((c, i) => needSection(c, { pri: !pay && i === 0, noAll: merged })).join('');
+  const hasCreditNeed = cards.some((c) => c.need && !deadEnd(c) && !c.need.ownLow && (c.need.trigger === 'big_payment' || c.need.cause !== 'savings'));
   // причина, по которой кредитной строки нет: сначала режим, потом согласие (4.1.6)
   if (hasCreditNeed && isStatements()) html += `<p class="mline">${te('month.need.credit_off_mode')}</p>`;
   else if (hasCreditNeed && S.offersConsent === false) html += `<div class="row-link"><p class="mline" style="margin:0!important">${te('consent.offers.off_hint')}</p><button class="lnk" type="button" data-act="mydata" data-fk="need-data">${te('month.need.offers_link')}</button></div>`;
-  const byMonth = new Map();
-  for (const n of mv.moreNeeds) { const k = monthKey(n.date); byMonth.set(k, (byMonth.get(k) || 0) + 1); }
-  for (const [k, cnt] of byMonth) {
-    const line = t('month.more_gaps', { n: cnt, month_prep: monOf(k).prep }, isStatements() ? (s) => s.replace(/ Подробности.*$/, '') : undefined);
-    html += `<div class="row-link"><p class="mline" style="margin:0!important">${esc(line)}</p>${isStatements() ? '' : `<button class="lnk" type="button" data-act="goto-offers" data-fk="more|${k}">${te('month.more_gaps.btn')}</button>`}</div>`;
+  for (const [k, list] of byMonth) {
+    const line = t('month.more_gaps.short', { n: list.length, month_prep: monOf(k).prep });
+    const target = list.find((n) => !n.noFree);
+    html += `<div class="row-link"><p class="mline" style="margin:0!important">${esc(line)}</p>${isStatements() ? '' : `<button class="lnk" type="button" data-act="goto-offers"${target ? ` data-group="${esc(target.id)}"` : ''} data-fk="more|${k}">${te('month.all_variants')}</button>`}</div>`;
   }
   if (!isStatements()) {
     // в день отпускных карточка дня выплаты заменяет подсказку «Отложить из отпускных», а не дублирует её (5)
@@ -1213,7 +1306,8 @@ function monthHtml() {
   let html = heroHtml();
   html += calendarHtml(mk, events);
   if (!empty) html += catsHtml(mk);
-  if (!O.fc.noBalance) html += forecastHtml(mk);
+  // выписок мало для прогноза (fc.thin) — блока прогноза нет, как и без остатка: вывод блока 1 просит выписку подлиннее
+  if (!O.fc.noBalance && !O.fc.thin) html += forecastHtml(mk);
   html += needsHtml(mk);
   return html;
 }
@@ -1329,11 +1423,11 @@ function saveEffectHtml(a) {
   const txt = te('scn.save.effect', { left: num(a.leftOnCard), date: fdate(lw.until), low: sgn(lw.balance) });
   return a.aboveSuggested ? warn(txt) : `<p class="vd" id="scnEff">${txt}</p>`;
 }
-/** Доход одной строкой (U-5): проценты в месяц, ставка, «до НДФЛ», «условно» и «ставку банк может изменить». */
+/** Доход одной строкой: проценты в месяц, ставка, «до НДФЛ», «условно» и «ставку банк может изменить». */
 const incomeLine = (a, rate) => (a && a.interest ? `<p class="vd" id="scnInc">${te('scn.save.income_one', { income: num(a.interest.perMonth), rate: pctOf(rate) })}</p>` : '');
 /** Остальные оговорки счёта (правило начисления, снятие) — без строки ставки: она уже в строке дохода. */
 const saveTermsRest = (lines, rate) => saveTermsLines((lines || []).filter((k) => k !== 'scenario.save.rate'), rate);
-/** Лист «Выбрать сумму»: ползунок, поле, последствие, доход, «Как посчитали» и кнопка перевода (U-5). */
+/** Лист «Выбрать сумму»: ползунок, поле, последствие, доход, «Как посчитали» и кнопка перевода. */
 function chooseSheetHtml() {
   const sc = PD;
   const v = sc && sc.show ? sc.variants.find((x) => x.id === 'save') : null;
@@ -1368,7 +1462,7 @@ function chooseSheet(opener) {
   openSheet('scn-choose', chooseSheetHtml, opener);
 }
 /**
- * Карточка дня выплаты — первый раздел блока 6 (U-5): выплата, «По прогнозу свободно», полоса «отложить · остаётся
+ * Карточка дня выплаты — первый раздел блока 6: выплата, «По прогнозу свободно», полоса «отложить · остаётся
  * на карте», две равные кнопки и ссылка «Выбрать сумму»; ползунок и оговорки — в листе. После перевода — строка-статус.
  */
 function paydayHtml() {
@@ -1386,6 +1480,13 @@ function paydayHtml() {
   const title = t('scn.payday.title', { amount: num(sc.suggested) });
   let h = `<div class="need scn" id="scn-pay" role="region" tabindex="-1" aria-label="${esc(t('scn.aria.card', { title }))}">`;
   h += `<p class="nhead">${te('scn.payday.head', { payout: payw(sc.payout.kind).cap, date: fdate(sc.payout.date), amount: num(sc.payout.amount) })}</p><h3>${esc(title)}</h3>`;
+  // «свободно» уже оставляет на карте деньги на крупный платёж окна 3 — так и сказано, чтобы сумма карточки
+  // и раздел этого платежа ниже не выглядели двумя ответами на один вопрос
+  const big = sc.upcomingLow && sc.upcomingLow.payment;
+  if (big) {
+    const bill = ((S.ctx.planned && S.ctx.planned.bills) || []).find((b) => b.date === big.date);
+    h += `<p class="sub">${bill ? te('scn.payday.after_big', { name_acc: nameOf(bill.id).acc, date: fdate(big.date) }) : te('scn.payday.after_big_pay', { amount: num(big.amount), date: fdate(big.date) })}</p>`;
+  }
   if (sc.payout.kind === 'vacation_pay') h += `<p class="sub">${te('scn.vacation.cap')}</p>`;
   // «Не сейчас» и «Не предлагать» — общие для обоих видов карточки; «Не сейчас» есть только здесь: кредита в карточке нет
   const laterLinks = `<button class="lnk" type="button" data-act="scn-later" data-fk="scn-later">${te('scenario.later')}</button><button class="lnk" type="button" data-act="scn-optout" data-fk="scn-optout">${te('scenario.optout')}</button>`;
@@ -1556,7 +1657,7 @@ function scnWhy(b) {
 // --- «Планирую покупку» (6.1–6.7): отдельный экран — форма, потом результат на том же экране ---
 const firstCredit = (sc) => { const v = sc.variants.find((x) => CREDIT_IDS.includes(x.id)); return v ? v.id : null; };
 function buyOpen(from, date, opener) {
-  if (UI.loading || O.fc.noBalance || sheetOpen('buy')) return;
+  if (UI.loading || O.fc.noBalance || O.fc.thin || sheetOpen('buy')) return;
   scnTrack([scenarioEvent('purchase_open', null, { from })]);
   BUY = { from, amount: '', amt: 0, date: okDate(date) && date >= asOf() ? date : '', regular: false, useSavings: false, err: {}, sc: null, inp: null, credit: null, term: null, decided: false, why: false };
   openSheet('buy', buyHtml, opener, { full: true, onClose: buyClosed });
@@ -1658,7 +1759,7 @@ function buyRowHtml(B, v) {
 <div class="acts"><button class="btn sec full" type="button" data-act="buy-add" data-v="own" data-fk="b-own">${te('scn.own.btn')}</button></div></div>`;
   }
   if (v.id === 'move') {
-    const p = { date: v.date ? fdate(v.date) : '', wish_date: fdate(sc.date), low_date: fdate(v.atTarget.date), low: sgn(v.atTarget.balance), until: fdate(buyLastDay(B)) };
+    const p = { date: v.date ? fdate(v.date) : '', wish_date: fdate(sc.date), low_date: fdate(v.atTarget.date), low: sgn(v.atTarget.balance), until: fdate(v.until || buyLastDay(B)) };
     return `<div class="vrow">${chipNa('offers.chip.advice')}<h4>${te('scn.move.title')}</h4><p class="vd">${te(v.beyond ? 'scenario.move.beyond' : 'scenario.move', p)}</p>${v.beyond ? '' : `
 <div class="acts"><button class="btn sec full" type="button" data-act="buy-add" data-v="move" data-fk="b-move">${te('scn.move.btn', { date: fdate(v.date) })}</button></div>`}</div>`;
   }
@@ -1675,8 +1776,8 @@ function buyRowHtml(B, v) {
 <div class="acts"><button class="btn sec full" type="button" data-act="buy-plan" data-fk="b-plan">${te('scn.saveplan.btn')}</button></div></div>`;
   }
   if (v.id === 'keep') {
-    // «Пока не решать» — не способ оплаты: без чипа (U-7)
-    return `<div class="vrow"><h4>${te('scenario.keep.purchase')}</h4><p class="vd">${te('scenario.keep.effect', { date: fdate(v.until), amount: sgn(v.low.balance) })}</p>
+    // «Пока не решать» — не способ оплаты: без чипа; последствие — с датой самого низкого дня, как у своих денег
+    return `<div class="vrow"><h4>${te('scenario.keep.purchase')}</h4><p class="vd">${te('scenario.keep.effect_low', { date: fdate(v.low.date), amount: sgn(v.low.balance) })}</p>
 <div class="acts"><button class="btn sec full" type="button" data-act="buy-keep" data-fk="b-keep">${te('scn.buy.keep.btn')}</button></div></div>`;
   }
   return '';
@@ -1695,31 +1796,36 @@ function effectTable(rows, withLow) {
 function planTable(pays) {
   return `<table class="mtab"><thead><tr><th scope="col">${te('scn.terms.col_date')}</th><th scope="col">${te('scn.terms.col_amount')}</th></tr></thead><tbody>${(pays || []).map((p) => `<tr><th scope="row">${esc(fdate(p.date))}</th><td>${esc(rub(p.amount))}</td></tr>`).join('')}</tbody></table>`;
 }
+/** «17 декабря — 50 000 ₽ из отпускных»: план возврата карты по прогнозу — в строке карты. */
+const cardPlanText = (B, v) => v.plan.payments.map((p) => t('scn.card.plan_item', { date: fdate(p.date), amount: num(p.amount), payout_gen: payoutGenOn(B, p.date) })).join(', ');
+/** «Следующие 2 месяца свободных денег будет меньше…»; если месяц один — «В декабре…». */
+function cardNextText(v) {
+  const paid = v.monthly.filter((m) => m.payment > 0);
+  return v.nextMonths.n === 1 && paid.length ? te('scn.card.next_one', { month_prep: monOf(paid[0].month).prep, per_month: num(v.nextMonths.perMonth) }) : te('scenario.card.next', { n: v.nextMonths.n, per_month: num(v.nextMonths.perMonth) });
+}
 /** Из какой выплаты платёж плана возврата карты: выплата банка в этот день по ряду прогноза расчёта. */
 function payoutGenOn(B, date) {
   const d = ((B.inp && B.inp.days) || []).find((x) => x.date === date);
   const e = d && (d.events || []).find((x) => x.src === 'salary' || x.src === 'advance' || x.src === 'vacation_pay');
   return payw(e ? e.src : '').gen;
 }
-/** Одна кредитная строка (6.5): порядок строк обязательный — ПСК раньше ставки, предупреждения дословно, кнопка — к условиям. */
+/**
+ * Одна кредитная строка (6.5): порядок строк обязательный — ПСК раньше ставки, предупреждения дословно, кнопка — к условиям.
+ * В строке — только то, что нужно для сравнения: цена, план возврата и обязательные фразы; таблица по месяцам, «обычно
+ * остаётся», минимальный платёж и правила льготного периода — в листе «Условия продукта», куда ведёт кнопка строки.
+ */
 function creditRowHtml(B, v) {
-  const sc = B.sc;
   let h = `<div class="vrow credit" id="bCredit" tabindex="-1">${chipNa('offers.chip.credit')}`;
   if (v.id === 'credit_card') {
     h += `<h4>${te('scn.card.title', { amount: num(v.amount) })}</h4>${pskLine(v.pskRange)}${rateDiff(v)}`;
     const cost = !v.plan.withinGrace ? te('scenario.card.interest', { date: fdate(v.interest.date), overpay: num(v.interest.overpay) })
       : v.serviceFee > 0 ? te('scenario.card.nointerest', { amount: num(v.amount), grace_end: fdate(v.graceEnd), fee: num(v.serviceFee) })
         : te('scenario.card.free', { amount: num(v.amount), grace_end: fdate(v.graceEnd) });
-    h += `<p class="vd">${cost}</p>`;
-    if (v.late) h += `<p class="vd">${te('scenario.card.late', { grace_end: fdate(v.graceEnd), overpay: num(v.late.overpay) })} ${te('scn.card.late_month', { interest: num(v.late.perMonth) })}</p>`;
-    const plan = v.plan.payments.map((p) => t('scn.card.plan_item', { date: fdate(p.date), amount: num(p.amount), payout_gen: payoutGenOn(B, p.date) })).join(', ');
-    h += `<p class="vd">${te('scn.card.plan', { plan })}</p>`;
-    if (v.typicalFree != null) h += `<p class="vd">${te('scenario.card.typical', { typical: num(v.typicalFree) })}</p>`;
-    const paid = v.monthly.filter((m) => m.payment > 0);
-    h += `<p class="vd">${v.nextMonths.n === 1 && paid.length ? te('scn.card.next_one', { month_prep: monOf(paid[0].month).prep, per_month: num(v.nextMonths.perMonth) }) : te('scenario.card.next', { n: v.nextMonths.n, per_month: num(v.nextMonths.perMonth) })}</p>`;
-    h += `<p class="lbl mt">${te('scn.terms.effect')}</p>${effectTable(v.monthly, true)}`;
-    h += `<p class="vd">${te('scenario.card.min', { min_pay: num(v.minPayment) })}</p>`;
-    if (v.graceOn === 'purchases') h += `<p class="vd">${te('scenario.card.grace_on')}</p>`;
+    // две строки цены одним абзацем: сколько стоит по плану и сколько — если не вернуть в льготный период
+    const late = v.late ? ` ${te('scenario.card.late', { grace_end: fdate(v.graceEnd), overpay: num(v.late.overpay) })} ${te('scn.card.late_month', { interest: num(v.late.perMonth) })}` : '';
+    h += `<p class="vd">${cost}${late}</p>`;
+    h += `<p class="vd">${te('scn.card.plan', { plan: cardPlanText(B, v) })}</p>`;
+    // условие, при котором льготный период кончается раньше, уточняет строку цены — оно остаётся рядом с ней
     if (v.graceBreak) h += `<p class="vd">${te('scenario.card.grace_break', { condition: v.graceBreak })}</p>`;
     h += creditLegalRow({ hours: v.wait.hours });
     h += `<div class="acts"><button class="btn sec full" type="button" data-act="scn-terms" data-v="credit_card" data-fk="b-card">${te('scn.card.btn')}</button></div>`;
@@ -1730,11 +1836,7 @@ function creditRowHtml(B, v) {
     const focusM = okOpts.some((o) => o.months === B.term) ? B.term : okOpts.length ? okOpts[0].months : null;
     h += `<div class="iterms" role="radiogroup" aria-label="${esc(t('scn.inst.choose'))}">${v.options.map((o) => `<button type="button" role="radio" class="${o.ok ? '' : 'off'}" aria-checked="${B.term === o.months}" tabindex="${o.months === focusM ? 0 : -1}" data-act="buy-term" data-months="${o.months}" data-fk="b-term|${o.months}"${o.ok ? '' : ' aria-disabled="true"'}><span>${te('scenario.inst.terms', { months: o.months, monthly: num(o.monthly), overpay: num(o.overpay) })}</span>${o.ok ? '' : `<small>${te('scn.inst.term_off')}</small>`}</button>`).join('')}</div>`;
     const o = okOpts.find((x) => x.months === B.term);
-    if (o) {
-      h += `<p class="vd">${te('scenario.inst.next', { n: o.nextMonths.n, monthly: num(o.monthly) })}</p>`;
-      if (sc.typicalFree != null) h += `<p class="vd">${te('scenario.card.typical', { typical: num(sc.typicalFree) })}</p>`;
-      h += `<p class="lbl mt">${te('scn.terms.effect')}</p>${effectTable(o.freeByMonth.filter((m) => m.payment > 0), false)}`;
-    }
+    if (o) h += `<p class="vd">${te('scenario.inst.next', { n: o.nextMonths.n, monthly: num(o.monthly) })}</p>`;
     h += creditLegalRow();
     h += o ? `<div class="acts"><button class="btn sec full" type="button" data-act="scn-terms" data-v="installment" data-fk="b-inst">${te('scn.inst.btn', { months: o.months })}</button></div>` : `<p class="vd">${te('scn.inst.choose')}</p>`;
   }
@@ -1768,8 +1870,8 @@ function buyResultHtml(B) {
   let h = `<div class="buy-sum"><p>${te('scn.buy.summary', { amount: num(sc.amount), date: fdate(sc.date) })}</p><button class="lnk" type="button" data-act="buy-edit" data-fk="b-edit">${te('scn.buy.edit')}</button></div>`;
   const ans = own.id === 'own' ? ['scn.buy.sum_own', 'good', {}] : own.beyond ? ['scn.buy.sum_beyond', 'bad', {}] : ['scn.buy.sum_move', 'warn', { date: fdate(own.date) }];
   h += `<p class="ans" id="bAns" tabindex="-1"><i class="adot ${ans[1]}" aria-hidden="true"></i><span>${te(ans[0], ans[2])}</span></p>`;
-  // «обычно остаётся» — одной строкой; если на экране кредитная строка, то же число уже в ней (6.4, п. 3)
-  if (!credit) h += `<p class="sub">${sc.typicalFree != null ? te('scn.buy.typical', { typical: num(sc.typicalFree) }) : te('scn.buy.typical_none')}</p>`;
+  // «обычно остаётся» — одной строкой под ответом; в кредитной строке этого числа нет, оно — в листе условий (6.4, п. 3)
+  h += `<p class="sub">${sc.typicalFree != null ? te('scn.buy.typical', { typical: num(sc.typicalFree) }) : te('scn.buy.typical_none')}</p>`;
   h += `<div class="vgroup" role="group" aria-label="${esc(t('scn.aria.variants'))}">${free.map((v) => buyRowHtml(B, v)).join('')}${credit ? creditRowHtml(B, credit) : ''}</div>`;
   h += creditFootHtml(B, credit, other);
   h += `<p class="mline">${te('scenario.note.calc')}</p>`;
@@ -1856,9 +1958,13 @@ function termsHtml(sc, v, amount) {
     h += `<div class="plate">${pskLine(v.pskRange, 'p', 'tl-b')}${rateDiff(v, 'tl-b')}<p>${te('scn.terms.psk_rub', { overpay: num(v.pskRub) })}</p>${v.serviceFee > 0 ? `<p>${te('scn.terms.fee', { fee: num(v.serviceFee) })}</p>` : ''}</div>`;
     h += `<p class="tl">${te('scn.terms.grace', { days: v.graceDays })}</p>`;
     if (v.graceOn === 'purchases') h += `<p class="tl">${te('scenario.card.grace_on')}</p>`;
+    if (v.graceBreak) h += `<p class="tl">${te('scenario.card.grace_break', { condition: v.graceBreak })}</p>`;
     h += `<p class="tl">${te('scenario.card.min', { min_pay: num(v.minPayment) })}</p>`;
     if (v.late) h += `<p class="tl">${te('scenario.card.late', { grace_end: fdate(v.graceEnd), overpay: num(v.late.overpay) })} ${te('scn.card.late_month', { interest: num(v.late.perMonth) })}</p>`;
-    h += `<h3 class="sect">${te('scn.terms.plan')}</h3>${planTable(v.plan.payments)}<h3 class="sect">${te('scn.terms.effect')}</h3>${effectTable(v.monthly, true)}`;
+    // свободные деньги по месяцам: «обычно остаётся», насколько меньше в месяцы возврата и таблица (6.5)
+    h += `<h3 class="sect">${te('scn.terms.plan')}</h3>${planTable(v.plan.payments)}<h3 class="sect">${te('scn.terms.effect')}</h3>`;
+    if (v.typicalFree != null) h += `<p class="tl">${te('scenario.card.typical', { typical: num(v.typicalFree) })}</p>`;
+    h += `<p class="tl">${cardNextText(v)}</p>${effectTable(v.monthly, true)}`;
     h += creditLegal({ hours: v.wait.hours }, 'tl');
     return h + foot(v.conditional ? t('scn.terms.demo_note', { days: v.graceDays, pct: Math.round((Number(card.minPaymentPct) || 0.05) * 100) }) : '');
   }
@@ -1867,7 +1973,9 @@ function termsHtml(sc, v, amount) {
     let h = `${sheetHead(te('scn.terms.title.inst'))}<p class="sub">${te('scn.terms.for_term', { amount: num(amount), months: o.months })}</p>`;
     h += `<div class="plate">${pskLine(o.pskRange, 'p', 'tl-b')}${rateDiff({ pskRange: o.pskRange, rateApr: v.rateApr }, 'tl-b')}<p>${te('scn.terms.psk_rub', { overpay: num(o.pskRub) })}</p><p>${te('scenario.inst.terms', { months: o.months, monthly: num(o.monthly), overpay: num(o.overpay) })}</p></div>`;
     h += `<p class="tl">${te('scn.terms.schedule', { first_date: fdate(o.firstDate), last_date: fdate(o.lastDate) })}</p>`;
-    h += `<h3 class="sect">${te('scn.terms.effect')}</h3>${effectTable(o.freeByMonth.filter((m) => m.payment > 0), false)}`;
+    h += `<h3 class="sect">${te('scn.terms.effect')}</h3>`;
+    if (sc.typicalFree != null) h += `<p class="tl">${te('scenario.card.typical', { typical: num(sc.typicalFree) })}</p>`;
+    h += `${effectTable(o.freeByMonth.filter((m) => m.payment > 0), false)}`;
     h += creditLegal({}, 'tl');
     return h + foot(v.conditional || o.pskConditional ? t('scn.terms.demo_note_rate') : '');
   }
@@ -1941,10 +2049,10 @@ function regRow(r, hidden) {
   if (r.source === 'bank' && r.period === 'semi') bits.push(t('month.list.note.semi_planned').split(' · ')[0]);
   if (!hidden) bits.push(t(r.status === 'found' ? 'cat.regular.found' : 'cat.regular.confirmed'));
   const chip = r.source === 'statement' ? ` <span class="chip na">${te('cat.regular.src_statement', { mask: r.mask || '' })}</span>` : '';
-  // кнопок в строке нет (U-3): нажатие на строку открывает лист платежа — там «Не учитывать в прогнозе» или «Учитывать»
+  // кнопок в строке нет: нажатие на строку открывает лист платежа — там «Не учитывать в прогнозе» или «Учитывать»
   return `<button class="rrow" type="button" data-act="rec-open" data-src="${r.source}" data-id="${esc(r.id)}" data-fk="rec|${esc(r.id)}" aria-label="${esc(`${nm}, ${srub(r.amount)}. ${bits.join(', ')}`)}"><span class="t">${esc(nm)}${chip}<small>${esc(bits.join(' · '))}</small></span><span class="a${r.amount > 0 ? ' pos' : ''}">${srub(r.amount)}</span>${ICON.chev}</button>`;
 }
-/** Лист регулярного платежа (U-3): сумма, дни, источник; «Не учитывать в прогнозе» — вторичная кнопка, не красная. */
+/** Лист регулярного платежа: сумма, дни, источник; «Не учитывать в прогнозе» — вторичная кнопка, не красная. */
 function recSheet(id, source, opener) {
   openSheet('rec', () => {
     const r = regRowOf(id, source);
@@ -1963,7 +2071,7 @@ function recSheet(id, source, opener) {
     return h;
   }, opener, { data: { id, source } });
 }
-/** Подтверждённый платёж или платёж от 5 000 ₽ — «Не учитывать» только после подтверждения (U-3). */
+/** Подтверждённый платёж или платёж от 5 000 ₽ — «Не учитывать» только после подтверждения. */
 function recAskHide(id, source, opener) {
   const r = regRowOf(id, source);
   if (!r) return;
@@ -2015,7 +2123,8 @@ function offerTitle(o) {
     case 'move': return t('offer.move.feed.title', { name_acc: recName(o.recurringId).acc, new_date: fdate(o.to) });
     case 'cut': return cutTitle(o, 'offer.cut.feed.title');
     case 'installment': return t('offer.inst.feed.title', { amount: num(o.amount), months: tm.months, monthly: num(tm.monthly) });
-    case 'savings': return t('offer.save.feed.title', { name_acc: nameOf(o.billId).acc, per: num(o.per) });
+    case 'savings': return saveSmall(o) ? t('month.big.save.title_small', { per: num(o.per) }) : t('offer.save.feed.title', { name_acc: nameOf(o.billId).acc, per: num(o.per) });
+    case 'bill_move': return splitTitle(o);
     case 'savings_reduce': return t('month.savings_gap.reduce.title', { per_safe: num(o.per_safe) });
     case 'savings_cancel': return t('month.savings_gap.cancel.title');
     case 'insurance': return t('offer.insurance.feed.title', { trip_days: o.tripDays });
@@ -2030,11 +2139,13 @@ function feedText(o) {
   const tm = termsOf(o);
   const pw = payw(o.payout);
   switch (o.type) {
-    case 'limit': return [o.partial ? t(o.partialWhy === 'savings' ? 'offer.limit.feed.text_partial_save' : 'offer.limit.feed.text_partial', { limit: num(o.limit), deficit: num(o.deficit) }) : t('offer.limit.feed.text', { payout_gen: pw.gen }), t('offer.limit.feed.cost', { cost: num(o.cost), days: o.days, rate: pctOf(o.rate) })];
+    case 'limit': return [o.partial ? limitPartial(o, 'feed') : t('offer.limit.feed.text', { payout_gen: pw.gen }), t('offer.limit.feed.cost', { cost: num(o.cost), days: o.days, rate: pctOf(o.rate) })];
     case 'move': return [t('offer.move.feed.text'), t('offer.move.feed.cost')];
     case 'cut': return [t('offer.cut.feed.text', cutP(o)), t('offer.cut.feed.cost')];
     case 'installment': return [t('offer.inst.feed.text', { amount: num(o.amount), date: fdate(o.date), first_date: fdate(tm.first_date) }), t('offer.inst.feed.cost', { overpay: num(tm.overpay), rate: pctOf(o.rate) })];
-    case 'savings': return [`${t('offer.save.feed.text', { n: o.n, date: fdate(o.date), amount: num(o.per * o.n) })} ${saveEffect(o)}`.trim(), t('offer.save.feed.cost', { interest: num(o.interest), save_rate: pctOf(o.rate) })];
+    // сколько накопится — взносы и доход, то же число, что на главном экране
+    case 'savings': return [`${o.partial ? t('month.big.save.partial', { date: fdate(o.date), saved: num(o.saved), amount: num(o.amount) }) : t('offer.save.feed.text', { n: o.n, date: fdate(o.date), amount: num(o.saved != null ? o.saved : o.per * o.n + o.interest) })} ${saveEffect(o)}`.trim(), t('offer.save.feed.cost', { interest: num(o.interest), save_rate: pctOf(o.rate) })];
+    case 'bill_move': return [o.partial ? `${t('offer.split.feed.text')} ${t('month.big.split.partial', { min_after: sgn(o.minAfter) })}` : t('offer.split.feed.text'), t('offer.split.feed.cost')];
     case 'savings_reduce': return [reduceText(o), t('common.free')];
     case 'savings_cancel': return [t('month.savings_gap.cancel.text'), t('common.free')];
     case 'insurance': return [t('offer.insurance.feed.text', { vac_from: fdate(o.vacFrom), vac_to: fdate(o.vacTo) }), t('offer.insurance.feed.cost', { price: num(o.price) })];
@@ -2053,6 +2164,7 @@ function acceptLabel(o) {
     case 'cut': return t('offer.cut.btn', { cap: num(o.cap) });
     case 'installment': return t('offer.inst.accept', { amount: num(o.amount), months: tm.months });
     case 'savings': return t('offer.save.accept', { per: num(o.per) });
+    case 'bill_move': return splitBtn(o);
     case 'savings_reduce': return t('month.savings_gap.reduce.btn', { per_safe: num(o.per_safe) });
     case 'savings_cancel': return t('month.savings_gap.cancel.btn');
     case 'insurance': return t('offer.insurance.accept', { price: num(o.price) });
@@ -2096,6 +2208,8 @@ function itemHtml(o, cls, screen = 'offers') {
     const title = offerTitle(o);
     return `<div class="hid-row"><p class="sub">${te('offers.hidden_row', { title: lcFirst(title) })}</p>${btn('sec', 'offer-restore', o, te('offers.item.restore'))}</div>`;
   }
+  // копилка, которая не успевает к платежу, — строка без кнопки, как на главном экране
+  if (saveTiny(o)) return saveTinyLine(o);
   const [text, cost] = feedText(o);
   const free = o.kind !== 'credit' && o.kind !== 'partner';
   if (st === 'accepted') {
@@ -2111,7 +2225,7 @@ function itemHtml(o, cls, screen = 'offers') {
     : btn(credit || o.kind === 'partner' ? 'sec' : cls, 'offer-open', o, esc(acceptLabel(o)), sc) + (free ? '' : btn('sec', 'offer-decline', o, te(credit ? DECLINE[o.type] : 'common.not_now'), sc));
   // кредит: ПСК раньше ставки, срок получения денег по лимиту, решение после заявки и предупреждения (Р-14)
   const costHtml = credit
-    ? `${creditPrice(o)}${bankOnlyNote(o)}${creditLegalRow(o.type === 'limit' ? { hours: waitHours(o.limit) } : {})}`
+    ? `${creditPrice(o)}${creditLegalRow(o.type === 'limit' ? { hours: waitHours(o.limit), note: o, where: 'row' } : {})}`
     : `<p class="vd ${free ? 'free' : 'cost'}">${esc(cost)}</p>`;
   return `<div class="vrow${credit ? ' credit' : ''}"><div class="tags">${chipHtml(o)}</div><h4>${esc(offerTitle(o))}</h4><p class="vd">${esc(text)}</p>${costHtml}<div class="acts${free ? '' : ' pair'}">${acts}</div></div>`;
 }
@@ -2135,7 +2249,7 @@ function offersHtml() {
   let calc = false;
   for (const g of O.groups) {
     const items = g.offers.filter((o) => allowed || o.status === 'accepted' || (o.kind !== 'credit' && o.kind !== 'partner'));
-    // разрыв без вариантов — не отдельный раздел-тупик, а одна общая строка внизу вкладки (U-13)
+    // разрыв без вариантов — не отдельный раздел-тупик, а одна общая строка внизу вкладки
     if (!items.length) { if (g.need && g.need.noFree) dead.push(g.need); continue; }
     const [head, ctxTxt] = groupHead(g);
     const pri = priOf(items);
@@ -2153,12 +2267,12 @@ function offersHtml() {
     feed += '</section>';
   }
   if (dead.length) feed += `<p class="mline" id="offersDead">${esc(deadEndsText(dead))}</p>`;
-  // «это расчёт, а не совет» — один раз, внизу вкладки, если в ней есть кредит (U-13)
+  // «это расчёт, а не совет» — один раз, внизу вкладки, если в ней есть кредит
   if (calc) feed += `<p class="mline">${te('scenario.note.calc')}</p>`;
   if (!feed) feed = `<section class="card glass"><p>${te(S.offersConsent === false && O.groups.length ? 'offers.empty.off' : 'offers.empty.all')}</p></section>`;
   return top + feed;
 }
-/** «20–31 декабря возможен минус до −14 137 ₽. Бесплатных вариантов пока нет…» — все тупики одной строкой (U-13). */
+/** «20–31 декабря возможен минус до −14 137 ₽. Бесплатных вариантов пока нет…» — все тупики одной строкой. */
 function deadEndsText(needs) {
   const from = needs.reduce((m, n) => (n.start < m ? n.start : m), needs[0].start);
   const to = needs.reduce((m, n) => (n.end > m ? n.end : m), needs[0].end);
@@ -2177,13 +2291,14 @@ function modeSegHtml(where) {
 const modeHint = () => (isStatements() ? t('mode.statements_hint', { today: fullDate(TODAY) }) : t('mode.demo_hint', { as_of_full: fullDate(ctx.asOf) }));
 function accountRows() {
   const accs = [...(S.accounts || [])].sort((a, b) => (a.periodTo < b.periodTo ? 1 : -1));
-  if (!accs.length) return `<p class="sub">${te('acc.other.empty')}</p>`;
+  // «Мои выписки»: клиент добавляет выписку своего банка — «других банков» здесь сбивает с толку
+  if (!accs.length) return `<p class="sub">${te(isStatements() ? 'acc.other.empty_statements' : 'acc.other.empty')}</p>`;
   const fc = O.fc;
   return accs.map((a) => {
     const name = a.mask ? t('acc.other.row', { mask: a.mask }) : t('acc.other.row_nomask');
     const bal = a.closing != null ? `<small>${te('acc.other.balance', { balance: sgn(a.closing) })}</small>` : '';
     const now = (fc.accounts || []).find((x) => x.id === a.id);
-    // вторая сумма подписана (U-21): конец выписки — факт, «сейчас» — досчитано по прогнозу
+    // вторая сумма подписана: конец выписки — факт, «сейчас» — досчитано по прогнозу
     const est = now && now.balance != null && now.estimated ? `<small>${te('acc.other.now', { balance: sgn(now.balance) })}</small>` : '';
     const amt = now && now.balance != null && !now.estimated && a.closing == null ? `<span class="a">${rub(now.balance)}</span>` : '';
     return `<div class="arow"><span class="t">${esc(name)}<small>${te('acc.other.period', { from: fdate(a.periodFrom), until: fdate(a.periodTo), ops: a.ops })}</small>${bal}${est}</span>${amt}</div>
@@ -2191,7 +2306,7 @@ function accountRows() {
   }).join('');
 }
 function accountsHtml() {
-  // первым — «Наш банк», за ним — другие банки и вход в импорт; переключатель режима — в «О приложении» и на панели ПК (U-18)
+  // первым — «Наш банк», за ним — другие банки и вход в импорт; переключатель режима — в «О приложении» и на панели ПК
   let html = '';
   if (!isStatements()) {
     // остатки с учётом переводов на накопительный счёт из сценариев (docs/ux/scenarios.md, 4.7)
@@ -2201,7 +2316,7 @@ function accountsHtml() {
 <p class="src"><i aria-hidden="true"></i>${te('acc.bank.source', { as_of: fdate(ctx.asOf) })}</p></section>`;
   }
   html += `<section class="card glass"><h3>${te(isStatements() ? 'acc.other.title_statements' : 'acc.other.title')}</h3>${accountRows()}</section>`;
-  // «Запросить выписку» и подпись по платформе: на Android откроется приложение банка, на ПК — выбор файла (решение 6, J-9)
+  // «Запросить выписку» и подпись по платформе: на Android откроется приложение банка, на ПК — выбор файла (вход «Запросить выписку» — mvp-v3-spec, Д-19)
   html += `<div class="add-block"><button class="btn pri full" type="button" data-act="import-open" data-entry="accounts" data-fk="acc-add">${te(isStatements() ? 'acc.add_statements' : 'acc.add')}</button><p class="sub">${te(NATIVE ? 'acc.add_hint' : 'acc.add_hint_pc')}</p></div>`;
   html += `<section class="card glass" style="margin-top:12px;padding:4px 16px"><button class="line-btn" type="button" data-act="add-open" data-from="accounts" data-fk="acc-manual">${te('acc.manual')}${ICON.chev}</button><button class="line-btn" type="button" data-act="mydata" data-fk="acc-data">${te('acc.data')}${ICON.chev}</button></section>`;
   return html;
@@ -2301,7 +2416,7 @@ function whyText(o) {
   }
   switch (o.type) {
     case 'limit': {
-      const base = t(o.partialWhy === 'savings' ? 'why.limit_save' : 'why.limit', { gap_date: fdate(o.date), payout: pw.nom, payday: fdate(o.payday) });
+      const base = t(o.partialWhy === 'savings' ? 'why.limit_save' : 'why.limit', { gap_date: fdate(o.groupDate || o.date), payout: pw.nom, payday: fdate(o.payday) });
       // прогноз учитывает выписку другого банка: она может только уменьшить лимит или убрать его (5.2, И-4)
       const acc = o.importOn ? (S.accounts || []).find((a) => a.mask) || (S.accounts || [])[0] : null;
       return acc ? `${base} ${t('why.import_on', { mask: acc.mask || '' })}` : base;
@@ -2310,6 +2425,7 @@ function whyText(o) {
     case 'cut': return t('why.cut', cutP(o));
     case 'installment': return t(o.short ? 'why.inst' : 'why.inst_ok', { amount: num(o.amount), date: fdate(o.date) });
     case 'savings': return t('why.save', { date: fdate(o.date), n: o.n });
+    case 'bill_move': return t('why.split', splitP(o));
     case 'insurance': return t('why.insurance', { ...inc, travel_month_prep: S.ctx.travel ? monOf(S.ctx.travel.month).prep : '' });
     case 'travel_cashback': return t('why.travel', { ...inc, travel_month_prep: monOf(o.travelMonth).prep, travel_spent: num(o.travelSpent) });
     case 'fx': return t('why.fx', inc);
@@ -2343,9 +2459,11 @@ function sheetParts(o) {
   const P = { event: '', title: '', gives: '', effect: '', cost: '', note: '', range: null };
   if (o.type === 'limit') {
     const m = minBetween(after, o.date, addDays(o.payday, -1));
+    // лимит по данным банка в календаре с выпиской: дата листа — дата раздела (нехватки календаря), а не нехватки банка
+    const gk = o.partial ? LIMIT_PARTIAL.sheet[partialKind(o)] : 'offer.limit.sheet.gives';
     Object.assign(P, {
-      event: t('offer.limit.sheet.event', { gap_date: fdate(o.date) }), title: t('offer.limit.sheet.title', { limit: num(o.limit), payday: fdate(o.payday) }),
-      gives: t(!o.partial ? 'offer.limit.sheet.gives' : o.partialWhy === 'savings' ? 'offer.limit.sheet.gives_partial_save' : 'offer.limit.sheet.gives_partial', { days: o.days, payout_gen: pw.gen, payday: fdate(o.payday), limit: num(o.limit), deficit: num(o.deficit) }),
+      event: t('offer.limit.sheet.event', { gap_date: fdate(o.groupDate || o.date) }), title: t('offer.limit.sheet.title', { limit: num(o.limit), payday: fdate(o.payday) }),
+      gives: t(gk, { days: o.days, payout_gen: pw.gen, payday: fdate(o.payday), limit: num(o.limit), deficit: num(o.deficit), min_after: sgn(o.minAfter) }),
       effect: t('sheet.effect', { min_after: sgn(m ? m.balance : 0), min_before: sgn(o.minBefore) }),
       cost: t('offer.limit.sheet.cost', { cost: num(o.cost) }), note: t('offer.limit.sheet.cost_note', { days: o.days, limit: num(o.limit), rate: pctOf(o.rate) }),
       range: [addDays(o.date, -10), addDays(o.payday, 5)],
@@ -2425,7 +2543,7 @@ function offerSheetHtml(o, screen) {
   if (o.kind === 'credit') {
     // «Без кредита» — бесплатные варианты той же потребности, посчитанные по тому же прогнозу (4.3)
     const g = O.groups.find((x) => x.id === o.group);
-    const alts = g ? g.offers.filter((x) => x.status === 'new' && (x.kind === 'advice' || x.kind === 'savings')) : [];
+    const alts = g ? g.offers.filter((x) => x.status === 'new' && (x.kind === 'advice' || x.kind === 'savings') && !saveTiny(x)) : [];
     html += `<div class="alt"><div class="lbl">${te('sheet.alt.label')}</div>`;
     if (alts.length) {
       html += alts.map((a) => {
@@ -2480,7 +2598,7 @@ function consentOffersSheet(where, opener) {
 <p class="sub">${te('consent.offers.optional')}</p><p class="sub">${te('consent.offers.revoke')}</p>
 <div class="sacts"><button class="btn sec" type="button" data-act="offers-consent" data-v="1" data-where="${where}">${te('consent.offers.accept')}</button><button class="btn sec" type="button" data-act="offers-consent" data-v="0" data-where="${where}">${te('consent.offers.decline')}</button></div>`, opener, {
     data: { where, answer: (v) => { answered = true; return v; } },
-    // закрыть лист без ответа — это не ответ (U-8): согласие не записано, строка «Банк может предложить…» остаётся, тоста нет
+    // закрыть лист без ответа — это не ответ: согласие не записано, строка «Банк может предложить…» остаётся, тоста нет
     onClose: () => { if (!answered) render({ keepScroll: true }); },
   });
 }
@@ -2494,7 +2612,7 @@ function answerOffersConsent(value, where) {
   toast(t(value ? 'toast.consent.offers_on' : 'toast.consent.offers_off'));
 }
 /**
- * Согласие на предложения банка сам лист не спрашивает (U-8): там, где была бы кредитная строка, — строка
+ * Согласие на предложения банка сам лист не спрашивает: там, где была бы кредитная строка, — строка
  * «Банк может предложить…» и кнопка, которая открывает тот же лист согласия. Одна на экран.
  */
 let TEASER_USED = false;
@@ -2502,7 +2620,7 @@ function offersTeaser(n, where) {
   if (TEASER_USED || MODE !== 'api' || S.offersConsent !== null || !n) return '';
   const pre = S.ctx.preapproved || {};
   const gap = n.trigger === 'gap' && n.cause !== 'savings' && !n.noFree && n.payday && pre.credit_limit;
-  const big = n.trigger === 'big_payment' && !n.noSave && pre.installment && n.bill && n.bill.amount <= pre.installment.max_amount;
+  const big = n.trigger === 'big_payment' && n.freeAlt && !(where === 'need' && n.ownLow) && pre.installment && n.bill && n.bill.amount <= pre.installment.max_amount;
   if (!gap && !big) return '';
   TEASER_USED = true;
   return `<div class="vrow teaser"><p class="vd">${te(gap ? 'consent.offers.teaser_gap' : 'consent.offers.teaser_big')}</p><div class="acts"><button class="btn sec" type="button" data-act="offers-ask" data-where="${where}" data-fk="offers-ask|${where}">${te('consent.offers.teaser_btn')}</button></div></div>`;
@@ -2523,7 +2641,7 @@ function shortTarget(date) {
   }
   return { need: n, month: null, card: null };
 }
-/** «Почему такая сумма ›» в листе дня аванса (U-12): расчёт по рабочим дням — под ссылкой, а не на первом плане. */
+/** «Почему такая сумма ›» в листе дня аванса: расчёт по рабочим дням — под ссылкой, а не на первом плане. */
 function advanceWhy(e) {
   const mk = e.month || monthKey(e.date), c = S.ctx;
   const s = settingsOf(S);
@@ -2538,7 +2656,7 @@ function advanceWhy(e) {
   }
   return `<details class="why"><summary class="lnk" data-fk="day-why">${te('day.payout.why')}${ICON.chev}</summary><p>${esc(line)}</p></details>`;
 }
-/** Строка выплаты в листе дня: «Аванс +58 725 ₽ · 25-е — выходной, выплата сдвинута на 23-е.» (U-12, T-10). */
+/** Строка выплаты в листе дня: «Аванс +58 725 ₽ · 25-е — выходной, выплата сдвинута на 23-е.». */
 function payoutLine(e, date) {
   const cap = PAY[e.src] ? payw(e.src).cap : evName(e) || t('day.char.income_plain');
   const line = t('day.payout.line', { payout_cap: cap, amount: num(e.amount) });
@@ -2577,11 +2695,11 @@ function daySheetHtml(date) {
   const key = info.char.key;
   const w = WD[weekday(date)];
   const sub = t(info.holiday ? 'day.sub.holiday' : info.off ? 'day.sub.off' : 'day.sub.work', { weekday: w.name });
-  // две карточки (U-12): что за день и остаток на его конец, затем операции дня
+  // две карточки: что за день и остаток на его конец, затем операции дня
   const lines = [];
   const tg = key === 'short' ? shortTarget(date) : null;
   if (tg) lines.push(t(tg.card ? 'day.char.short_block' : isStatements() ? 'day.char.short_plain' : 'day.char.short_offers', { balance: sgn(info.balance) }));
-  // платёж от 50 000 ₽ в день выплаты — первым: так день подписан в сетке (U-19)
+  // платёж от 50 000 ₽ в день выплаты — первым: так день подписан в сетке
   if (key === 'payment' && info.payment) lines.push(t('day.char.payment', { name: evName(info.payment), amount: num(-info.payment.amount) }));
   let why = '';
   const pay = info.payout;
@@ -2628,7 +2746,7 @@ function daySheetHtml(date) {
     }
   }
   // «Планирую покупку» в листе будущего дня: дата подставляется сама (дизайн сценариев, 6.1)
-  const buy = date > asOf() && !O.fc.noBalance ? `<button class="btn sec full" type="button" data-act="buy-open" data-from="day" data-date="${date}" data-fk="day-buy">${te('purchase.open')}</button>` : '';
+  const buy = date > asOf() && !O.fc.noBalance && !O.fc.thin ? `<button class="btn sec full" type="button" data-act="buy-open" data-from="day" data-date="${date}" data-fk="day-buy">${te('purchase.open')}</button>` : '';
   html += `<div class="acts col">${buy}<button class="btn sec full" type="button" data-act="add-open" data-from="day" data-day="${+date.slice(8, 10)}" data-fk="day-add">${te('day.add', { d: +date.slice(8, 10) })}</button></div>`;
   return html;
 }
@@ -2663,7 +2781,7 @@ function yearSheetHtml() {
         if (p.type === 'savings') small += ` ${t('year.row.save', { per: num(p.per) })}`;
       }
     }
-    const known = r.min && !O.fc.noBalance;
+    const known = r.min && !O.fc.noBalance && !O.fc.thin;
     const chip = r.past ? `<span class="chip na">${te('year.chip.history')}</span>` : known ? `<span class="chip ${r.min.balance < 0 ? 'bad' : 'ok'}">${te('year.chip.min', { min: sgn(r.min.balance) })}</span>` : '';
     const aria = r.advance != null
       ? t('aria.year_row', { month: name, advance: num(r.advance), min: known ? sgn(r.min.balance) : '' }, !known ? (s) => s.replace(/, минимум прогноза \{min\}[^.]*/, '') : undefined)
@@ -2684,8 +2802,8 @@ function legendSheet(opener) {
   track('legend_open');
   openSheet('legend', () => {
     const li = (box, text) => `<li>${box}<span>${text}</span></li>`;
-    // в сетке — три подписи; «много трат» — оранжевая черта; минус — заливка и одна подпись на первом дне серии (J-8)
-    // запасная форма «—»: на узком экране подписи нет, день отмечает только точка события (U-19)
+    // в сетке — три подписи; «много трат» — оранжевая черта; минус — заливка и одна подпись на первом дне серии
+    // запасная форма «—»: на узком экране подписи нет, день отмечает только точка события
     const chars = ['short', 'payout', 'payment'].map((k) => {
       const dotOnly = UI.charForm[k] === 'fallback' && !(CH[k].fallback || []).length;
       const text = dotOnly ? t('cal.legend.dot_only', { legend: CH[k].legend }) : legendOf(k);
@@ -2947,7 +3065,7 @@ const CAL_OPS = {
   scope: (op) => ruleScope(S, op),
   save: (op, cat, scope) => { setS(withCategoryRule(S, op, cat, scope)); persist(); },
   after: () => render({ keepScroll: true }),
-  // «Вернуть» в тосте (U-15): прежние правила целиком — и перенос, и запомненное правило
+  // «Вернуть» в тосте: прежние правила целиком — и перенос, и запомненное правило
   snapshot: () => S.rules || [],
   restore: (rules) => { setS({ ...S, rules }); persist(); render({ keepScroll: true }); if (SHEETS.length) refreshSheet(); },
 };
@@ -2975,7 +3093,7 @@ function opSheetHtml(E) {
   const w = WD[weekday(op.date)];
   const canEdit = op.amount < 0 || op.type === 'refund';
   if (!E.editing) {
-    // «По типу магазина: продукты», без кода MCC (U-20)
+    // «По типу магазина: продукты», без кода MCC
     const how = { mcc: t('cat.op.by_mcc', { category_lc: catName(info.id).toLowerCase() }), type: t('cat.op.by_type'), bank: t('cat.op.by_bank'), text: t('cat.op.by_text'), rule: t('cat.op.by_rule'), user: t('cat.op.by_user'), default: t('cat.op.by_default') }[info.source] || '';
     const catTxt = op.amount > 0 && op.type !== 'refund' ? catName('income') : catName(info.id);
     return `${sheetHead(esc(opTitle(op)))}<div class="op-big${op.amount > 0 ? ' pos' : ''}">${srub(op.amount)}</div>
@@ -2987,9 +3105,11 @@ function opSheetHtml(E) {
   const allowed = ruleAllowed(op);
   const n = allowed ? E.src.scope(op) : 1;
   const radios = CATEGORIES.map((c) => `<button type="button" role="radio" aria-checked="${c.id === cur}" tabindex="${c.id === cur ? 0 : -1}" data-act="op-cat" data-cat="${c.id}" data-fk="opc|${c.id}"><i class="cd" style="background:${esc(c.color)}" aria-hidden="true"></i><span>${esc(catName(c.id))}</span><span class="rb" aria-hidden="true"></span></button>`).join('');
+  // «ИП», «Самозанятый» — подпись общая для разных людей: правило — вместе с типом магазина, без него — одна операция
+  const shared = sharedLabel(op);
   const remember = allowed
-    ? `<button class="check" type="button" role="checkbox" aria-checked="${E.remember}" data-act="op-remember" data-fk="op-remember"><span class="bx" aria-hidden="true"></span><span>${te('cat.edit.remember', { shop: opTitle(op) })}<small style="display:block;font-size:12px;color:var(--muted);font-weight:600;margin-top:2px">${te('cat.edit.remember_hint', { n })}</small></span></button>`
-    : `<p class="sub">${te('cat.edit.no_rule')}</p>`;
+    ? `<button class="check" type="button" role="checkbox" aria-checked="${E.remember}" data-act="op-remember" data-fk="op-remember"><span class="bx" aria-hidden="true"></span><span>${te(shared ? 'cat.edit.remember_mcc' : 'cat.edit.remember', { shop: opTitle(op) })}<small style="display:block;font-size:12px;color:var(--muted);font-weight:600;margin-top:2px">${te('cat.edit.remember_hint', { n })}</small></span></button>`
+    : `<p class="sub">${te(shared ? 'cat.edit.no_rule_shared' : 'cat.edit.no_rule', { shop: opTitle(op) })}</p>`;
   const changedCat = cur !== info.id;
   const label = allowed && E.remember && n > 1 ? t('cat.edit.save_all', { n, category: catName(cur) }) : t('cat.edit.save', { category: catName(cur) });
   return `${sheetHead(te('cat.edit.title'))}<p class="sub">${esc(opTitle(op))} · ${srub(op.amount)}</p>
@@ -3050,10 +3170,10 @@ function scoreHtml(screen) {
 }
 function themeSeg(where) {
   const cur = UI.theme || 'system';
-  // «Яркая» и «Тёмная» (U-11): обе темы — в сине-голубой палитре, подпись под переключателем это говорит
+  // «Яркая» и «Тёмная»: обе темы — в сине-голубой палитре, подпись под переключателем это говорит
   return `<div class="seg2" role="group" aria-label="${esc(t('aria.theme'))}" aria-describedby="themeHint-${where}">${['system', 'light', 'dark'].map((v) => `<button type="button" data-act="theme" data-v="${v}" aria-pressed="${cur === v}" data-fk="theme|${where}|${v}">${te(`settings.theme.${v}`)}</button>`).join('')}</div><p class="theme-h" id="themeHint-${where}">${te('settings.theme.hint')}</p>`;
 }
-/** «Что попробовать»: первая подсказка ведёт к первому дню нехватки — со стрелкой ›, если он в другом месяце (U-24). */
+/** «Что попробовать»: первая подсказка ведёт к первому дню нехватки — со стрелкой ›, если он в другом месяце. */
 function tryItems() {
   if (NO_HINTS) return [];
   const gap = O && !isStatements() ? O.fc.firstNegative : null;
@@ -3064,8 +3184,8 @@ function tryItems() {
 }
 
 // ---------------------------------------------------------------------
-// «Что посмотреть за 3 минуты» (J-18): четыре экрана демо-клиента, каждый открывается внутри приложения, без сети.
-// На сессиях юзабилити-теста блок скрывает параметр адреса ?hints=0 (U-23).
+// «Что посмотреть за 3 минуты»: четыре экрана демо-клиента, каждый открывается внутри приложения, без сети.
+// На сессиях юзабилити-теста блок скрывает параметр адреса ?hints=0.
 // ---------------------------------------------------------------------
 const TOUR = ['gap', 'statement', 'reserve', 'data'];
 function tourHtml(where) {
@@ -3109,7 +3229,7 @@ function aboutSheet(opener) {
     let html = `${sheetHead(te('about.title'))}<p class="sub">${te('about.text1')}</p>`;
     html += `<p class="sub" style="margin-top:8px">${demo ? te('about.text2', { gross: num(ctx.gross), as_of_full: fullDate(ctx.asOf) }) : te('about.text_statements', { today: fullDate(TODAY) })}</p>`;
     html += tourHtml('about');
-    // переключатель режима — здесь и в левой панели ПК, а не в «Счетах» (U-18)
+    // переключатель режима — здесь и в левой панели ПК, а не в «Счетах»
     html += `<div class="lbl" style="margin:14px 0 2px">${te('about.mode.label')}</div>${modeSegHtml('about')}<p class="sub" style="margin-top:6px">${esc(modeHint())}</p>`;
     html += `<div class="acts">${demo ? `<button class="btn sec" type="button" data-act="api-sheet" data-fk="about-api">${te('about.api_btn')}</button>` : ''}<button class="btn sec" type="button" data-act="mydata" data-fk="about-data">${te('about.data')}</button></div>`;
     if (demo) html += `<section class="md-sec"><h3>${te('scn.demo.section')}</h3>${whatifSwitch('about')}</section>`;
@@ -3249,17 +3369,17 @@ const sampleLink = () => (isStatements() ? '' : `<div><button class="lnk" type="
 function consentHtml() {
   const f = IMP.file;
   const accept = f ? 'import.consent.accept_shared' : NATIVE ? 'import.consent.accept_bank' : 'import.consent.accept_pick';
-  // «Мои выписки»: данных банка нет — клиент добавляет выписку своего банка, а не «другого» (U-16)
+  // «Мои выписки»: данных банка нет — клиент добавляет выписку своего банка, а не «другого»
   const own = isStatements() ? '_own' : '';
   let html = `${sheetHead(te(`import.consent.title${own}`), t('aria.import_close'))}<p>${te(`import.consent.lead${own}`)}</p>
 <div class="shield"><div class="sh-t">${ICON.shield}<span>${te('mydata.where.title')}</span></div><ul>
-<li>${te('import.consent.local')}</li><li>${te('import.consent.remove')}</li><li>${te('import.consent.keep')}</li><li>${te('import.consent.bank')}</li><li>${te('import.consent.delete')}</li></ul></div>
+<li>${te('import.consent.local')}</li><li>${te('import.consent.remove')}</li><li>${te('import.consent.keep')}</li><li>${te('import.consent.bank')}</li><li>${te('import.consent.delete_one')}</li></ul></div>
 <p class="own">${te('import.consent.own')}</p>`;
   if (f) html += fileBox(f);
   html += `<p class="legal">${te('import.consent.legal')}</p>
 <div class="links" style="padding:0"><button class="lnk" type="button" data-act="mydata" data-fk="imp-more">${te('import.consent.more')}</button>${!NATIVE && !f ? `<button class="lnk" type="button" data-act="imp-how" aria-expanded="${IMP.how}" data-fk="imp-how">${te('import.btn.how')}</button>` : ''}</div>`;
   if (IMP.how && !f) html += stepsList();
-  // кнопки согласия и «Попробовать на примере» — закреплённой полосой внизу листа: видны без прокрутки (U-6)
+  // кнопки согласия и «Попробовать на примере» — закреплённой полосой внизу листа: видны без прокрутки
   html += `<div class="op-foot"><div class="sacts col"><button class="btn pri" type="button" data-act="imp-consent" data-fk="imp-consent">${te(accept)}</button><button class="btn sec" type="button" data-act="imp-decline">${te('import.consent.decline')}</button></div>${f ? '' : sampleLink()}</div>`;
   return html;
 }
@@ -3506,7 +3626,7 @@ function reportHtml() {
     const diff = Math.abs((ch.declaredIncomeTotal ?? ch.incomeTotal) - ch.incomeTotal) + Math.abs((ch.declaredExpenseTotal ?? ch.expenseTotal) - ch.expenseTotal);
     html += `<div class="chk warn" role="alert"><span class="ci" aria-hidden="true">!</span><p>${te('import.report.check.diff', { amount: num(diff) })}</p></div>`;
   } else if (ch.balanceChain === true) html += `<div class="chk"><span class="ci" aria-hidden="true">✓</span><p>${te('import.report.check.chain')}</p></div>`;
-  // итогов нет, а остатки на начало и конец периода с операциями не сходятся — то же предупреждение, что у итогов (T-2)
+  // итогов нет, а остатки на начало и конец периода с операциями не сходятся — то же предупреждение, что у итогов
   else if (ch.balanceChain === false) html += `<div class="chk warn" role="alert"><span class="ci" aria-hidden="true">!</span><p>${te('import.report.check.chain_diff')}</p></div>`;
   else html += `<div class="chk none"><span class="ci" aria-hidden="true">–</span><p>${te('import.report.check.none')}</p></div>`;
   // пропущенные строки — по причинам из разбора (checks.skippedReasons): дата позже сегодняшней, другая валюта, нулевая
@@ -3523,7 +3643,7 @@ function reportHtml() {
   const removed = ((r.redaction && r.redaction.removed) || []).filter((x) => x.count > 0);
   html += `<div class="shield"><div class="sh-t">${ICON.shield}<span>${te('import.report.removed.title')}</span></div>`;
   if (removed.length) {
-    // компактный список в два столбца «что — сколько»: тот же текст строки, разделённый по тире (U-6)
+    // компактный список в два столбца «что — сколько»: тот же текст строки, разделённый по тире
     const cell = (x) => {
       const row = t('import.report.removed.row', { label: t(`import.removed.${x.type}`), n: x.count });
       const i = row.indexOf(' — ');
@@ -3545,12 +3665,15 @@ function reportHtml() {
   if (plan.dup > 0) html += `<p class="sub">${te('import.report.dup', { n: plan.dup })}</p>`;
   if (low > 0) html += `<p class="sub">${te('import.report.low', { n: low })}</p>`;
   if (plan.newOnly) html += `<p class="sub">${te('import.report.new_only', { n: plan.added, all_n: plan.total })}</p>`;
+  // «Мои выписки»: по этой выписке (вместе с прежними) прогноз без выплат — та же подсказка, что в блоке 1, до кнопки «Добавить»
+  const thin = isStatements() ? statementsThin(addStatement(S, r, { plan, on: IMP.on, imported: asOf() })) : null;
+  if (thin) html += `<div class="chk none"><span class="ci" aria-hidden="true">i</span><p>${esc(thinText(thin, 'import.report.thin_short', 'import.report.thin_income'))}</p></div>`;
   if (!isStatements()) {
     html += `<p class="legal">${te('import.report.demo_note')}</p>`;
     if (IMP.file && IMP.file.via !== 'sample') html += `<button class="lnk" type="button" data-act="imp-to-statements">${te('import.report.to_statements')}</button>`;
   }
-  // кнопки — закреплённой полосой внизу листа, как в правке категории (U-6); итоги или остатки не сошлись —
-  // главная «Посмотреть операции» (4.7.5, T-2)
+  // кнопки — закреплённой полосой внизу листа, как в правке категории; итоги или остатки не сошлись —
+  // главная «Посмотреть операции» (4.7.5)
   const diffWarn = ch.totalsMatch === false || (ch.totalsMatch == null && ch.balanceChain === false);
   if (diffWarn) {
     html += `<div style="text-align:center"><button class="lnk" type="button" data-act="imp-discard" data-fk="imp-discard">${te('import.report.discard')}</button></div>`;
@@ -3575,17 +3698,16 @@ function importHtml() {
 }
 /** Правила из «Операции из выписки» поверх правил календаря: прежнее правило с тем же условием заменяется. */
 function mergeRules(base, extra) {
-  const key = (r) => (r.match && r.match.id != null ? `id:${r.match.id}` : `cp:${foldForMatch(r.match && r.match.counterparty)}`);
-  const keys = new Set(extra.map(key));
-  return [...(base || []).filter((r) => !keys.has(key(r))), ...extra];
+  const keys = new Set(extra.map(ruleKey));
+  return [...(base || []).filter((r) => !keys.has(ruleKey(r))), ...extra];
 }
 function addImport() {
   if (!IMP || !IMP.result) return;
   const r = IMP.result, plan = IMP.plan;
   let st = addStatement(S, r, { plan, on: IMP.on, imported: asOf() });
-  // правки категорий в отчёте — по операциям этой выписки: удаляются вместе с ней (P-9)
+  // правки категорий в отчёте — по операциям этой выписки: удаляются вместе с ней
   if (IMP.rules.length) st = { ...st, rules: mergeRules(st.rules, IMP.rules.map((x) => ({ ...x, source: 'statement', accountId: plan.accountId }))) };
-  // пример выписки помечается только в памяти: в «Мои данные» — «согласие не нужно, данные вымышленные» (U-9)
+  // пример выписки помечается только в памяти: в «Мои данные» — «согласие не нужно, данные вымышленные»
   if (IMP.file && IMP.file.via === 'sample') st = { ...st, accounts: (st.accounts || []).map((a) => (a.id === plan.accountId ? { ...a, sample: true } : a)) };
   setS(st);
   UI.stDeleted = false;
@@ -3631,8 +3753,7 @@ const REVIEW_OPS = {
   rules: () => [...(S.rules || []), ...(IMP ? IMP.rules : [])],
   find: (id) => (IMP && IMP.ops ? IMP.ops.find((o) => o.id === id) || null : null),
   scope: (op) => {
-    const f = foldForMatch(op.counterparty);
-    const own = IMP && IMP.ops ? IMP.ops.filter((o) => foldForMatch(o.counterparty) === f && !o.duplicateOf && !isOwnTransfer(o) && (o.amount < 0 || o.type === 'refund')).length : 0;
+    const own = IMP && IMP.ops ? IMP.ops.filter((o) => ruleCovers(op, o) && !o.duplicateOf && !isOwnTransfer(o) && (o.amount < 0 || o.type === 'refund')).length : 0;
     return own + ruleScope(S, op);
   },
   save: (op, cat, scope) => { if (IMP) IMP.rules = withCategoryRule({ rules: IMP.rules }, op, cat, scope).rules; },
@@ -3755,10 +3876,10 @@ const allStatements = () => {
 };
 const editsCount = () => (S.rules || []).length + (S.stRec || []).filter((r) => r.name).length;
 const maskOr = (mask, key, p, cut) => (mask ? t(key, { ...p, mask }) : t(key, { ...p, mask: '' }, cut));
-/** Переключатель «Мои данные»: подпись, состояние и действие; без выключенных кнопок (U-9). */
+/** Переключатель «Мои данные»: подпись, состояние и действие; без выключенных кнопок. */
 const mdSwitch = (on, act, fk, label, small, aria, extra = '') => `<button class="switch" type="button" role="switch" aria-checked="${on}" data-act="${act}" data-fk="${fk}"${extra}${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="st">${label}<small>${small}</small></span><span class="knob" aria-hidden="true"></span></button>`;
 /**
- * «Мои данные» — три группы (U-9): «Что хранится» (у каждой записи своё удаление, нулей нет), «Согласия»
+ * «Мои данные» — три группы: «Что хранится» (у каждой записи своё удаление, нулей нет), «Согласия»
  * (переключатели) и «Удалить всё». «Где хранится» — подзаголовок, «Что банк узнаёт» — отдельный лист.
  */
 function mydataHtml() {
@@ -3769,9 +3890,9 @@ function mydataHtml() {
   // 1. Что хранится
   html += `<section class="md-sec"><h3>${te('mydata.group.stored')}</h3>`;
   html += `<div class="md-item"><p><b>${te('mydata.bank.title')}</b><br>${te('mydata.bank.text')} <span class="mut">${te(demo ? 'mydata.bank.demo' : 'mydata.bank.off')}</span></p></div>`;
-  // после удаления — «Выписки удалены. Новые можно добавить в „Счетах“», а не «Вы ещё не добавляли выписки» (U-9)
+  // после удаления — «Выписки удалены. Новые можно добавить в „Счетах“», а не «Вы ещё не добавляли выписки»
   const stNone = UI.stDeleted ? `${te('toast.deleted.statements')}. ${te('toast.deleted.statements_hint')}.` : te('mydata.statements.none');
-  html += `<div class="md-item"><p><b>${te('mydata.statements.title')}</b><br>${accs.length ? `${te('mydata.statements.text', { n: accs.length, ops })} <span class="mut">${te('mydata.statements.expire')}</span>` : stNone}</p></div>`;
+  html += `<div class="md-item"><p><b>${te(isStatements() ? 'mydata.statements.title_own' : 'mydata.statements.title')}</b><br>${accs.length ? `${te('mydata.statements.text', { n: accs.length, ops })} <span class="mut">${te('mydata.statements.expire')}</span>` : stNone}</p></div>`;
   html += accs.map((a) => {
     const row = maskOr(a.mask, 'mydata.statements.row', { from: fdate(a.periodFrom), until: fdate(a.periodTo), ops: a.ops || 0 }, (x) => x.replace('Счёт {mask}', t('acc.other.row_nomask')));
     const label = `${t('mydata.statements.delete_one')}: ${a.mask ? t('acc.other.row', { mask: a.mask }) : t('acc.other.row_nomask')}`;
@@ -3818,13 +3939,13 @@ function mydataHtml() {
   html += `<div class="md-del"><button class="btn danger" type="button" data-act="md-del" data-what="all" data-fk="md-all">${te('mydata.delete.all')}</button></div>`;
   return html;
 }
-/** «Что банк узнаёт» — отдельный лист из «Мои данные» (U-9). */
+/** «Что банк узнаёт» — отдельный лист из «Мои данные». */
 function scoreSheet(opener) {
   track('scoring_block_view', { screen: 'data' });
   openSheet('score', () => `${sheetHead(te('score.title'))}<section class="md-sec score">${scoreHtml('data')}</section>`, opener);
 }
 /**
- * Согласие «Учитывать выписки в предложениях банка» (решение 1): по умолчанию выключено. Выписки демо-клиента живут
+ * Согласие «Учитывать выписки в предложениях банка» (правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; data-protection.md, раздел 5): по умолчанию выключено. Выписки демо-клиента живут
  * только в памяти — и это согласие тоже: запись того же вида, что в fc.consents, удаляется вместе с выписками.
  */
 function setStatementOffers(value, where) {
@@ -3874,7 +3995,7 @@ function confirmSheet(what, id, opener) {
       const a = (S.accounts || []).find((x) => x.id === id);
       if (!a) return sheetHead('');
       title = maskOr(a.mask, 'mydata.delete.one.confirm_title', {}, (s) => s.replace(' {mask}', ''));
-      text = t('mydata.delete.one.confirm_text', { ops: a.ops || 0 });
+      text = t(revokesConsent(id) ? 'mydata.delete.one.confirm_text_last' : 'mydata.delete.one.confirm_text', { ops: a.ops || 0 });
       ok = t('mydata.delete.one.confirm');
     } else if (what === 'statements') {
       const all = allStatements();
@@ -3906,13 +4027,25 @@ function afterDelete(msg) {
   if (sheetOpen('mydata')) refreshSheet();
   toast(msg);
 }
+/** Удаление выписки отзовёт и согласие на разбор: других выписок клиента (не примеров) ни в одном режиме нет. */
+function revokesConsent(id) {
+  if (!hasStatementConsent()) return false;
+  const other = MODE === 'api' ? MS.statements : MS.api;
+  return !hasOwnStatements({ accounts: (S.accounts || []).filter((a) => a.id !== id) }, other);
+}
 function deleteOne(id) {
   const a = (S.accounts || []).find((x) => x.id === id);
   if (!a) { popSheet('close'); return; }
+  const revoke = revokesConsent(id);
   setS(removeStatement(S, id));
   if (!(S.accounts || []).length) UI.stDeleted = true;
   // последняя выписка демо удалена — согласие «Учитывать выписки» удаляется вместе с ней
   if (!(MS.api.accounts || []).length && MS.api.statementOffers != null) setStatementOffers(null, 'data');
+  // последняя выписка клиента — и согласие на разбор выписок: оно действует, пока выписки есть (как «Удалить выписки»)
+  if (revoke) {
+    CONSENT.statement_processing = null;
+    track('consent_changed', { consent: 'statement_processing', value: false, where: 'data' });
+  }
   track('data_deleted', { what: 'statement' });
   changed('statement_deleted');
   persist();
@@ -4046,7 +4179,7 @@ function showTip(step) {
   const right = Math.min(box.width - 4, Math.max(...rects.map((r) => r.right)) - box.left + pad);
   const el = $('onb');
   el.hidden = false;
-  // «Мои выписки»: «На счетах сейчас» и «Выписки — в „Счетах“» вместо «На карте» и «Другой банк» (U-16)
+  // «Мои выписки»: «На счетах сейчас» и «Выписки — в „Счетах“» вместо «На карте» и «Другой банк»
   const own = isStatements() ? '_own' : '';
   const title = step === 2 ? te('onb.2.title') : te(`onb.3.title${own}`);
   const text = step === 2 ? te(`onb.2.text${own}`) : te(`onb.3.text${own}`);
@@ -4212,10 +4345,10 @@ function toggleApi(force) {
 // Тосты, тема, замер подписей характера дня
 // ---------------------------------------------------------------------
 let toastTimer = 0;
-/** Тост; action — кнопка в тосте ({ label, act, id, src }), например «Вернуть» после «Не учитывать» (U-3). */
+/** Тост; action — кнопка в тосте ({ label, act, id, src }), например «Вернуть» после «Не учитывать». */
 function hideToast() { clearTimeout(toastTimer); $('toast').classList.remove('show', 'act'); }
 /**
- * Тост — внизу, над таб-баром (U-14): шапка с месяцем и стрелками остаётся видна. У обратимых действий — кнопка
+ * Тост — внизу, над таб-баром: шапка с месяцем и стрелками остаётся видна. У обратимых действий — кнопка
  * «Вернуть» или «Отменить» 44 px; такой тост держится дольше. Фокус не переносится, текст читает aria-live.
  */
 function toast(text, action = null) {
@@ -4290,6 +4423,7 @@ function acceptToast(o, months) {
     case 'cut': return cutTitle(o, 'toast.cut.accept');
     case 'installment': return t('toast.inst.accept', { months, monthly: num(tm.monthly) });
     case 'savings': return t('toast.save.accept', { per: num(o.per), date: fdate(o.date) });
+    case 'bill_move': return t(o.now > 0 ? 'toast.split.accept' : 'toast.split.accept_move', splitP(o));
     case 'savings_reduce': return t('toast.save.reduce', { per_safe: num(o.per_safe) });
     case 'savings_cancel': return t('toast.save.cancel');
     case 'insurance': return t('toast.insurance.accept', { price: num(o.price) });
@@ -4307,6 +4441,7 @@ function cancelToast(p) {
     case 'cut': return t('toast.cut.cancel');
     case 'installment': return t('toast.inst.cancel');
     case 'savings': return t('toast.save.cancel');
+    case 'bill_move': return t('toast.split.cancel', splitP(p));
     default: return t('toast.partner.cancel', { title: offerTitle(p) });
   }
 }
@@ -4329,7 +4464,7 @@ function doAccept(o, screen) {
   const msg = acceptToast(o, months);
   closeSheets('accepted');
   render({ keepScroll: true, focus: `offer-cancel|${o.id}` });
-  // подключённое можно отменить прямо из тоста — тем же «Отменить», что в карточке (U-14)
+  // подключённое можно отменить прямо из тоста — тем же «Отменить», что в карточке
   toast(msg, S.products.some((p) => p.id === o.id) ? { label: t('offers.item.cancel'), act: 'offer-cancel', id: o.id } : null);
 }
 function doDecline(o, screen) {
@@ -4431,7 +4566,7 @@ function recurringToggle(id, source, hide) {
   render({ keepScroll: true, focus: `rec|${id}` });
   const nm = r ? regName(r) : { name: '', lc: '' };
   let msg = hide ? t('toast.recurring.hide', { name: nm.name }) : t('toast.recurring.confirm', { name_lc: nm.lc, day: r && r.day ? r.day : '' });
-  // вывод на главном изменился — тост говорит, как именно (U-3)
+  // вывод на главном изменился — тост говорит, как именно
   const after = verdictLine();
   if (after && after !== before) msg += `${/[.!?…]$/.test(msg) ? '' : '.'} ${t('toast.recurring.verdict', { verdict: lcFirst(after) })}`;
   toast(msg, hide ? { label: t('common.restore'), act: 'rec-restore', id, src: source } : null);
@@ -4439,7 +4574,8 @@ function recurringToggle(id, source, hide) {
 /** Текст строки-вывода по текущему прогнозу (без разметки): для тоста «Прогноз изменился: …». */
 function verdictLine() {
   if (!O || O.fc.noBalance) return '';
-  const v = verdict(O.fc);
+  const v = verdictFor(S, O.fc);
+  if (v.thin) return thinText(v.thin, 'month.verdict.thin_short', 'month.verdict.thin_income');
   const p = { gap_date: v.date ? fdate(v.date) : '', deficit: num(v.deficit || 0), payout_gen: payw(v.payout).gen, payday: v.payday ? fdate(v.payday) : '', days: v.days || 0 };
   return t(VERDICT_KEY[v.key], p);
 }
@@ -4728,7 +4864,7 @@ document.addEventListener('keydown', (e) => {
     scnSlide(+e.target.value + (e.key === 'PageUp' ? 10000 : -10000), 'key');
     return;
   }
-  // сетка календаря: одна остановка Tab, по дням — стрелками (U-17)
+  // сетка календаря: одна остановка Tab, по дням — стрелками
   const cell = e.target.closest && e.target.closest('#b-cal .day[role="gridcell"]');
   if (cell && !e.altKey && !e.ctrlKey && !e.metaKey && gridKey(e, cell)) return;
   // стрелки в радиогруппах: срок рассрочки и категории
