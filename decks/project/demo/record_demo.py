@@ -9,11 +9,11 @@
 и другие программы не нужны — ничего не скачивается.
 
 Как устроено:
-1. app/index.html открывается с диска, вид ПК 1440 × 900: левая панель и рамка телефона, демо-клиент, демо-дата
-   11 октября 2026. Шаги и селекторы — как в сценариях проверки интерфейса qa/tools/app_flows.py: первый экран и
-   календарь; нехватка до зарплаты → согласие на предложения банка → варианты с ценой в рублях и бесплатной
-   альтернативой; «Траты» и правка категории; «Запросить выписку» → встроенный пример → отчёт «Что мы удалили»;
-   «Клиент с запасом» и сумма в день выплаты; «Мои данные» и «Удалить всё».
+1. app/index.html открывается с диска как в первый раз, вид ПК 1440 × 900: левая панель и рамка телефона,
+   демо-клиент, демо-дата 11 октября 2026. Шаги и селекторы — как в сценариях проверки интерфейса
+   qa/tools/app_flows.py: знакомство и подсказки; вывод «хватит ли до выплаты», календарь и перенос аванса;
+   «Мои деньги» (запись наличных); лимит на «Развлечения» и «Назад» телефона; «Запросить выписку» → встроенный
+   пример → отчёт «Что мы удалили»; «Мои данные» и «Удалить всё» → снова первый запуск.
 2. Подписи, заставки, рамка «смотрите сюда» и кружок касания — элементы, которые скрипт вставляет на страницу только
    на время записи (слой поверх страницы, pointer-events: none). Файлы приложения не меняются.
 3. Кадры снимает сам Chrome (CDP Page.startScreencast), кодирует его встроенный видеокодер (WebCodecs, VP8, с
@@ -426,109 +426,117 @@ def poster_card(duration):
 
 
 def scenario(d):
-    """Шаги видео. Селекторы — как в qa/tools/app_flows.py (flow_main, flow_spend, flow_import, flow_desktop, scn_payday)."""
+    """Шаги видео. Селекторы — как в qa/tools/app_flows.py (flow_onboarding, flow_main, flow_nav_limits, flow_import, flow_cats)."""
     pg = d.pg
     d.card(TITLE_CARD, 4.0, "Заставка", shown=True)
-    # кружок касания появится с первым нажатием — из середины экрана телефона
     dev = pg.evaluate("() => { const r = document.getElementById('device').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * 0.62]; }")
     pg.evaluate("([x, y]) => window.__rec.cursor(false, x, y)", dev)
 
-    # Подпись следующего действия появляется чуть раньше, чем меняется экран (как закадровый текст): время ожидания
-    # прочтения подписи и время переходов складываются, а не идут друг за другом.
-    # 1. Первый экран: «На карте сейчас», вывод одной строкой и календарь под ним
-    d.say(1, "Первый экран: на карте и календарь",
+    # 1. Первый запуск: три экрана знакомства и подсказки на главном
+    d.say(1, "Первый запуск: знакомство за три экрана",
+          f"Что такое Финкалендарь, что в нём можно сделать и откуда данные{NB}— три коротких экрана.",
+          "1. Первый запуск: знакомство")
+    d.look("#onb .welcome", 1600)
+    d.tap('#onb [data-act="onb-screen"]', 1300)
+    d.tap('#onb [data-act="onb-screen"]', 900)
+    pg.wait_for_function(JS_READY, timeout=15000)
+    d.say(1, "Первый запуск: знакомство за три экрана",
+          "Одна главная кнопка: посмотреть на примере клиента. Затем подсказки на главном экране.")
+    d.tap('#onb [data-act="onb-demo"]', 2600)
+    d.tap('#onb [data-act="onb-next"]', 2400)
+    d.tap('#onb [data-act="onb-done"]', 700)
+
+    # 2. Прогноз до выплаты: вывод одной строкой, календарь, перенос аванса
+    d.say(2, "Хватит ли до выплаты",
           f"Сколько на карте и хватит ли до зарплаты{NB}— одной строкой. Сразу под ней{NB}— календарь месяца.",
-          "1. Первый экран: на карте и календарь")
-    d.look("#b-hero", 1700)
-    d.look("#b-cal .grid", 1500)
-    d.tap('.day[data-date="2026-10-23"]', 1200)
-    d.say(1, "Первый экран: на карте и календарь",
+          "2. Прогноз до выплаты")
+    d.look('#b-hero [data-act="verdict"]', 1700)
+    d.look("#b-cal .grid", 1300)
+    d.tap('.day[data-date="2026-10-23"]', 1000)
+    d.say(2, "Хватит ли до выплаты",
           f"Аванс 25-го выпал на воскресенье{NB}— по производственному календарю выплата сдвинута на 23-е.")
-    d.tap('#dayStrip [data-act="day-sheet"]', 700)
-    d.look("#sheet section.card", 0)
+    d.look("#dayStrip", 0)
 
-    # 2. Не хватит до зарплаты: согласие на предложения банка, варианты с ценой и бесплатная альтернатива
-    d.say(2, "Не хватит до зарплаты: варианты и цена",
-          f"Предложения банка{NB}— только с согласия: клиент сам нажимает «Показать предложения банка».",
-          "2. Не хватит до зарплаты: варианты и цена")
-    d.tap('#sheet .sh-head [data-act="sheet-close"]', 500)
-    d.tap('#pTour [data-v="gap"]', 1200)
-    d.tap('#b-need [data-act="offers-ask"]', 900)
-    d.point('#sheet [data-act="offers-consent"][data-v="1"]', 0)
-    d.say(2, "Не хватит до зарплаты: варианты и цена",
-          f"Лимит{NB}— только при нехватке и с ценой в рублях до нажатия. Рядом{NB}— бесплатные варианты.")
-    d.tap('#sheet [data-act="offers-consent"][data-v="1"]', 800)
-    d.reveal("#b-need", "start", 2)
-    d.look("#b-need .vrow.credit", 2200)
-    d.look("#b-need .vrow:not(.credit)", 1500)
+    # 3. «Мои деньги»: наличные и счета других банков — в прогнозе, только на устройстве
+    d.say(3, "«Мои деньги»: всё в одной сумме",
+          "Наличные, карты и вклады других банков можно добавить сами. Записи хранятся только на устройстве.",
+          "3. «Мои деньги»")
+    d.tap('#b-fc [data-act="how"]', 900)
+    d.tap('#sheet [data-act="settings"]', 1000)
+    d.reveal("#walletForm", "center")
+    d.tap("#wName", 200)
+    pg.locator("#wName").press_sequentially("Наличные дома", delay=55)
+    d.tap("#wAmt", 200)
+    pg.locator("#wAmt").press_sequentially("5000", delay=90)
+    d.tap('#walletForm button[type="submit"]', 900)
+    d.reveal("#sheet .wallet-total", "start", 8)
+    d.look("#sheet .wallet-total", 1400)
 
-    # 3. Траты по категориям MCC и правка категории
-    d.say(3, "Траты по категориям: сами, по MCC",
-          "Категории определяет банк по коду магазина (MCC): клиенту ничего не нужно размечать.",
-          "3. Траты по категориям и правка категории")
-    d.tap('#seg [data-v="spend"]', 1400)
-    d.tap('#scroll [data-act="cat"][data-cat="subscriptions"]', 900)
-    d.tap('#sheet [data-act="op"]', 900)
-    d.say(3, "Траты по категориям: сами, по MCC",
-          "Неточную категорию можно поправить в пару нажатий и запомнить для всех таких операций.")
-    d.tap('#sheet [data-act="op-edit"]', 800)
-    d.tap('#sheet [data-act="op-cat"][data-cat="entertainment"]', 1100)
-    d.look('#sheet [data-act="op-remember"]', 900)
-    d.tap('#sheet [data-act="op-save"]', 1500)
+    # 4. Лимит на «Развлечения» и «Назад»
+    d.say(4, "Лимит на «Развлечения»",
+          "Траты разложены по категориям сами, по коду магазина. На любую категорию можно поставить лимит.",
+          "4. Лимит на «Развлечения» и «Назад»")
+    for _ in range(3):
+        if pg.locator("#wrap.open").count() == 0:
+            break
+        pg.go_back()
+        d.wait(450)
+    d.tap('#seg [data-v="spend"]', 1100)
+    d.tap('#scroll [data-act="cat"][data-cat="entertainment"]', 900)
+    d.tap('#sheet [data-act="limit-edit"]', 600)
+    pg.locator("#limAmt").press_sequentially("3000", delay=90)
+    d.tap('#sheet [data-act="limit-period"][data-p="month"]', 400)
+    d.tap('#sheet [data-act="limit-save"]', 900)
+    d.say(4, "Лимит на «Развлечения»",
+          f"Видно, сколько осталось и хватит ли до конца месяца. «Назад» телефона{NB}— на шаг назад, как везде.")
+    d.look("#sheet .cat-limit", 2400)
+    # «Назад» телефона: сначала закрывается лист, потом — вкладка «Траты» и снова календарь
+    pg.evaluate("() => window.__rec.unmark()")
+    pg.go_back()
+    d.wait(1600)
+    pg.go_back()
+    d.wait(1400)
+    d.settle()
 
-    # 4. «Запросить выписку» → встроенный пример → отчёт «Что мы удалили»
-    d.say(4, "Выписка другого банка: что мы удалили",
+    # 5. Импорт выписки другого банка: встроенный пример и «Что мы удалили»
+    d.say(5, "Выписка другого банка: что мы удалили",
           f"«Запросить выписку» ведёт в приложение банка клиента за PDF-выпиской. Здесь{NB}— встроенный пример.",
-          "4. Выписка другого банка: «Что мы удалили»")
-    # после переноса открыт короткий лист категории («операций нет»); его крестик перекрыт кнопкой тоста,
-    # поэтому лист закрываем нажатием на затемнённый фон над ним
-    d.tap_backdrop(600)
-    d.tap('#seg [data-v="month"]', 800)
+          "5. Выписка другого банка: «Что мы удалили»")
     d.reveal("#b-hero", "start")
-    d.tap('#b-hero [data-act="import-open"][data-entry="home"]', 1100)
-    d.point('#sheet [data-act="imp-sample"]', 500)
+    d.tap('#b-hero [data-act="import-open"][data-entry="home"]', 1000)
+    d.point('#sheet [data-act="imp-sample"]', 400)
     d.tap('#sheet [data-act="imp-sample"]', 200)
     pg.wait_for_function("() => window.__fc.importStep === 'report'", timeout=20000)
-    d.wait(600)
-    d.say(4, "Выписка другого банка: что мы удалили",
+    d.wait(500)
+    d.say(5, "Выписка другого банка: что мы удалили",
           "До сохранения убраны ФИО, паспорт, дата рождения, адрес, ИНН, СНИЛС, телефоны, e-mail, полные номера карт и счетов.")
     d.look("#sheet .shield", 0, where="start", gap=10)
-    d.say(4, "Выписка другого банка: что мы удалили",
+    d.say(5, "Выписка другого банка: что мы удалили",
           "Найденные регулярные доходы и платежи клиент добавляет в календарь сам. PDF не сохраняется.")
     d.look('#sheet [data-act="imp-rec"]', 0, where="start", gap=70)
 
-    # 5. Клиент с запасом: сколько отложить в день выплаты
-    d.say(5, "Клиент с запасом: сколько отложить",
-          f"В день выплаты{NB}— сколько можно отложить по прогнозу, с учётом крупного платежа впереди.",
-          "5. Клиент с запасом: сколько отложить")
-    d.tap('#sheet [data-act="imp-discard"]', 1100)
-    d.tap('#pTour [data-v="reserve"]', 1300)
-    d.look("#scn-pay", 1200)
-    d.say(5, "Клиент с запасом: сколько отложить",
-          "Решает клиент: если отложить больше свободного, календарь заранее покажет день с минусом.")
-    d.tap('#scn-pay [data-act="scn-choose"]', 900)
-    d.drag_range("#scnRange", 40000)
-    d.wait(400)
-    d.look("#scnEff", 0)
-
-    # 6. «Мои данные»: согласия и удаление в один шаг
-    d.say(6, "Мои данные: согласия и удаление",
-          f"Что хранится и какие согласия даны{NB}— на одном экране. Выписки других банков в банк не передаются.",
-          "6. Мои данные: согласия и удаление в один шаг")
-    d.tap('#sheet .sh-head [data-act="sheet-close"]', 600)
-    d.tap('#pTour [data-v="data"]', 1500)
+    # 6. «Мои данные»: удаление в один шаг
+    d.say(6, "Мои данные: удаление в один шаг",
+          f"«Удалить всё»{NB}— один шаг: выписки, «Мои деньги», лимиты, правки, согласия и настройки.",
+          "6. Мои данные: удаление в один шаг")
+    d.tap('#sheet [data-act="imp-discard"]', 900)
+    for _ in range(3):
+        if pg.locator("#wrap.open").count() == 0:
+            break
+        pg.keyboard.press("Escape")
+        d.wait(400)
+    d.tap('#pTour [data-v="data"]', 1300)
     d.reveal("#sheet .sh-head", "start")
-    d.look("#sheet .md-sec", 1400)
-    d.look("#sheet .md-sec", 1800, where="start", gap=8, nth=1)
-    d.say(6, "Мои данные: согласия и удаление",
-          f"«Удалить всё»{NB}— один шаг: выписки, правки, планы, согласия и настройки удаляются с устройства.")
-    d.tap('#sheet [data-act="md-del"][data-what="all"]', 1400)
-    d.tap('#sheet [data-act="md-confirm"]', 1300)
-    d.say(6, "Мои данные: согласия и удаление",
+    d.look("#sheet .md-sec", 1300)
+    d.tap('#sheet [data-act="md-del"][data-what="all"]', 1200)
+    d.tap('#sheet [data-act="md-confirm"]', 900)
+    pg.wait_for_selector("#onb .welcome", timeout=8000)
+    d.say(6, "Мои данные: удаление в один шаг",
           f"На устройстве ничего не осталось{NB}— приложение открывается как в первый раз.")
+    d.look("#onb .welcome", 0)
     d.settle()
     pg.evaluate("() => window.__rec.cursor(false)")
-    d.card(END_CARD, 6.0, "Итог", keep=True)
+    d.card(END_CARD, 5.0, "Итог", keep=True)
 
 
 # ---------------------------------------------------------------------------
@@ -791,7 +799,6 @@ def main():
             ctx = b.new_context(viewport={"width": W, "height": H}, device_scale_factor=1, locale="ru-RU")
             pg = ctx.new_page()
             pg.add_init_script(JS_CSP)
-            pg.add_init_script(ONBOARDED)
             pg.on("console", lambda m: problems.append(f"консоль {m.type}: {m.text[:160]}") if m.type in ("error", "warning") else None)
             pg.on("pageerror", lambda e: problems.append(f"ошибка страницы: {e}"))
             seen = set()
@@ -805,8 +812,8 @@ def main():
             pg.on("request", on_request)
             ctx.on("request", on_request)
             pg.goto(APP_URL, wait_until="domcontentloaded")
-            pg.wait_for_function(JS_READY, timeout=15000)
-            pg.wait_for_timeout(400)
+            pg.wait_for_selector("#onb .welcome", timeout=15000)   # первый запуск: знакомство
+            pg.wait_for_timeout(600)
             cap_w = pg.evaluate("() => Math.floor(document.getElementById('device').getBoundingClientRect().left - 48)")
             pg.evaluate(JS_LAYER, cap_w)
             pg.evaluate("(h) => window.__rec.card(h, 'side')", TITLE_CARD)

@@ -1059,15 +1059,18 @@ export function purchaseScenario(input) {
   const products = inp.products || {};
   const months = monthlyFree(series);
   const typicalFree = typicalFreeOf(months, R);
-  // прогноз с выпиской другого банка — кредитных вариантов нет вовсе (правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; data-protection.md, раздел 5): свои деньги и «копить» остаются
-  const exclusive = mode !== 'bank' ? 'not_bank_data' : basis === 'bank_statement' ? 'statement_basis' : !consentOffers ? 'no_offers_consent' : null;
+  // прогноз с выпиской другого банка: с согласием «Учитывать выписки и мои планы» кредит под покупку считается по прогнозу
+  // с выписками — расчёт предварительный, условия после проверки дохода банком; без этого согласия
+  // кредитных вариантов с выпиской нет — свои деньги и «копить» остаются
+  const stUse = basis === 'bank_statement' && inp.statementOffers === true;
+  const exclusive = mode !== 'bank' ? 'not_bank_data' : basis === 'bank_statement' && !stUse ? 'statement_basis' : !consentOffers ? 'no_offers_consent' : null;
   let credits, gate = [], chronic = null;
   if (exclusive) {
     credits = [{ hidden: hiddenVariant('installment', [exclusive], R) }, { hidden: hiddenVariant('credit_card', [exclusive], R) }];
   } else {
     const r0 = inp.risk || {};
     const risk = { overdue: !!(r0.overdue12m || r0.overdue), debtPayments: Math.max(0, num(r0.debtPayments)), income: Math.max(0, num(r0.income)) };
-    // сюда расчёт доходит только на данных банка: с выпиской кредитных вариантов нет (statement_basis, СЦ-30)
+    // сюда расчёт доходит на данных банка или, с согласием на учёт выписок, на прогнозе с выписками (предварительно)
     const view = creditView(series, T, amount, products, R, buffer, risk, today);
     const views = [view];
     const history = (inp.history || []).filter(Boolean).slice(-R.chronicMonths);
@@ -1091,6 +1094,7 @@ export function purchaseScenario(input) {
     reasons: exclusive ? [exclusive] : sortReasons(hidden.flatMap((v) => v.reasons)),
     gate: exclusive ? [exclusive] : gate,
     statementsChecked: false,
+    preliminary: stUse && shownCredit.length > 0,
     hint: exclusive === 'no_offers_consent' ? consentHintOf(inp.consent, R) : null,
   };
   const lines = [
@@ -1807,6 +1811,7 @@ export function purchaseScenarioInput(state, opts = {}) {
     history: bankData ? historyMonths(ctx.transactions, today, R.chronicMonths) : [],
     consent: opts.consent || stateConsent(state),
     mode, basis,
+    statementOffers: state.statementOffers === true,
     rules: opts.rules || null,
   };
 }

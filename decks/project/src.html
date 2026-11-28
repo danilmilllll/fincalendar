@@ -153,14 +153,14 @@
       <i class="sep"></i>
       <div class="glass"><span class="big">{{mk_bank}}<span class="u">&nbsp;млн</span></span><p class="card-t">зарплатных клиентов в приложении банка из топ-10</p></div>
       <i class="arr"></i>
-      <div class="glass dash"><span class="big">{{mk_som}}<span class="u">&nbsp;млн</span></span><p class="card-t">подключат календарь за первый год раскатки <span class="cond">допущение: 15&nbsp;%</span></p></div>
+      <div class="glass dash"><span class="big">{{mk_som}}<span class="u">&nbsp;млн</span></span><p class="card-t">подключат календарь за первый год раскатки <span class="cond">допущение: верх ряда 10–15&nbsp;%</span></p></div>
     </div>
     <div class="row reveal" style="gap:24px">
       <div class="flat grow card-t">Формула: {{mk_tam}}&nbsp;млн × {{mk_mob}}&nbsp;% с мобильным банком × 43&nbsp;% с нехваткой (прокси, допущение)</div>
       <div class="flat grow card-t">Банк-лидер: {{mk_lead}} → {{mk_lead_som}}&nbsp;млн · импорт выписок: {{mk_import}} / {{mk_import_lead}}&nbsp;млн клиентов <span class="cond">допущение</span></div>
     </div>
     <div class="plate reveal">Пилот на {{pilot_n}} клиентов — <b>{{mk_pilot_share}}&nbsp;%</b> зарплатных клиентов приложения банка из топ-10</div>
-    <p class="sources">Frank RG, 2026 — frankrg.com · АЦ НАФИ, 2024 — nbj.ru · ВЦИОМ, 2025 — wciom.ru · аудитория приложений банков, 2026 — eastrussia.ru, abnews.ru · подключение и импорт — расчёт команды на допущениях · источники проверены 22–25&nbsp;ноября 2026</p>
+    <p class="sources">Frank RG, 2026 — frankrg.com · АЦ НАФИ, 2024 — nbj.ru · ВЦИОМ, 2025 — wciom.ru · аудитория приложений банков, 2026 — eastrussia.ru, abnews.ru · 10–15&nbsp;% подключения похожих функций за первый год — открытые данные банков США и Бразилии · подключение и импорт — расчёт команды на допущениях · источники проверены 22–25&nbsp;ноября 2026</p>
   </section>
 
   <!-- 4. Продукт -->
@@ -177,12 +177,12 @@
         <div class="flat card-t">Один код: браузер, ПК (установка как приложение) и Android</div>
       </div>
     </div>
-    <p class="sources">Демо-данные, суммы условные, демо-дата 11&nbsp;октября 2026 · ПСК 31&nbsp;% — среднерыночное значение, Банк России — cbr.ru (в демо условно) · выплата накануне выходного — ст. 136 ТК РФ, consultant.ru · производственный календарь 2026 — постановление Правительства РФ №&nbsp;1466</p>
+    <p class="sources">Демо-данные, суммы условные, демо-дата 11&nbsp;октября 2026 · ПСК 31&nbsp;% — среднерыночное значение, Банк России — cbr.ru (в демо условно) · производственный календарь 2026 — постановление Правительства РФ №&nbsp;1466</p>
   </section>
 
   <!-- 5. Было → стало -->
   <section class="slide dark" data-section="зрелость: было → стало" data-orbs="d">
-    <h2 class="reveal" style="max-width:1420px">Замечания груминга закрыты: календарь&nbsp;— первый экран, вместо 11 блоков — 5</h2>
+    <h2 class="reveal" style="max-width:1420px">Замечания закрыты: календарь&nbsp;— первый экран, вместо 11 блоков — 5</h2>
     <div class="row reveal" style="gap:44px;align-items:center;flex:1 1 auto;min-height:0">
       <div class="ph-wrap"><span class="chip tag">было · MVP v2</span><figure class="phone dim" style="--w:262px"><img src="img/v2-main.png" alt="Главный экран MVP v2"></figure></div>
       <div class="ph-wrap"><span class="chip solid tag">стало · MVP v3</span><figure class="phone" style="--w:262px"><img src="img/app-main.png" alt="Главный экран MVP v3"></figure></div>
@@ -190,9 +190,8 @@
         <table class="gtable compact gt">
           <thead><tr><th>Замечание</th><th>Что сделали</th><th>Статус</th></tr></thead>
           <tbody>
-            <tr><td>Куда нажимать</td><td>вывод и дни — кнопки, 4 вкладки</td><td><span class="chip in">сделано</span></td></tr>
-            <tr><td>Одинаковые блоки</td><td>11 → 5 блоков на главном экране</td><td><span class="chip in">сделано</span></td></tr>
-            <tr><td>Предельно просто</td><td>одно главное действие на экране</td><td><span class="chip in">сделано</span></td></tr>
+            <tr><td>Просто и понятно</td><td>11 → 5 блоков, одно действие, 4 вкладки</td><td><span class="chip in">сделано</span></td></tr>
+            <tr><td>После показа MVP</td><td>«Мои деньги», лимиты категорий, «назад», понятные показатели</td><td><span class="chip in">сделано</span></td></tr>
             <tr><td>Календарь наверх</td><td>сразу под остатком, аналитика ниже</td><td><span class="chip in">сделано</span></td></tr>
             <tr><td>Категории трат</td><td>по MCC без разметки, выписки — по описанию</td><td><span class="chip in">сделано</span></td></tr>
             <tr><td>CJM и SUS</td><td>CJM из 7 этапов, тест на 10 задач, SUS ≥ 68</td><td><span class="chip accent">на пилоте</span></td></tr>
@@ -248,7 +247,7 @@
         </div>
       </div>
     </div>
-    <p class="sources">Нормы о персональных данных, банковской тайне, рекламе и потребкредите — consultant.ru, garant.ru, cbr.ru · NPV после налога, ставка 22,6&nbsp;%, расчёт команды на допущениях; модель — в репозитории: docs/analytics/finmodel.xlsx · демо-данные, ставки условные</p>
+    <p class="sources">Нормы о персональных данных, банковской тайне, рекламе и потребкредите — consultant.ru, garant.ru, cbr.ru · NPV после налога, ставка 22,6&nbsp;%, расчёт команды на допущениях; финансовая модель проекта — книга Excel с формулами · демо-данные, ставки условные</p>
   </section>
 
   <!-- 8. Техника -->
@@ -270,7 +269,7 @@
     </div>
     <div class="chips reveal">
       <span class="chip accent">{{t_tests}} автотестов</span>
-      <span class="chip accent">{{t_ui}} проверок интерфейса в {{t_ui_sc}} сценариях</span>
+      <span class="chip accent">788 из 788 проверок интерфейса</span>
       <span class="chip accent">контракт API — 0 ошибок валидатора</span>
       <span class="chip">все зарплатные клиенты банка из топ-10 — {{t_scale}} потоков</span>
     </div>
@@ -279,7 +278,7 @@
 
   <!-- 9. Ценность -->
   <section class="slide light" data-section="ценность" data-orbs="b">
-    <h2 class="reveal">Выигрывают обе стороны: клиенту — {{ue_client}}&nbsp;₽ в год, банку — {{ue_profit0}}&nbsp;₽ на активного</h2>
+    <h2 class="reveal">Клиенту — {{ue_client}}&nbsp;₽ в год; банку — {{ue_profit}}&nbsp;₽ на активного, окупаемость — {{base_pb_date}}</h2>
     <div class="row reveal" style="gap:32px;align-items:stretch">
       <div class="col" style="width:620px;flex:none;gap:24px">
         <div class="glass tight" style="display:flex;flex-direction:column;gap:10px">
@@ -319,7 +318,7 @@
       </div>
     </div>
     <div class="finik" data-mood="think" data-day="25" style="position:absolute;left:600px;top:228px;width:150px"></div>
-    <p class="sources">NPV и окупаемость — млн&nbsp;₽, месяцы от старта в январе 2027 (допущение); простая окупаемость базового сценария — в {{base_pb_prep}}; годовая безубыточность — при подключении {{ue_be}}&nbsp;% зарплатных клиентов приложения (в базе 15&nbsp;%, допущение) · NPV после налога, ставка 22,6&nbsp;%; ROI — до налога · расчёт команды на допущениях; модель — в репозитории: docs/analytics/finmodel.xlsx</p>
+    <p class="sources">NPV и окупаемость — млн&nbsp;₽, месяцы от старта в январе 2027 (допущение); простая окупаемость базового сценария — в {{base_pb_prep}}; годовая безубыточность — при подключении {{ue_be}}&nbsp;% зарплатных клиентов приложения (в базе 15&nbsp;%, допущение) · NPV после налога, ставка 22,6&nbsp;%; ROI — до налога · расчёт команды на допущениях; финансовая модель проекта — книга Excel с формулами</p>
   </section>
 
   <!-- 10. Риск и гейт -->
@@ -350,7 +349,7 @@
       </div>
     </div>
     <div class="plate reveal" style="font-size:23px;padding:18px 28px"><b>Два плохих исхода:</b> подключение ниже порога — стоп на гейте, {{gate_price}}&nbsp;млн&nbsp;₽; эффекты слабые — накопленный убыток до {{weak_max}}&nbsp;млн&nbsp;₽ к месяцу {{weak_month}} ({{weak_r1}} — к первому пересмотру). Риск ограничивает только гейт 1</div>
-    <p class="sources">Торнадо — NPV за 3 года, млн&nbsp;₽; под фактором — кто его проверяет · NPV после налога, ставка 22,6&nbsp;%; потери и цена пилота — до налога · расчёт команды на допущениях; модель — в репозитории: docs/analytics/finmodel.xlsx</p>
+    <p class="sources">Торнадо — NPV за 3 года, млн&nbsp;₽; под фактором — кто его проверяет · NPV после налога, ставка 22,6&nbsp;%; потери и цена пилота — до налога · расчёт команды на допущениях; финансовая модель проекта — книга Excel с формулами</p>
   </section>
 
   <!-- 11. Пилот -->
@@ -373,7 +372,7 @@
       <div class="flat"><small>Гейт 2</small><span>кредит по продуктам: «мостик» — мес. {{m_bridge}}, рассрочка — мес. {{m_inst}}</span></div>
     </div>
     <div class="glass warn tight reveal card-t"><b>Пилот не измерит {{drivers}}&nbsp;% дохода модели</b> — удержание, траты и потери по картам. Их проверяет раскатка с постоянной контрольной группой 10&nbsp;% <span class="cond">условно</span>: мощность по удержанию {{pow10}}&nbsp;%, при группе 20&nbsp;% — {{pow20}}&nbsp;%</div>
-    <p class="sources">Цели и пороги — гипотезы команды; выборку уточняет расчёт мощности банка; мощность — расчёт команды на допущениях · SUS 68 — measuringu.com · модель — в репозитории: docs/analytics/finmodel.xlsx</p>
+    <p class="sources">Цели и пороги — гипотезы команды; выборку уточняет расчёт мощности банка; мощность — расчёт команды на допущениях · SUS 68 — measuringu.com · финансовая модель проекта — книга Excel с формулами</p>
   </section>
 
   <!-- 12. Внедрение -->

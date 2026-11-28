@@ -824,8 +824,8 @@ function cutOption(state, fc, need) {
 
 /**
  * Кредитный лимит к нехватке. aux.bank — прогноз только по данным банка, если календарь учитывает выписку
- * другого банка: выписка может только уменьшить или убрать лимит (5.2, И-4). Лимит есть, только если нехватку
- * в эти дни видит и прогноз банка, а серия заканчивается выплатой нашего банка; сумма — меньшая из двух нехваток.
+ * другого банка. Без согласия «Учитывать выписки и мои планы» лимит тот же, что без выписки; с согласием —
+ * по прогнозу с выписками, предварительно, серия заканчивается выплатой нашего банка.
  */
 function limitOption(state, need, aux = {}) {
   const cl = state.ctx.preapproved.credit_limit;
@@ -855,12 +855,10 @@ function limitOption(state, need, aux = {}) {
   let want = want0;
   let importOn = false;
   if (aux.bank) {
-    // согласие «Учитывать выписки»: выписка может только уменьшить или убрать лимит — нехватку должен видеть и прогноз
-    // банка, сумма — не больше меньшей из двух нехваток (И-4)
+    // согласие «Учитывать выписки и мои планы»: лимит к нехватке считается по прогнозу с выписками —
+    // в пределах предодобренного, расчёт предварительный (итог — после проверки дохода банком). Серия должна
+    // заканчиваться выплатой нашего банка: из неё лимит гасится
     if (!PAYOUT_SRC.has(need.payout)) return null;
-    const bs = aux.bank.series.find((x) => x.start <= need.end && x.end >= need.start);
-    if (!bs) return null;
-    want = ceilTo(Math.min(need.spendDeficit ?? need.deficit, Math.round(-bs.min.balance)), RULES.limitStep);
     importOn = true;
   }
   const limit = Math.min(want, cl.amount);
@@ -868,7 +866,7 @@ function limitOption(state, need, aux = {}) {
   const partial = limit < need.deficit;
   // partialWhy: 'cap' — больше банк не предлагает (preapproved или правило И-4), 'savings' — остаток минуса создают взносы в копилку
   const partialWhy = !partial ? null : limit < want0 ? 'cap' : 'savings';
-  const p = base(need, 'limit', 'credit', { payday: need.payday, payout: need.payout, days, limit, amount: limit, cost, cost_rub: cost, rate: cl.rate_apr, deficit: need.deficit, partial, partialWhy, importOn, basis: importOn ? 'bank_statement' : 'bank' });
+  const p = base(need, 'limit', 'credit', { payday: need.payday, payout: need.payout, days, limit, amount: limit, cost, cost_rub: cost, rate: cl.rate_apr, deficit: need.deficit, partial, partialWhy, importOn, preliminary: importOn, basis: importOn ? 'bank_statement' : 'bank' });
   const fc2 = forecast(withProduct(state, p));
   const m = minBetween(fc2, need.start, addDays(need.payday, -1));
   return { ...p, minBefore: need.min.balance, minAfter: m ? m.balance : 0 };

@@ -94,18 +94,18 @@ test('Добавление выписки к демо-клиенту: счёт �
   assert.equal(M.verdict(fc).payout, 'salary');
 });
 
-test('И-4: выписка может только уменьшить или убрать кредитный лимит — не больше, чем до импорта, и только если нехватку видит прогноз банка', () => {
+test('С согласием «Учитывать выписки и мои планы» лимит считается по прогнозу с выпиской — в пределах предодобренного и предварительно; без согласия выписка на кредит не влияет', () => {
   const before = M.offers(demo());
   const limBefore = Object.values(before.byId).find((o) => o.type === 'limit');
-  // согласие «Учитывать выписки в предложениях банка» (mvp-v3-spec, И-4; data-protection.md, раздел 5): выписка может только уменьшить или убрать лимит
   const s = M.addStatement({ ...demo(), statementOffers: true }, story);
   const after = M.offers(s);
   const limAfter = Object.values(after.byId).find((o) => o.type === 'limit');
   assert.ok(limBefore, 'до импорта лимит есть');
   if (limAfter) {
-    assert.ok(limAfter.limit <= limBefore.limit, `лимит ${limAfter.limit} ≤ ${limBefore.limit}`);
+    assert.ok(limAfter.limit <= ctx.preapproved.credit_limit.amount, `лимит ${limAfter.limit} в пределах предодобренного`);
     assert.equal(limAfter.basis, 'bank_statement');
     assert.equal(limAfter.importOn, true);
+    assert.equal(limAfter.preliminary, true, 'расчёт по выписке — предварительный');
   }
   // без этого согласия (по умолчанию) выписка на кредит не влияет: лимит — тот же, что без выписки, с basis bank
   for (const so of [undefined, null, false]) {
@@ -174,11 +174,10 @@ test('DP-12: без согласия «Учитывать выписки» пр�
       }
     }
   }
-  // с согласием выписка, с которой денег хватает, убирает лимит; больше, чем без выписки, лимит не становится
+  // с согласием лимиты считаются по календарю с выпиской: в пределах предодобренного, предварительно
   const withConsent = M.offers(M.addStatement({ ...demo(), statementOffers: true }, fx));
   const lims = Object.values(withConsent.byId).filter((o) => o.type === 'limit');
-  assert.ok(lims.length < sigBefore.filter((x) => x.startsWith('limit|')).length, 'с согласием лимит к 1 ноября убран');
-  for (const l of lims) assert.ok(l.limit <= Math.max(...Object.values(before.byId).filter((o) => o.type === 'limit').map((o) => o.limit)));
+  for (const l of lims) assert.ok(l.limit <= ctx.preapproved.credit_limit.amount && l.preliminary === true && l.basis === 'bank_statement');
   assert.ok(!withConsent.groups.some((g) => g.bankOnly), 'с согласием групп «по данным банка» нет');
   // принятый лимит группы «по данным банка» — подключённый продукт: группа уходит, лимит — в принятых
   const s1 = M.addStatement(demo(), fx);

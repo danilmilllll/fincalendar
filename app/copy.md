@@ -115,7 +115,7 @@
 | `month.hero.now_label` | На карте сейчас |
 | `month.hero.end_label` | Остаток на конец месяца |
 | `month.hero.min` | Минимум в {month_prep}: {min}&nbsp;₽ · {min_date} |
-| `month.hero.source` | Обновлено {as_of} |
+| `month.hero.source` | Обновлено {as_of}, {time} |
 | `month.hero.source_manual` | Ручной ввод: данные банка не используются |
 | `month.hero.with` | Прогноз учитывает: {accepted_list} |
 | `month.hero.past` | Прогноз строится с {as_of}. Для прошлых месяцев календарь показывает события и расчёт аванса. |
@@ -123,7 +123,7 @@
 | `month.hero.now_label_est` | На счетах сейчас, по прогнозу |
 | `month.hero.split` | карта {card_balance}&nbsp;₽ · счёт {mask} {acc_balance}&nbsp;₽ |
 | `month.hero.split_est` | карта {card_balance}&nbsp;₽ · счёт {mask} ≈&nbsp;{acc_balance}&nbsp;₽ |
-| `month.hero.source_import` | Обновлено {as_of} · выписка {mask} — по {until} |
+| `month.hero.source_import` | Обновлено {as_of}, {time} · выписка {mask} — по {until} |
 | `month.hero.source_statements` | По вашим выпискам, последняя — по {until} |
 | `month.hero.stale` | Выписка {mask} — по {until}: более поздних операций календарь не знает |
 | `month.hero.stale_btn` | Запросить свежую выписку |
@@ -223,11 +223,11 @@
 
 | Ключ | Текст |
 | --- | --- |
-| `month.big.inst.title` | Рассрочка на {months} {months:месяц/месяца/месяцев}: {monthly}&nbsp;₽ в месяц |
+| `month.big.inst.title` | Кредит на платёж с переплатой, {months} {months:месяц/месяца/месяцев}: {monthly}&nbsp;₽ в месяц |
 | `month.big.inst.text` | Банк оплатит {amount}&nbsp;₽ {date}, вы возвращаете частями с {first_date}. |
 | `month.big.inst.cost` | Переплата {overpay}&nbsp;₽ за весь срок · {rate}&nbsp;% годовых, условно |
 | `month.big.inst.btn` | Оформить рассрочку на {amount}&nbsp;₽ |
-| `month.big.inst.hidden` | Рассрочка скрыта. Вариант без кредита — ниже. |
+| `month.big.inst.hidden` | Кредит на платёж скрыт. Вариант без кредита — ниже. |
 | `month.big.inst.restore` | Вернуть рассрочку |
 
 **Вариант 2. Копилка**
@@ -249,7 +249,7 @@
 
 | Ключ | Текст |
 | --- | --- |
-| `month.big.accepted.inst.title` | Рассрочка на {months} {months:месяц/месяца/месяцев}: {monthly}&nbsp;₽ в месяц |
+| `month.big.accepted.inst.title` | Кредит на платёж с переплатой, {months} {months:месяц/месяца/месяцев}: {monthly}&nbsp;₽ в месяц |
 | `month.big.accepted.inst.text` | {date} банк оплатит {amount}&nbsp;₽. Платежи — с {first_date} по {last_date}, переплата {overpay}&nbsp;₽ (условно). Они за горизонтом прогноза: он строится до 31&nbsp;декабря. |
 | `month.big.accepted.inst.btn` | Отменить рассрочку |
 | `month.big.accepted.save.title` | Копилка на {name_acc}: {per}&nbsp;₽ с выплаты |
@@ -622,11 +622,11 @@
 
 | Ключ | Текст |
 | --- | --- |
-| `offer.inst.feed.title` | Рассрочка на {amount}&nbsp;₽: {months} мес. по {monthly}&nbsp;₽ |
+| `offer.inst.feed.title` | Кредит на платёж {amount}&nbsp;₽ с переплатой: {months} мес. по {monthly}&nbsp;₽ |
 | `offer.inst.feed.text` | Банк оплатит {amount}&nbsp;₽ {date}, вы возвращаете частями с {first_date}. |
 | `offer.inst.feed.cost` | Переплата {overpay}&nbsp;₽ · {rate}&nbsp;% годовых, условно |
 | `offer.inst.sheet.event` | {date} — {name_lc}, {amount}&nbsp;₽ |
-| `offer.inst.sheet.title` | Рассрочка на {amount}&nbsp;₽ |
+| `offer.inst.sheet.title` | Кредит на платёж {amount}&nbsp;₽ с переплатой |
 | `offer.inst.sheet.term_label` | Срок |
 | `offer.inst.sheet.term_option` | {months} мес. |
 | `offer.inst.sheet.gives` | Банк оплатит {amount}&nbsp;₽ {date}. Вы платите {monthly}&nbsp;₽ в месяц с {first_date} по {last_date}. |
@@ -1460,6 +1460,72 @@
 
 Заголовок листа операции — `{shop}` (только через экранирование). `cat.op.by_*` выбирается по `explainCategory(op, rules).source`: `mcc`, `type`, `bank`, `text`, `rule` (правило «для всех» — `by_rule`, правка одной операции — `by_user`), `default`. Флажок `cat.edit.remember` включён по умолчанию; у переводов людям, переводов между своими счетами, наличных и операций без названия вместо него — `cat.edit.no_rule`. Подписи «ИП…» и «Самозанятый» общие: имени предпринимателя в подписи нет (`docs/security/pii-redaction-spec.md`, раздел 6), поэтому правило «для всех» у них — вместе с MCC операции, флажок — `cat.edit.remember_mcc`, а `{n}` считает операции с той же подписью и тем же MCC; без MCC флажка нет — строка `cat.edit.no_rule_shared`, правится одна операция. Кнопка: флажок включён и таких операций больше одной — `cat.edit.save_all`, где `{n}` — сколько операций перенесёт правило сейчас (то же число, что в `cat.edit.remember_hint`); иначе — `cat.edit.save`. Так клиент видит размах правки до нажатия. После сохранения — `toast.cat.one` или `toast.cat.all` (раздел 11).
 
+### 18.5. Период, подкатегории, «Разобрать», «Нужно / Хочется»
+
+| Ключ | Текст |
+|---|---|
+| `spend.period.label` | Период трат |
+| `spend.period.week` | Неделя |
+| `spend.period.month` | Месяц |
+| `spend.week.label` | Траты с {from} по {to} |
+| `spend.week.note` | Неделя — с понедельника по сегодня |
+| `spend.week.empty` | На этой неделе трат пока нет. |
+| `tags.title` | Нужно или хочется |
+| `tags.need` | Нужно |
+| `tags.want` | Хочется |
+| `tags.none` | Без метки |
+| `tags.hint` | Отметьте трату «Нужно» или «Хочется» в её карточке — здесь появятся суммы за период. |
+| `tag.op.label` | Эта трата — |
+| `toast.tag.need` | Отмечено: нужно |
+| `toast.tag.want` | Отмечено: хочется |
+| `toast.tag.off` | Метка снята |
+| `review.card` | Разобрать новые траты: {n} |
+| `review.card.btn` | Разобрать |
+| `review.title` | Разобрать траты |
+| `review.sub` | Категорию поставили по типу магазина или описанию. Всё верно? |
+| `review.step` | Осталось: {n} |
+| `review.ok` | Верно |
+| `review.other` | Другая категория |
+| `review.done` | Всё разобрано. Новые траты появятся здесь. |
+| `review.done_btn` | Готово |
+| `sub.title` | Подкатегории |
+| `sub.hint` | Например, «Бар с друзьями» внутри «Развлечений». Трату переносят в подкатегорию в её карточке. |
+| `sub.rest` | Без подкатегории |
+| `sub.name.label` | Новая подкатегория |
+| `sub.name.ph` | Например, кофе на работе |
+| `sub.add` | Добавить подкатегорию |
+| `sub.rename` | Переименовать |
+| `sub.rename.label` | Новое название |
+| `sub.rename.aria` | Переименовать подкатегорию «{name}» |
+| `sub.del.aria` | Удалить подкатегорию «{name}» |
+| `sub.save` | Сохранить |
+| `sub.cancel` | Отменить |
+| `sub.err.empty` | Введите название |
+| `sub.err.dup` | Такая подкатегория уже есть |
+| `sub.err.many` | В категории уже 12 подкатегорий — удалите лишнюю |
+| `sub.op.label` | Подкатегория |
+| `sub.op.none` | Без подкатегории |
+| `sub.op.change` | Выбрать подкатегорию |
+| `sub.op.title` | Подкатегория в «{category}» |
+| `sub.op.remember` | Запомнить для похожих: {shop} |
+| `sub.op.remember_hint` | Сейчас таких трат {n}; новые тоже попадут в эту подкатегорию. |
+| `sub.op.save` | Перенести в «{sub}» |
+| `sub.op.save_none` | Оставить без подкатегории |
+| `toast.sub.added` | Подкатегория добавлена |
+| `toast.sub.renamed` | Подкатегория переименована |
+| `toast.sub.deleted` | Подкатегория удалена, траты остались в категории |
+| `toast.sub.moved` | Перенесено в «{sub}» |
+| `toast.sub.moved_none` | Трата без подкатегории |
+| `catmode.title` | Категории трат |
+| `catmode.auto` | Автоматически |
+| `catmode.ask` | Спрашивать меня |
+| `catmode.auto_note` | Категории ставятся сами: по типу магазина у карты банка и по описанию у выписок. Вы только поправляете. |
+| `catmode.ask_note` | Новые траты попадают в «Разобрать» на экране «Траты»: одно нажатие — подтвердить или выбрать другую категорию. |
+| `toast.catmode.auto` | Категории: автоматически |
+| `toast.catmode.ask` | Категории: спрашивать меня |
+
+Переключатель `spend.period.*` виден только у текущего месяца: «Неделя» — с понедельника по сегодня, «Месяц» — с 1-го по сегодня; в листе категории остаются операции месяца. `{name}`, `{sub}` и `{shop}` — текст клиента или выписки, вставляется только через экранирование. Подкатегории, правила «Запомнить для похожих» (по названию операции без имён людей), режим категорий, очередь «Разобрать» и метки «Нужно» / «Хочется» хранятся в записи `fc.cats` и стираются «Удалить всё»; подкатегории и их правила — также «Сбросить правила категорий», записи по операциям выписки — вместе с выпиской. В режиме «Спрашивать меня» в очередь попадают траты за последние 7 дней на момент включения и все новые; «Автоматически» очищает очередь.
+
 ## 19. «Счета» и режимы данных (v3)
 
 ### 19.1. Чьи данные показывать
@@ -2135,7 +2201,7 @@
 | `scn.card.next_one` | В {month_prep} свободных денег будет меньше на {per_month}&nbsp;₽: они пойдут на погашение карты. |
 | `scn.card.late_month` | Дальше — около {interest}&nbsp;₽ в месяц, пока долг не закрыт. |
 | `scn.card.btn` | Посмотреть условия карты |
-| `scn.inst.title` | Рассрочка на {amount}&nbsp;₽ |
+| `scn.inst.title` | Кредит на покупку {amount}&nbsp;₽ с переплатой |
 | `scn.inst.choose` | Выберите срок, чтобы увидеть, как изменятся свободные деньги. |
 | `scn.inst.term_off` | На этот срок остаток после платежей опустился бы ниже запаса или прогноза не хватает. |
 | `scn.inst.btn` | Посмотреть условия рассрочки на {months}&nbsp;мес. |

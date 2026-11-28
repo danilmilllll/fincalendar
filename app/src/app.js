@@ -14,11 +14,11 @@ import {
   scenarioGuard, scenarioGuardStore, recordScenario, scenarioStatus, scenarioShownEvents, scenarioOnScreen, scenarioAction,
   scenarioEvent, productLink, auditScenarioEvents, depositInterest, DEMO_SAVINGS, amountBand, creditWaitHours,
 } from './scenarios.js';
-import { CATEGORIES, categoryById, categorize, foldForMatch, isOwnTransfer } from './categories.js';
+import { CATEGORIES, categoryById, categorize, foldForMatch, isOwnTransfer, spendingByCategory } from './categories.js';
 import { importStatement, LOW_CONFIDENCE } from './statement/index.js';
 import { platform, hasNative, openBankApps, readPickedFile, installBridge, launchParams, FILE_ACCEPT, SHELL_ORIGIN } from './bridge.js';
 import { createNav } from './nav.js';
-import { LIMITS_KEY, limitPeriod, limitStatus, cleanLimits, spentIn } from './budget.js';
+import { LIMITS_KEY, limitPeriod, limitStatus, cleanLimits, spentIn, CATS_KEY, SUB_NAME_MAX, cleanCats, catsEmpty, subsOf, addSub, renameSub, removeSub, subOf, similarCount, setOpSub, subTotals, setTag, tagTotals, setCatMode, reviewQueue, markReviewed, pruneCats, resetSubs, spendRange } from './budget.js';
 
 // =====================================================================
 // Финкалендарь — интерфейс MVP v3 (DOM). Модель — app/src/model.js и app/src/categories.js (чистые функции),
@@ -657,11 +657,13 @@ const maskOr = (mask, key, p, cut) => (mask ? t(key, { ...p, mask }) : t(key, { 
 const noMask = (s) => s.replace(' {mask}', '');
 /** Вход в импорт: на Android — «Запросить выписку» (открывает приложение банка), на ПК и в браузере — «Загрузить выписку». */
 const impBtn = (key) => te(NATIVE ? key : 'acc.add_pc');
+/** Время получения данных банка (в демо — момент открытия приложения): часы и минуты устройства. */
+const LOADED_AT = (() => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; })();
 function sourceLine() {
   const last = lastAccount();
   if (isStatements()) return last ? t('month.hero.source_statements', { until: fdate(last.periodTo) }) : '';
-  if (last) return maskOr(last.mask, 'month.hero.source_import', { as_of: fdate(asOf()), until: fdate(last.periodTo) }, noMask);
-  return t('month.hero.source', { as_of: fdate(asOf()) });
+  if (last) return maskOr(last.mask, 'month.hero.source_import', { as_of: fdate(asOf()), time: LOADED_AT, until: fdate(last.periodTo) }, noMask);
+  return t('month.hero.source', { as_of: fdate(asOf()), time: LOADED_AT });
 }
 /** Выписка устарела, если конец её периода раньше «сегодня» больше чем на 14 дней (Д-5). */
 const isStale = (a) => diffDays(a.periodTo, asOf()) > RULES.staleDays;
@@ -2154,8 +2156,10 @@ function spendHtml() {
   }
   const v = spendView(S, mk);
   if (v.future) return `<section class="card glass"><p>${te('cat.future', { month: monOf(mk).name })}</p></section>${regularHtml()}`;
+  const top = v.current ? spendPeriodHtml() + sortCardHtml() : '';
+  if (v.current && UI.spendPeriod === 'week') return top + spendWeekHtml() + regularHtml();
   const label = v.current ? t('cat.total.label_cur', { d: +asOf().slice(8, 10), month_gen: monOf(mk).gen }) : t('cat.total.label', { month_prep: monOf(mk).prep });
-  let html = `<section class="card glass spend-top"><div class="lbl">${esc(label)}</div><div class="big">${rub(v.total)}</div><p class="cmp">${esc(compareText(v, 'spend'))}</p>`;
+  let html = `${top}<section class="card glass spend-top"><div class="lbl">${esc(label)}</div><div class="big">${rub(v.total)}</div><p class="cmp">${esc(compareText(v, 'spend'))}</p>`;
   if (v.refunds > 0) html += `<p class="sub" style="margin-top:4px">${te('cat.refunds', { refunds: num(v.refunds) })}</p>`;
   html += '</section>';
   if (!v.cats.length) html += `<section class="card glass"><p>${te('cat.empty', { month_prep: monOf(mk).prep })}</p></section>`;
@@ -2166,6 +2170,7 @@ function spendHtml() {
     if (v.otherDefault > 0) html += `<button class="hint-row" type="button" data-act="cat" data-cat="default" data-from="spend" data-fk="cat-default"><span>${te('cat.other_hint', { n: v.otherDefault })}</span>${ICON.chev}</button>`;
     html += `<p class="sub" style="margin-top:8px">${te('cat.source')}</p></section>`;
   }
+  if (v.current) html += tagsHtml(periodOps('month'));
   return html + regularHtml();
 }
 
@@ -3198,6 +3203,7 @@ function categorySheet(catId, from, opener) {
     const total = ops.reduce((s, o) => s - o.amount, 0);
     html += `<p class="sub">${te('cat.sheet.total', { amount: num(total), n: ops.filter((o) => o.amount < 0).length })}</p>`;
     html += limitHtml(catId);
+    html += subsHtml(catId, ops);
     return `${html}<section class="card glass rows">${ops.map((o) => opRowHtml(o, 'cal')).join('')}</section>`;
   }, opener, { data: { catId } });
 }
@@ -3260,12 +3266,223 @@ function limitAction(act, b) {
   }
   refreshSheet();
 }
+// ---------------------------------------------------------------------
+// Траты: период «Неделя / Месяц», подкатегории клиента, режим «Спрашивать меня» с очередью «Разобрать»,
+// метки «Нужно / Хочется». Всё — в fc.cats (budget.js); названия подкатегорий — текст клиента, только через esc.
+// ---------------------------------------------------------------------
+let CATS = cleanCats(store.get(CATS_KEY));
+function saveCats(next) {
+  CATS = cleanCats(next);
+  if (catsEmpty(CATS)) store.del(CATS_KEY); else store.set(CATS_KEY, CATS);
+}
+/** После удаления выписки — записи по её операциям удаляются вместе с ней. */
+function catsPrune() {
+  const live = new Set([...spendOps(MS.api), ...spendOps(MS.statements)].map((o) => o.id));
+  saveCats(pruneCats(CATS, live));
+}
+const SPEND_IDS = new Set(CATEGORIES.map((c) => c.id));
+/** Траты периода экрана «Траты» (с понедельника или с 1-го по сегодня): списания и возвраты, без своих переводов и повторов. */
+function periodOps(period) {
+  const { from, to } = spendRange(asOf(), period);
+  const rules = S.rules || [];
+  return spendOps(S).filter((o) => o.date >= from && o.date <= to && !o.duplicateOf && !isOwnTransfer(o) && (o.amount < 0 || o.type === 'refund') && SPEND_IDS.has(categorize(o, rules)));
+}
+function spendPeriodHtml() {
+  const p = UI.spendPeriod === 'week' ? 'week' : 'month';
+  const seg = ['week', 'month'].map((x) => `<button type="button" role="radio" aria-checked="${p === x}" tabindex="${p === x ? 0 : -1}" data-act="spend-period" data-p="${x}" data-fk="sp|${x}">${te(`spend.period.${x}`)}</button>`).join('');
+  return `<div class="terms spend-period" role="radiogroup" aria-label="${esc(t('spend.period.label'))}">${seg}</div>`;
+}
+function setSpendPeriod(p) {
+  const next = p === 'week' ? 'week' : 'month';
+  if (next === UI.spendPeriod) return;
+  UI.spendPeriod = next;
+  track('spend_period', { period: next });
+  render({ keepScroll: true });
+}
+function spendWeekHtml() {
+  const { from, to } = spendRange(asOf(), 'week');
+  const ops = periodOps('week');
+  const cats = spendingByCategory(ops, S.rules || []);
+  const total = Math.round(cats.reduce((s, c) => s + c.amount, 0) * 100) / 100;
+  let html = `<section class="card glass spend-top"><div class="lbl">${te('spend.week.label', { from: fdate(from), to: fdate(to) })}</div><div class="big">${rub(total)}</div><p class="cmp">${te('spend.week.note')}</p></section>`;
+  if (!cats.length) html += `<section class="card glass"><p>${te('spend.week.empty')}</p></section>`;
+  else html += `<section class="card glass" id="b-cats-all"><h3>${te('cat.list.title')}</h3>${barHtml(cats)}${cats.map((c) => catRowHtml(c, 'spend', true, null)).join('')}</section>`;
+  return html + tagsHtml(ops);
+}
+/** Суммы по меткам «Нужно / Хочется» за период; без меток — подсказка, где их поставить. */
+function tagsHtml(ops) {
+  const s = tagTotals(CATS, ops);
+  let html = `<section class="card glass tags-sum" id="b-tags"><h3>${te('tags.title')}</h3>`;
+  if (!s.need && !s.want) return `${html}<p class="sub">${te('tags.hint')}</p></section>`;
+  for (const k of ['need', 'want', 'none']) html += `<div class="md-row"><p>${te(`tags.${k}`)}</p><p class="amt">${num(s[k])}&nbsp;₽</p></div>`;
+  return `${html}</section>`;
+}
+function sortCardHtml() {
+  const q = reviewQueue(CATS, spendOps(S));
+  if (!q.length) return '';
+  return `<section class="card glass review-card"><p>${te('review.card', { n: q.length })}</p><div class="acts"><button class="btn pri full" type="button" data-act="sort-open" data-fk="sort-open">${te('review.card.btn')}</button></div></section>`;
+}
+function sortSheet(opener) {
+  track('review_open', { count: reviewQueue(CATS, spendOps(S)).length });
+  openSheet('sort', () => {
+    const q = reviewQueue(CATS, spendOps(S));
+    let html = sheetHead(te('review.title'));
+    if (!q.length) return `${html}<p>${te('review.done')}</p><div class="acts"><button class="btn pri full" type="button" data-act="sheet-close" data-autofocus>${te('review.done_btn')}</button></div>`;
+    const op = q[0];
+    const cat = categoryInfo(op, S.rules || []).id;
+    html += `<p class="sub">${te('review.sub')}</p><p class="step">${te('review.step', { n: q.length })}</p>`;
+    html += `<section class="card glass found-card"><h3>${esc(opTitle(op))}</h3><p>${srub(op.amount)} · ${esc(fdate(op.date))}</p><p><i class="cd" style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:${esc(catColor(cat))}" aria-hidden="true"></i>${esc(catName(cat))}</p></section>`;
+    return `${html}<div class="sacts"><button class="btn pri" type="button" data-act="sort-ok" data-autofocus>${te('review.ok')}</button><button class="btn sec" type="button" data-act="sort-other">${te('review.other')}</button></div>`;
+  }, opener);
+}
+function sortAnswer(ok) {
+  const top = sheetTop();
+  if (!top || top.kind !== 'sort') return;
+  const op = reviewQueue(CATS, spendOps(S))[0];
+  if (!op) return;
+  saveCats(markReviewed(CATS, op.id));
+  track('review_answer', { answer: ok ? 'confirm' : 'change', source: op.source });
+  paintSheet({ focus: ok });
+  render({ keepScroll: true });
+  if (ok) return;
+  opSheet(op.id, CAL_OPS, null);
+  const e = sheetTop();
+  if (e && e.kind === 'op') { e.data.editing = true; paintSheet({ focus: true }); }
+}
+/** Подкатегории в листе категории: суммы за месяц, переименование, удаление и новая подкатегория. */
+function subsHtml(catId, ops) {
+  if (catId === 'default') return '';
+  const { subs, rest } = subTotals(CATS, ops, catId);
+  const ed = UI.subEdit && UI.subEdit.cat === catId ? UI.subEdit : null;
+  let html = `<section class="card glass cat-subs" aria-labelledby="subT"><h3 id="subT">${te('sub.title')}</h3>`;
+  if (!subs.length) html += `<p class="sub">${te('sub.hint')}</p>`;
+  for (const s of subs) {
+    if (ed && ed.id === s.id) {
+      html += `<div class="fld"><label for="subRen">${te('sub.rename.label')}</label><input id="subRen" type="text" maxlength="${SUB_NAME_MAX}" autocomplete="off" value="${esc(ed.value != null ? ed.value : s.name)}" data-autofocus${ed.err ? ' aria-invalid="true" aria-describedby="eSubRen"' : ''}><div class="ferr" id="eSubRen">${ed.err ? te(`sub.err.${ed.err}`) : ''}</div></div>`;
+      html += `<div class="acts"><button class="btn pri" type="button" data-act="sub-rename-save" data-id="${esc(s.id)}">${te('sub.save')}</button><button class="btn sec" type="button" data-act="sub-rename-cancel">${te('sub.cancel')}</button></div>`;
+      continue;
+    }
+    html += `<div class="md-row"><div><p>${esc(s.name)}</p><p class="mut">${num(s.amount)}&nbsp;₽</p></div><button class="btn sec" type="button" data-act="sub-rename" data-id="${esc(s.id)}" data-fk="subr|${esc(s.id)}" aria-label="${esc(t('sub.rename.aria', { name: s.name }))}">${te('sub.rename')}</button><button class="wdel" type="button" data-act="sub-del" data-id="${esc(s.id)}" data-fk="subd|${esc(s.id)}" aria-label="${esc(t('sub.del.aria', { name: s.name }))}">${ICON.x}</button></div>`;
+  }
+  if (subs.length) html += `<div class="md-row"><p class="mut">${te('sub.rest')}</p><p class="amt">${num(rest.amount)}&nbsp;₽</p></div>`;
+  const addErr = ed && ed.id == null ? ed.err : '';
+  html += `<div class="fld"><label for="subName">${te('sub.name.label')}</label><input id="subName" type="text" maxlength="${SUB_NAME_MAX}" autocomplete="off" placeholder="${esc(t('sub.name.ph'))}" value="${esc(addErr && ed.value ? ed.value : '')}"${addErr ? ' aria-invalid="true" aria-describedby="eSub"' : ''}><div class="ferr" id="eSub">${addErr ? te(`sub.err.${addErr}`) : ''}</div></div>`;
+  return `${html}<div class="acts"><button class="btn sec full" type="button" data-act="sub-add" data-fk="sub-add">${te('sub.add')}</button></div></section>`;
+}
+function subAction(act, b) {
+  const top = sheetTop();
+  const catId = top && top.data ? top.data.catId : null;
+  if (!catId) return;
+  const id = b.dataset.id;
+  if (act === 'sub-add') {
+    const value = ($('subName') || {}).value || '';
+    const r = addSub(CATS, catId, value, 's' + Date.now().toString(36) + CATS.subs.length);
+    if (r.error) { UI.subEdit = { cat: catId, id: null, err: r.error, value }; refreshSheet(); return; }
+    saveCats(r.data);
+    UI.subEdit = null;
+    track('subcategory_add', { category: catId });
+    toast(t('toast.sub.added'));
+  } else if (act === 'sub-rename') {
+    UI.subEdit = { cat: catId, id, err: '', value: null };
+  } else if (act === 'sub-rename-cancel') {
+    UI.subEdit = null;
+  } else if (act === 'sub-rename-save') {
+    const value = ($('subRen') || {}).value || '';
+    const r = renameSub(CATS, id, value);
+    if (r.error) { UI.subEdit = { cat: catId, id, err: r.error === 'missing' ? 'empty' : r.error, value }; refreshSheet(); return; }
+    saveCats(r.data);
+    UI.subEdit = null;
+    track('subcategory_rename', { category: catId });
+    toast(t('toast.sub.renamed'));
+  } else if (act === 'sub-del') {
+    saveCats(removeSub(CATS, id));
+    UI.subEdit = null;
+    track('subcategory_delete', { category: catId });
+    toast(t('toast.sub.deleted'));
+  }
+  refreshSheet();
+}
+/** В листе операции (трата): подкатегория и метка «Нужно / Хочется». */
+function opExtraHtml(op, cat) {
+  let html = '';
+  if (SPEND_IDS.has(cat) && subsOf(CATS, cat).length) {
+    const sid = subOf(CATS, op, cat);
+    const s = sid ? CATS.subs.find((x) => x.id === sid) : null;
+    html += `<div class="md-row op-sub"><p><span class="mut">${te('sub.op.label')}</span><br>${s ? esc(s.name) : te('sub.op.none')}</p><button class="btn sec" type="button" data-act="op-sub-edit" data-fk="op-sub-edit">${te('sub.op.change')}</button></div>`;
+  }
+  const tag = CATS.tags[op.id] || null;
+  const btn = (k) => `<button class="btn sec${tag === k ? ' on' : ''}" type="button" aria-pressed="${tag === k}" data-act="op-tag" data-tag="${k}" data-fk="tag|${k}">${te(`tags.${k}`)}</button>`;
+  return `${html}<div class="op-tags" role="group" aria-labelledby="tagL"><p class="sub" id="tagL">${te('tag.op.label')}</p><div class="acts">${btn('need')}${btn('want')}</div></div>`;
+}
+function opSubHtml(op, cat, E) {
+  const subs = subsOf(CATS, cat);
+  const cur = E.sub !== undefined ? E.sub : subOf(CATS, op, cat);
+  const radio = (id, name) => `<button type="button" role="radio" aria-checked="${cur === id}" tabindex="${cur === id ? 0 : -1}" data-act="op-sub-pick" data-sub="${esc(id || '')}" data-fk="ops|${esc(id || 'none')}"><span>${name}</span><span class="rb" aria-hidden="true"></span></button>`;
+  const radios = subs.map((s) => radio(s.id, esc(s.name))).join('') + radio(null, te('sub.op.none'));
+  const can = !!op.counterparty && ruleAllowed(op);
+  const n = can ? similarCount(spendOps(S).filter((o) => o.amount < 0 && categorize(o, S.rules || []) === cat), op) : 1;
+  const remember = can ? `<button class="check" type="button" role="checkbox" aria-checked="${E.subRemember}" data-act="op-sub-remember" data-fk="op-sub-remember"><span class="bx" aria-hidden="true"></span><span>${te('sub.op.remember', { shop: opTitle(op) })}<small style="display:block;font-size:12px;color:var(--muted);font-weight:600;margin-top:2px">${te('sub.op.remember_hint', { n })}</small></span></button>` : '';
+  const s = cur ? subs.find((x) => x.id === cur) : null;
+  const label = s ? t('sub.op.save', { sub: s.name }) : t('sub.op.save_none');
+  return `${sheetHead(te('sub.op.title', { category: catName(cat) }))}<p class="sub">${esc(opTitle(op))} · ${srub(op.amount)}</p>
+<div class="cats-r" role="radiogroup" aria-labelledby="shTitle">${radios}</div><div class="op-foot">${remember}
+<div class="sacts col"><button class="btn pri" type="button" data-act="op-sub-save">${esc(label)}</button><button class="btn sec" type="button" data-act="op-sub-cancel">${te('sub.cancel')}</button></div></div>`;
+}
+function opSubAction(act, b) {
+  const top = sheetTop();
+  if (!top || top.kind !== 'op') return;
+  const E = top.data;
+  const op = E.src.find(E.id);
+  if (!op) return;
+  const cat = categoryInfo(op, E.src.rules()).id;
+  if (act === 'op-sub-edit') { E.subEditing = true; E.sub = undefined; E.subRemember = true; paintSheet({ focus: true }); return; }
+  if (act === 'op-sub-cancel') { E.subEditing = false; paintSheet({ focus: true }); return; }
+  if (act === 'op-sub-pick') { E.sub = b.dataset.sub || null; refreshSheet(); return; }
+  if (act === 'op-sub-remember') { E.subRemember = !E.subRemember; refreshSheet(); return; }
+  const sub = E.sub !== undefined ? E.sub : subOf(CATS, op, cat);
+  const remember = E.subRemember && !!op.counterparty && ruleAllowed(op);
+  saveCats(setOpSub(CATS, op, cat, sub, remember));
+  track('subcategory_move', { category: cat, remember, to_none: !sub });
+  E.subEditing = false;
+  const s = sub ? CATS.subs.find((x) => x.id === sub) : null;
+  toast(s ? t('toast.sub.moved', { sub: s.name }) : t('toast.sub.moved_none'));
+  paintSheet({ focus: true });
+  render({ keepScroll: true });
+}
+function opTag(tag) {
+  const top = sheetTop();
+  if (!top || top.kind !== 'op') return;
+  const k = tag === 'want' ? 'want' : 'need';
+  const was = CATS.tags[top.data.id] || null;
+  saveCats(setTag(CATS, top.data.id, k));
+  const now = CATS.tags[top.data.id] || null;
+  track('operation_tag', { tag: now || 'none', had: !!was });
+  toast(t(now ? `toast.tag.${now}` : 'toast.tag.off'));
+  refreshSheet();
+  render({ keepScroll: true });
+}
+/** «Мои данные»: режим категорий. */
+function catModeHtml() {
+  const m = CATS.mode;
+  const seg = ['auto', 'ask'].map((x) => `<button type="button" role="radio" aria-checked="${m === x}" tabindex="${m === x ? 0 : -1}" data-act="cat-mode" data-v="${x}" data-fk="cm|${x}">${te(`catmode.${x}`)}</button>`).join('');
+  return `<div class="md-item cat-mode"><p><b id="cmT">${te('catmode.title')}</b></p><div class="terms" role="radiogroup" aria-labelledby="cmT">${seg}</div><p class="mut">${te(m === 'ask' ? 'catmode.ask_note' : 'catmode.auto_note')}</p></div>`;
+}
+function setCatsMode(v) {
+  const mode = v === 'ask' ? 'ask' : 'auto';
+  if (mode === CATS.mode) return;
+  saveCats(setCatMode(CATS, mode, asOf()));
+  track('category_mode', { mode });
+  toast(t(`toast.catmode.${mode}`));
+  refreshSheet();
+  render({ keepScroll: true });
+}
 function opSheetHtml(E) {
   const op = E.src.find(E.id);
   if (!op) return sheetHead('');
   const info = categoryInfo(op, E.src.rules());
   const w = WD[weekday(op.date)];
   const canEdit = op.amount < 0 || op.type === 'refund';
+  if (E.subEditing && !E.editing) return opSubHtml(op, info.id, E);
   if (!E.editing) {
     // «По типу магазина: продукты», без кода MCC
     const how = { mcc: t('cat.op.by_mcc', { category_lc: catName(info.id).toLowerCase() }), type: t('cat.op.by_type'), bank: t('cat.op.by_bank'), text: t('cat.op.by_text'), rule: t('cat.op.by_rule'), user: t('cat.op.by_user'), default: t('cat.op.by_default') }[info.source] || '';
@@ -3273,7 +3490,7 @@ function opSheetHtml(E) {
     return `${sheetHead(esc(opTitle(op)))}<div class="op-big${op.amount > 0 ? ' pos' : ''}">${srub(op.amount)}</div>
 <dl class="op-kv"><div><dt>${te('cat.op.date', { d: +op.date.slice(8, 10), month_gen: mon(op.date).gen, weekday: w.name })}</dt><dd>${esc(opSrcText(op))}</dd></div>
 <div><dt>${te('cat.op.category')}</dt><dd><i class="cd" style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:${esc(catColor(info.id))}" aria-hidden="true"></i>${esc(catTxt)}</dd></div></dl>
-<p class="sub">${esc(how)}</p>${canEdit ? `<div class="acts"><button class="btn sec full" type="button" data-act="op-edit" data-fk="op-edit">${te('cat.op.change')}</button></div>` : ''}`;
+<p class="sub">${esc(how)}</p>${canEdit ? `<div class="acts"><button class="btn sec full" type="button" data-act="op-edit" data-fk="op-edit">${te('cat.op.change')}</button></div>` : ''}${op.amount < 0 ? opExtraHtml(op, info.id, E) : ''}`;
   }
   const cur = E.cat || info.id;
   const allowed = ruleAllowed(op);
@@ -4093,6 +4310,7 @@ function mydataHtml() {
   const plans = savePlansOf(S).length;
   const buys = purchasesOf(S).length;
   if (plans || buys) html += `<div class="md-row"><p>${plans ? te('scn.mydata.plans', { n: plans }) : te('mydata.purchases.row', { n: buys })}</p><button class="btn sec" type="button" data-act="scn-plans-del" data-fk="scn-plans-del" aria-label="${esc(t('scn.mydata.plans_delete'))}">${te('mydata.statements.delete_one')}</button></div>`;
+  html += catModeHtml();
   html += '</section>';
   // 2. Согласия: обработка выписок, предложения банка, учёт выписок в предложениях, сценарии в день выплаты
   const c = CONSENT.statement_processing;
@@ -4233,6 +4451,7 @@ function deleteOne(id) {
     track('consent_changed', { consent: 'statement_processing', value: false, where: 'data' });
   }
   track('data_deleted', { what: 'statement' });
+  catsPrune();
   changed('statement_deleted');
   persist();
   afterDelete(maskOr(a.mask, 'toast.deleted.one', {}, (s) => s.replace(' {mask}', '')));
@@ -4247,12 +4466,14 @@ function deleteStatements() {
   CONSENT.statement_processing = null;
   if (had) track('consent_changed', { consent: 'statement_processing', value: false, where: 'data' });
   track('data_deleted', { what: 'statements' });
+  catsPrune();
   changed('statement_deleted');
   persist();
   afterDelete(`${t('toast.deleted.statements')}. ${t('toast.deleted.statements_hint')}`);
 }
 function resetRules() {
   setS({ ...S, rules: [] });
+  saveCats(resetSubs(CATS)); // подкатегории и правила «для похожих» — вместе с правилами категорий
   track('data_deleted', { what: 'rules' });
   recompute();
   persist();
@@ -4279,9 +4500,10 @@ function deleteAll() {
   BUY = null;
   WALLET = []; // «Мои деньги» (fc.wallet) стёрты вместе с остальными записями
   LIMITS = {}; // лимиты категорий (fc.limits) стёрты вместе с остальными записями
+  CATS = cleanCats(null); // подкатегории, режим, очередь «Разобрать» и метки (fc.cats) стёрты
   scnLogged.clear();
   recompute();
-  Object.assign(UI, { limitEdit: null, scrollOf: {}, view: 'month', month: curMonth(), sel: null, terms: {}, consentAsked: false, regOpen: false, reserve: false, scnAmount: null, scnKey: null, pin: null, lastLink: null, stDeleted: false });
+  Object.assign(UI, { limitEdit: null, subEdit: null, spendPeriod: 'month', scrollOf: {}, view: 'month', month: curMonth(), sel: null, terms: {}, consentAsked: false, regOpen: false, reserve: false, scnAmount: null, scnKey: null, pin: null, lastLink: null, stDeleted: false });
   gapWarned.clear();
   applyTheme('system', false);
   toast(t('toast.deleted.all'));
@@ -4905,6 +5127,13 @@ document.addEventListener('click', (e) => {
     }
     case 'cat': UI.limitEdit = null; categorySheet(b.dataset.cat, b.dataset.from || 'month', b); break;
     case 'limit-edit': case 'limit-period': case 'limit-save': case 'limit-remove': limitAction(b.dataset.act, b); break;
+    case 'spend-period': setSpendPeriod(b.dataset.p); break;
+    case 'sub-add': case 'sub-rename': case 'sub-rename-save': case 'sub-rename-cancel': case 'sub-del': subAction(a, b); break;
+    case 'op-sub-edit': case 'op-sub-pick': case 'op-sub-remember': case 'op-sub-save': case 'op-sub-cancel': opSubAction(a, b); break;
+    case 'op-tag': opTag(b.dataset.tag); break;
+    case 'cat-mode': setCatsMode(b.dataset.v); break;
+    case 'sort-open': sortSheet(b); break;
+    case 'sort-ok': case 'sort-other': sortAnswer(a === 'sort-ok'); break;
     case 'op': opSheet(id, b.dataset.kind === 'review' ? REVIEW_OPS : CAL_OPS, b); break;
     case 'op-edit': case 'op-cancel': {
       const top = sheetTop();

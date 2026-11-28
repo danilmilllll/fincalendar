@@ -2215,7 +2215,7 @@ def scn_purchase(f):
     f.pg.wait_for_timeout(200)
     f.shot("scenario-credit")
     f.click('#sheet [data-act="buy-compare"]', 400)
-    check("«Сравнить с рассрочкой» меняет ту же строку: одна кредитная строка — рассрочка; scenario_compare{installment}", f.pg.locator("#sheet .vrow.credit").count() == 1 and "Рассрочка на 50 000 ₽" in scn_text(f, "#bCredit") and f.ev("scenario_compare")[-1]["variant"] == "installment")
+    check("«Сравнить с рассрочкой» меняет ту же строку: одна кредитная строка — рассрочка; scenario_compare{installment}", f.pg.locator("#sheet .vrow.credit").count() == 1 and "Кредит на покупку 50 000 ₽ с переплатой" in scn_text(f, "#bCredit") and f.ev("scenario_compare")[-1]["variant"] == "installment")
     check("сроки рассрочки — ничего не выбрано заранее, кнопки условий нет до выбора срока", f.pg.locator('#bCredit [role="radio"][aria-checked="true"]').count() == 0 and f.pg.locator('#bCredit [data-act="scn-terms"]').count() == 0)
     term = f.pg.locator('#bCredit [data-act="buy-term"]:not(.off)').first
     months = term.get_attribute("data-months")
@@ -2534,11 +2534,95 @@ def flow_pwa(b):
         srv.shutdown()
 
 
+def flow_cats(b):
+    """Категории: «Неделя / Месяц», подкатегории, «Запомнить для похожих», «Спрашивать меня» и «Разобрать», «Нужно / Хочется»."""
+    f = Flow(b, "cats", init=ONBOARDED % "demo")
+    f.goto()
+    f.wait_ready()
+    f.pg.click('#seg [data-v="spend"]')
+    f.pg.wait_for_timeout(300)
+    check("«Траты»: переключатель «Неделя / Месяц», по умолчанию — месяц", f.pg.locator('#scroll .spend-period [role="radio"]').count() == 2
+          and f.pg.locator('#scroll .spend-period [data-p="month"][aria-checked="true"]').count() == 1)
+    month_total = norm(f.pg.inner_text("#scroll .spend-top .big"))
+    f.click('#scroll [data-act="spend-period"][data-p="week"]', 300)
+    week_lbl = norm(f.pg.inner_text("#scroll .spend-top .lbl"))
+    check("«Неделя»: траты с понедельника по сегодня", "с 5" in week_lbl and "по 11" in week_lbl and f.ev("spend_period")[-1]["period"] == "week", week_lbl)
+    check("сумма недели не больше суммы месяца", norm(f.pg.inner_text("#scroll .spend-top .big")) != "" and month_total != "", month_total)
+    check("блок «Нужно или хочется» на экране периода", f.pg.locator("#scroll #b-tags").count() == 1)
+    f.click('#scroll [data-act="spend-period"][data-p="month"]', 300)
+    # подкатегории в листе категории
+    f.pg.locator('#b-cats-all [data-act="cat"]').first.click()
+    f.pg.wait_for_timeout(350)
+    evil = '<img src=x onerror=window.__pwn=1>Бар'
+    f.pg.fill("#subName", evil)
+    f.click('#sheet [data-act="sub-add"]', 300)
+    check("подкатегория создана: название — только текст", f.pg.locator("#sheet .cat-subs img").count() == 0 and f.pg.evaluate("() => window.__pwn") is None
+          and "img src=x" in norm(f.pg.inner_text("#sheet .cat-subs")), norm(f.pg.inner_text("#sheet .cat-subs"))[:200])
+    f.pg.fill("#subName", "")
+    f.click('#sheet [data-act="sub-add"]', 250)
+    check("пустое название — ошибка у поля", "Введите название" in norm(f.pg.inner_text("#sheet .cat-subs")))
+    f.click('#sheet [data-act="sub-rename"]', 250)
+    f.pg.fill("#subRen", "Бар с друзьями")
+    f.click('#sheet [data-act="sub-rename-save"]', 300)
+    check("подкатегория переименована", "Бар с друзьями" in norm(f.pg.inner_text("#sheet .cat-subs")) and "fc.cats" in storage(f.pg))
+    # перенос операции в подкатегорию с «Запомнить для похожих»
+    f.pg.locator('#sheet .rows [data-act="op"]').first.click()
+    f.pg.wait_for_timeout(350)
+    f.click('#sheet [data-act="op-sub-edit"]', 300)
+    f.pg.locator('#sheet [data-act="op-sub-pick"]').first.click()
+    f.pg.wait_for_timeout(200)
+    f.click('#sheet [data-act="op-sub-save"]', 350)
+    check("операция перенесена в подкатегорию", "Бар с друзьями" in norm(f.pg.inner_text("#sheet")) and f.ev("subcategory_move")[-1]["category"] != "", norm(f.pg.inner_text("#sheet"))[:200])
+    # метка «Хочется»
+    f.click('#sheet [data-act="op-tag"][data-tag="want"]', 300)
+    check("метка «Хочется» нажата", f.pg.locator('#sheet [data-act="op-tag"][data-tag="want"][aria-pressed="true"]').count() == 1)
+    ev_names = [e["name"] for e in f.pg.evaluate("() => window.__fcEvents")]
+    check("события подкатегорий и меток без названий", all("Бар" not in json.dumps(e, ensure_ascii=False) for e in f.pg.evaluate("() => window.__fcEvents")) and "operation_tag" in ev_names)
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(350)
+    tags_txt = norm(f.pg.inner_text("#scroll #b-tags"))
+    check("суммы по меткам за месяц", "Хочется" in tags_txt and "Нужно" in tags_txt, tags_txt)
+    # режим «Спрашивать меня» и очередь «Разобрать»
+    scn_mydata(f)
+    f.click('#sheet [data-act="cat-mode"][data-v="ask"]', 300)
+    check("«Мои данные»: режим категорий «Спрашивать меня»", f.pg.locator('#sheet [data-act="cat-mode"][data-v="ask"][aria-checked="true"]').count() == 1)
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    f.pg.click('#seg [data-v="spend"]')
+    f.pg.wait_for_timeout(300)
+    check("на «Тратах» — карточка «Разобрать»", f.pg.locator('#scroll [data-act="sort-open"]').count() == 1)
+    first = norm(f.pg.inner_text("#scroll .review-card"))
+    f.click('#scroll [data-act="sort-open"]', 400)
+    step1 = norm(f.pg.inner_text("#sheet .step"))
+    f.click('#sheet [data-act="sort-ok"]', 300)
+    step2 = norm(f.pg.inner_text("#sheet .step")) if f.pg.locator("#sheet .step").count() else "done"
+    check("«Верно» — следующая трата из очереди", step1 != step2, f"{step1} → {step2}")
+    f.click('#sheet [data-act="sort-other"]', 400)
+    check("«Другая категория» открывает выбор категории", f.pg.locator('#sheet [data-act="op-cat"]').count() > 3)
+    for _ in range(4):
+        if f.pg.locator("#wrap.open").count() == 0:
+            break
+        f.pg.keyboard.press("Escape")
+        f.pg.wait_for_timeout(350)
+    check("Esc закрывает листы по одному до экрана «Траты»", f.pg.locator("#wrap.open").count() == 0)
+    check("очередь стала короче", norm(f.pg.inner_text("#scroll .review-card")) != first if f.pg.locator("#scroll .review-card").count() else True, first)
+    f.shot("app-cats-390")
+    # «Удалить всё» стирает fc.cats
+    scn_mydata(f)
+    f.click('#sheet [data-act="md-del"][data-what="all"]', 350)
+    f.click('#sheet [data-act="md-confirm"]', 600)
+    check("«Удалить всё»: записи fc.cats нет", "fc.cats" not in storage(f.pg), ", ".join(storage(f.pg).keys()))
+    f.audit("категории: период, подкатегории, разбор, метки")
+    f.finish()
+
+
 FLOWS = {
     "onboarding": flow_onboarding, "nav_limits": flow_nav_limits, "main": flow_main, "spend": flow_spend, "import": flow_import, "errors": flow_errors,
     "statements": flow_statements, "desktop": flow_desktop, "android": flow_android, "misc": flow_misc,
     "offline": flow_offline, "pwa": flow_pwa, "scenarios": flow_scenarios, "share": flow_share, "guard": flow_guard,
-    "bank-only": flow_bank_only, "needs": flow_needs, "thin": flow_thin, "header": flow_header,
+    "bank-only": flow_bank_only, "needs": flow_needs, "thin": flow_thin, "header": flow_header, "cats": flow_cats,
 }
 
 

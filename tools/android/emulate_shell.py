@@ -30,7 +30,7 @@
                  пальцем (касания экрана через CDP) в обе стороны, сумма на кнопке и для экранного диктора
                  меняется, лист и страница при этом не прокручиваются, событий сценариев при движении нет;
                  «Как посчитали» касанием, «Назад» — снова «Выбрать сумму» с той же суммой, затем к карточке
-  покупка        «Планирую покупку» касанием: экран во весь рост, сумма и дата, одна кредитная строка, «Сравнить
+  покупка        «Планирую покупку» касанием: экран во весь рост, что покупаете, сумма и дата, одна кредитная строка, «Сравнить
                  с рассрочкой», срок; «Условия продукта» (карта и рассрочка) — лист внутри приложения: ни одного
                  запроса, ни одного перехода и нового окна (во внешнем браузере оболочка адреса не открывает,
                  см. check_shell.py), window.open не вызывается; «Назад» — к расчёту, затем к календарю
@@ -86,7 +86,7 @@ FIRST_RUN_CSV = SAMPLES / "export-cp1251.csv"
 # Длинная выписка (10 страниц): её разбор идёт заметное время — за это время приходит второй файл
 LONG_PDF = SAMPLES / "layout-ten-pages.pdf"
 # Расчёт покупки — как в qa/tools/app_flows.py: 50 000 ₽ к 10 декабря у клиента с запасом
-BUY_AMOUNT, BUY_DATE = "50000", "2026-12-10"
+BUY_WHAT, BUY_AMOUNT, BUY_DATE = "Коляска", "50000", "2026-12-10"
 QUEUED_TOAST = "Разберём его, когда закончите"
 READY = ("() => !!window.__fc && !window.__fc.ui.loading && "
          "document.getElementById('scroll').getAttribute('aria-busy') === 'false'")
@@ -386,7 +386,9 @@ class Phone:
     def isolation(self) -> dict:
         """Сколько было запросов, переходов, новых окон и вызовов window.open — для сравнения «до» и «после»."""
         return {"requests": len(self.requests), "navigations": len(self.navigations), "popups": len(self.popups),
-                "open": self.page.evaluate("() => window.__finOpenCalls || 0"), "url": self.page.url}
+                "open": self.page.evaluate("() => window.__finOpenCalls || 0"), "url": self.page.url,
+                # метка документа: та же — страница не перезагружалась и не сменилась
+                "doc": self.page.evaluate("() => (window.__docMark = window.__docMark || String(Math.random()))")}
 
     def title(self) -> str:
         return self.page.evaluate(
@@ -597,8 +599,12 @@ def terms_isolated(rep: Report, ph: Phone, before: dict, label: str, shots: path
            f"{label}: лист «{title}» внутри приложения, полная стоимость кредита — первой строкой", plain(plate[0])[:80] if plate else "")
     after = ph.isolation()
     rep.ok(after["requests"] == before["requests"], f"{label}: ни одного сетевого запроса", ph.requests[before["requests"]:][:3])
-    rep.ok(after["navigations"] == before["navigations"] and after["url"] == START_URL,
-           f"{label}: страница не уходит со своего адреса (переходов нет)", ph.navigations[before["navigations"]:][:3])
+    # «Назад» по листам — записи истории (history.pushState) на том же адресе: это не переход; переход — другой
+    # адрес или новый документ
+    foreign = [u for u in ph.navigations[before["navigations"]:] if u != START_URL]
+    rep.ok(not foreign and after["url"] == START_URL and after["doc"] == before["doc"],
+           f"{label}: страница не уходит со своего адреса и не перезагружается (переходов нет)",
+           foreign[:3] or ("новый документ" if after["doc"] != before["doc"] else after["url"]))
     rep.ok(after["popups"] == before["popups"] and after["open"] == before["open"],
            f"{label}: не открывается ни новое окно, ни внешний браузер (window.open не вызывается)",
            f"окон {after['popups'] - before['popups']}, window.open {after['open'] - before['open']}")
@@ -613,6 +619,9 @@ def scenario_purchase(rep: Report, ph: Phone, shots: pathlib.Path | None) -> Non
     ph.tap('#b-fc [data-act="buy-open"]', 500)
     full = ph.page.evaluate("() => document.getElementById('wrap').classList.contains('full')")
     rep.ok(full and ph.count("#sheet #bAmt") == 1, "«Планирую покупку» касанием — экран во весь рост с суммой и датой", full)
+    # «Что покупаете» — обязательное поле: без него «Посчитать» не нажимается
+    if ph.count("#sheet #bWhat") == 1:
+        ph.page.fill("#bWhat", BUY_WHAT)
     ph.page.fill("#bAmt", BUY_AMOUNT)
     ph.page.fill("#bDate", BUY_DATE)
     ph.tap("#bGo", 600)

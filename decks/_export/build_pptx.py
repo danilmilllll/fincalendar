@@ -1072,6 +1072,7 @@ def parse_notes(path):
         text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
         text = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", text)
         text = re.sub(r"\n{2,}", "\n", text)
+        text = html.unescape(text)  # &nbsp; и другие сущности из Markdown → символы
         out[k] = text
     return out
 
