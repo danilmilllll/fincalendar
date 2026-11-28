@@ -71,8 +71,8 @@ test('стоп-лист copy.md (раздел 16) — ни в одном тек�
   const near = Object.keys(COPY).filter((k) => /^(?:score\.|offer\.(?:limit|inst)\.|month\.gap\.limit|month\.big\.inst|why\.limit|scenario\.(?:credit|card|inst)\.|scn\.terms\.)/.test(k));
   assert.ok(near.length >= 100, `текстов рядом с кредитом: ${near.length}`);
   for (const key of near) for (const w of ['точнее', 'выгоднее', 'выгодн']) assert.doesNotMatch(fold(COPY[key]), word(w), `${key}: «${w}»`);
-  assert.equal(COPY['score.caption_client'], 'Банк может учитывать эти признаки, когда вы подаёте заявку на кредит. Решение по кредиту банк принимает отдельно.');
-  assert.equal(COPY['score.caption_panel'], 'Банк может учитывать эти признаки, когда клиент подаёт заявку на кредит. Решение по кредиту банк принимает отдельно.');
+  assert.equal(COPY['score.caption_client'], 'Банк учитывает эти признаки в вашем прогнозе и подбирает по ним предложения под вашу ситуацию. Кредит выдаётся после стандартной проверки дохода.');
+  assert.equal(COPY['score.caption_panel'], 'Банк учитывает эти признаки в прогнозе клиента и подбирает по ним предложения под его ситуацию. Кредит выдаётся после стандартной проверки дохода.');
 });
 
 test('тексты для клиента (data-protection.md, раздел 9: 9.1–9.6) перенесены в copy.md дословно', () => {

@@ -1926,6 +1926,8 @@ function buyResultHtml(B) {
   h += `<p class="sub">${sc.typicalFree != null ? te('scn.buy.typical', { typical: num(sc.typicalFree) }) : te('scn.buy.typical_none')}</p>`;
   h += `<div class="vgroup" role="group" aria-label="${esc(t('scn.aria.variants'))}">${free.map((v) => buyRowHtml(B, v)).join('')}${credit ? creditRowHtml(B, credit) : ''}</div>`;
   h += creditFootHtml(B, credit, other);
+  // без согласия «Учитывать выписки и мои планы» кредит под покупку считается только по данным банка
+  if (credit && MS.api.statementOffers !== true) h += `<p class="mline">${te('scn.buy.offers.credit_bank')}</p>`;
   h += `<p class="mline">${te('scenario.note.calc')}</p>`;
   h += `<div class="links"><button class="lnk" type="button" data-act="scn-calc" data-v="purchase" data-fk="b-calc">${te('scn.calc.link')}</button><button class="lnk" type="button" data-act="scn-why" data-v="purchase" aria-expanded="${B.why}" aria-controls="scnWhyBuy" data-fk="b-why">${te('scenario.why.title')}</button></div>`;
   h += `<p class="why" id="scnWhyBuy"${B.why ? '' : ' hidden'}>${esc(whyScenario(sc))}</p>`;
@@ -3340,7 +3342,7 @@ function scoreHtml(screen) {
 <div><dt>${te('score.income.label')}</dt><dd>${esc(inc)}</dd></div>
 <div><dt>${te('score.cats.label')}</dt><dd>${te('score.cats.value')}</dd></div>
 <div><dt>${te('score.ext.label')}</dt><dd>${te('score.ext.value')}</dd></div>
-<div><dt>${te('score.st.label')}</dt><dd>${hasStatementConsent() ? te('score.statements_on') : `${te('score.statements_off')} <button class="lnk" type="button" data-act="mydata" data-fk="score-data|${esc(screen)}">${te('score.statements_on_link')}</button>`}</dd></div></dl>
+<div><dt>${te('score.st.label')}</dt><dd>${MS.api.statementOffers === true ? te('score.statements_on') : `${te('score.statements_off')} <button class="lnk" type="button" data-act="mydata" data-fk="score-data|${esc(screen)}">${te('score.statements_on_link')}</button>`}</dd></div></dl>
 <p class="cap">${te(cap)}</p>${hasFound ? `<p class="hint">${te('score.hint')}</p>` : ''}`;
 }
 function themeSeg(where) {

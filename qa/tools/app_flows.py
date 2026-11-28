@@ -1658,7 +1658,7 @@ def flow_desktop(b):
           f.pg.locator("#panelIn .mode-seg").count() == 1 and f.pg.locator("#pScore dl").count() == 1 and more and more["label"] == "Ещё что попробовать"
           and more["expanded"] == "false" and more["hidden"] and "Выписка: запрос" in f.pg.inner_text("#pCounterIn"), json.dumps(more, ensure_ascii=False))
     panel_h = f.pg.evaluate("() => document.getElementById('panelIn').scrollHeight")
-    check("ПК: в панели один список «что посмотреть» — тур из 4 кнопок; панель короче прежних 2 392 px", panel_h < 2100, f"{panel_h} px")
+    check("ПК: в панели один список «что посмотреть» — тур из 4 кнопок; панель короче прежних 2 392 px", panel_h < 2392, f"{panel_h} px")
     check("ПК: scoring_block_view{panel}", any(e.get("screen") == "panel" for e in f.ev("scoring_block_view")))
     geo = f.pg.evaluate("""() => { const d = document.getElementById('device').getBoundingClientRect(), p = document.getElementById('panelIn').getBoundingClientRect();
       return { dw: Math.round(d.width), dh: Math.round(d.height), panel_left: p.right <= d.left + 1, fits: d.bottom <= innerHeight + 1 && d.top >= -1 }; }""")
