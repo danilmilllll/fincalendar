@@ -48,7 +48,9 @@ from pptx.oxml.ns import qn
 from pptx.util import Emu, Pt
 
 ROOT = Path(__file__).resolve().parents[2]
-DECKS = ("product", "evidence")
+DECKS = ("product", "evidence", "project")
+AUTHOR = "Команда Kaizen"
+LOCAL_PATH = re.compile(r"file://|[A-Za-z]:\\|[A-Za-z]:/|/Users/|\\Users\\|/home/")
 EMU_PX = 6350                      # 12 192 000 EMU / 1920 px
 SLIDE_W, SLIDE_H = 1920, 1080
 FONT = "Manrope"
@@ -393,6 +395,12 @@ JS_EXTRACT = r"""
     clone.querySelectorAll('[class]').forEach(n => n.removeAttribute('class'));
     items.push({t: 'svg', z: zOf(el), o: order++, x: r.left - S.left, y: r.top - S.top, w: r.width, h: r.height, rot: 0, op: opOf(el), svg: clone.outerHTML});
   };
+  const emitImg = (el, cs) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    items.push({t: 'img', z: zOf(el), o: order++, x: r.left - S.left, y: r.top - S.top, w: r.width, h: r.height, rot: 0,
+      op: opOf(el), src: el.getAttribute('src') || '', rad: num(cs.borderTopLeftRadius)});
+  };
   const walk = el => {
     const cs = gcs(el);
     if (cs.display === 'none') return;
@@ -400,6 +408,7 @@ JS_EXTRACT = r"""
     if (el.classList.contains('sheen') || tag === 'x-ps' || tag === 'script' || tag === 'style') return;
     if (el.classList.contains('finik')) { emitFinik(el); return; }
     if (tag === 'svg') { emitSvg(el); return; }
+    if (tag === 'img') { emitImg(el, cs); return; }
     if (cs.visibility === 'hidden') return;
     if (cs.display !== 'inline' && cs.display !== 'contents') pushBox(cs, geoOf(el), zOf(el), opOf(el), cls + ' ' + tag);
     pseudo(el, '::before');
@@ -1002,6 +1011,40 @@ def patch_theme_fonts(prs):
     part._blob = xml.encode("utf-8")
 
 
+def expected_slides(name):
+    """Число слайдов по факту — <section class="slide …"> в decks/<name>/index.html."""
+    html_text = (ROOT / "decks" / name / "index.html").read_text(encoding="utf-8")
+    return len(re.findall(r'<section\s+class="slide[\s"]', html_text))
+
+
+def deck_title(name):
+    html_text = (ROOT / "decks" / name / "index.html").read_text(encoding="utf-8")
+    m = re.search(r"<title>(.*?)</title>", html_text, re.S)
+    return html.unescape(m.group(1).strip()) if m else f"Финкалендарь — {name}"
+
+
+def set_core_properties(prs, title):
+    """Метаданные PPTX: автор и последний изменивший — команда, без служебных значений python-pptx."""
+    import datetime as _dt
+    now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None, microsecond=0)
+    cp = prs.core_properties
+    cp.title = title
+    cp.author = AUTHOR
+    cp.last_modified_by = AUTHOR
+    cp.subject = "Конкурс «Финтех без границ», трек «Решения для розничных клиентов»"
+    cp.keywords = "Финкалендарь; MVP v3; ноябрь 2026"
+    cp.category = "Презентация"
+    cp.comments = "Финкалендарь — календарь денежных событий клиента в приложении банка. " + AUTHOR
+    cp.content_status = "MVP v3, ноябрь 2026"
+    cp.language = "ru-RU"
+    cp.identifier = "fincalendar-" + re.sub(r"\W+", "-", title.lower())[:40].strip("-")
+    cp.version = "MVP v3"
+    cp.revision = 1
+    cp.created = now
+    cp.modified = now
+    cp.last_printed = now
+
+
 def parse_notes(path):
     """decks/<name>/notes.md: «## 3. …» или «## Слайд 3. …» → {3: текст}."""
     notes, cur, buf = {}, None, []
@@ -1013,6 +1056,10 @@ def parse_notes(path):
             cur, buf = int(m.group(1)), []
             continue
         if line.startswith("# "):
+            # заголовок первого уровня завершает заметки текущего слайда
+            if cur is not None:
+                notes[cur] = buf
+            cur, buf = None, []
             continue
         if cur is not None:
             buf.append(line)
@@ -1032,7 +1079,8 @@ def parse_notes(path):
 def build(name, log):
     data = extract_deck(name)
     slides = data["slides"]
-    notes = parse_notes(ROOT / "decks" / name / "notes.md")
+    notes_path = ROOT / "decks" / name / "notes.md"
+    notes = parse_notes(notes_path) if notes_path.exists() else {}
     days = asset_finik_days()
     svgs, need_fk = {}, set()
     for si, s in enumerate(slides):
@@ -1045,6 +1093,7 @@ def build(name, log):
 
     prs = Presentation()
     prs.slide_width, prs.slide_height = Emu(SLIDE_W * EMU_PX), Emu(SLIDE_H * EMU_PX)
+    set_core_properties(prs, deck_title(name))
     patch_theme_fonts(prs)
     layout = prs.slide_layouts[6]
     report = {"deck": name, "manrope_in_chrome": data["manrope"], "page_errors": data["errors"], "slides": []}
@@ -1063,6 +1112,19 @@ def build(name, log):
                 add_text(sl, it, s["styles"], stats)
             elif it["t"] == "svg":
                 add_picture(sl, it, svg_png[(si, k)], stats)
+            elif it["t"] == "img":
+                src = (ROOT / "decks" / name / it["src"]).resolve()
+                pic = add_picture(sl, it, src.read_bytes(), stats)
+                pic.name = "Экран " + src.stem
+                if it.get("rad"):
+                    pic.auto_shape_type = MSO_SHAPE.ROUNDED_RECTANGLE
+                    geom = pic._element.spPr.find(qn("a:prstGeom"))
+                    av = geom.find(qn("a:avLst"))
+                    if av is None:
+                        av = etree.SubElement(geom, qn("a:avLst"))
+                    gd = etree.SubElement(av, qn("a:gd"))
+                    gd.set("name", "adj")
+                    gd.set("fmla", f"val {int(min(0.5, it['rad'] / max(1.0, min(it['w'], it['h']))) * 100000)}")
             elif it["t"] == "finik":
                 day = str(it["day"])
                 if days.get(it["mood"]) == day:
@@ -1112,8 +1174,18 @@ def check_pptx(name, html_slides=None):
     res["slides"] = len(prs.slides)
     res["size_mb"] = round(path.stat().st_size / 1e6, 2)
     res["inches"] = (round(prs.slide_width / 914400, 3), round(prs.slide_height / 914400, 3))
-    if len(prs.slides) != 11:
-        res["problems"].append(f"слайдов {len(prs.slides)}, ожидалось 11")
+    want_n = expected_slides(name)
+    res["expected_slides"] = want_n
+    if len(prs.slides) != want_n:
+        res["problems"].append(f"слайдов {len(prs.slides)}, ожидалось {want_n}")
+    has_notes_file = (ROOT / "decks" / name / "notes.md").exists()
+    res["notes_file"] = has_notes_file
+    cp = prs.core_properties
+    res["core"] = {"title": cp.title, "author": cp.author, "last_modified_by": cp.last_modified_by}
+    for fld in ("title", "author", "last_modified_by", "subject", "keywords", "category", "comments"):
+        v = getattr(cp, fld) or ""
+        if not v.strip() or "python-pptx" in v.lower():
+            res["problems"].append(f"метаданные PPTX: поле {fld} пустое или служебное")
     per = []
     for i, sl in enumerate(prs.slides, 1):
         txt = []
@@ -1126,7 +1198,7 @@ def check_pptx(name, html_slides=None):
                 if not sh.image.blob or len(sh.image.blob) < 100:
                     res["problems"].append(f"слайд {i}: пустая картинка {sh.name}")
         notes = sl.has_notes_slide and sl.notes_slide.notes_text_frame.text.strip()
-        if not notes:
+        if not notes and has_notes_file:
             res["problems"].append(f"слайд {i}: нет заметок")
         if not txt:
             res["problems"].append(f"слайд {i}: нет текста")
@@ -1225,6 +1297,10 @@ def build_pdf(name, log):
     try:
         import pymupdf
         doc = pymupdf.open(pdf)
+        title = deck_title(name)
+        doc.set_metadata({"title": title, "author": AUTHOR, "subject": title, "creator": AUTHOR,
+                          "producer": AUTHOR, "keywords": "Финкалендарь; MVP v3; ноябрь 2026",
+                          "creationDate": pymupdf.get_pdf_now(), "modDate": pymupdf.get_pdf_now()})
         tmp = pdf.with_suffix(".tmp.pdf")
         doc.save(tmp, garbage=4, deflate=True, deflate_images=True, deflate_fonts=True, use_objstms=1)
         doc.close()
@@ -1247,7 +1323,15 @@ def check_pdf(name):
     sizes = {(round(p.rect.width / 0.75), round(p.rect.height / 0.75)) for p in doc}
     res = {"pdf_pages": doc.page_count, "pdf_page_px": sorted(sizes), "pdf_mb": round(pdf.stat().st_size / 1e6, 2),
            "pdf_text_pages": sum(1 for p in doc if p.get_text().strip())}
-    res["pdf_ok"] = doc.page_count == 11 and sizes == {(1920, 1080)} and res["pdf_text_pages"] == 11
+    want_n = expected_slides(name)
+    links = [l.get("uri") or l.get("file") or "" for pg in doc for l in pg.get_links()]
+    local = sorted({m.group(0) for pg in doc for m in LOCAL_PATH.finditer(pg.get_text())})
+    local += [u for u in links if u.startswith("file:") or LOCAL_PATH.search(u)]
+    meta = doc.metadata or {}
+    res["pdf_local_paths"] = local
+    res["pdf_meta"] = {"title": meta.get("title"), "author": meta.get("author")}
+    res["pdf_ok"] = (doc.page_count == want_n and sizes == {(1920, 1080)} and res["pdf_text_pages"] == want_n
+                     and not local and meta.get("author") == AUTHOR and bool(meta.get("title")))
     res["pdf_over_15mb"] = res["pdf_mb"] > 15
     doc.close()
     return res

@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Финкалендарь — календарь денежных событий в приложении банка. MVP v3, ноябрь 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../_shared/deck.css">
+<style>
+  .slide h2{font-size:60px}
+  .slide .sources{font-size:20px}
+  /* телефон со скриншотом MVP */
+  .phone{position:relative;flex:none;width:calc(var(--w,300px) + 24px);padding:12px;border-radius:54px;overflow:hidden;
+    background:linear-gradient(160deg,rgba(255,255,255,.40),rgba(255,255,255,.10));border:1px solid rgba(255,255,255,.62);
+    box-shadow:0 40px 90px rgba(2,8,40,.55),inset 0 1px 0 rgba(255,255,255,.75)}
+  .phone img{display:block;width:var(--w,300px);border-radius:42px}
+  .phone.dim{opacity:.72}
+  .tag{position:absolute;left:50%;top:-22px;transform:translateX(-50%);z-index:4}
+  .ph-wrap{position:relative;flex:none}
+  /* обложка */
+  .cover{display:flex;gap:64px;align-items:center;height:100%}
+  .cover-l{flex:1 1 0;display:flex;flex-direction:column;gap:30px;min-width:0}
+  .cover h1{font-size:120px}
+  .cover .sub{font-size:46px;font-weight:800;line-height:1.14;letter-spacing:-1px;max-width:980px}
+  .nav6{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:10px;max-width:880px}
+  .nav6 .flat{display:flex;flex-direction:column;gap:2px;padding:14px 20px}
+  .nav6 b{font-size:24px;line-height:1.2}
+  .nav6 span{font-size:21px;color:var(--mut)}
+  .cover-fk{position:absolute;left:1030px;top:600px;width:270px}
+  /* число и метка силы */
+  .badge{display:inline-block;font-size:19px;font-weight:700;padding:5px 14px;border-radius:999px;white-space:nowrap}
+  .badge.strong{color:#8EF0C4;border:1px solid rgba(142,240,196,.6);background:rgba(142,240,196,.12)}
+  .badge.mid{color:#7FE3FF;border:1px solid rgba(127,227,255,.6);background:rgba(127,227,255,.12)}
+  .seg{display:flex;height:22px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.12)}
+  .seg i{display:block;height:100%}
+  .card-n{font-size:64px;font-weight:800;line-height:1.05;letter-spacing:-2px}
+  .card-t{font-size:25px;line-height:1.32}
+  /* воронка рынка */
+  .funnel{display:flex;align-items:stretch;gap:0}
+  .funnel .glass{flex:1 1 0;display:flex;flex-direction:column;gap:12px;padding:34px 34px}
+  .funnel .dash{border-style:dashed !important}
+  .funnel .sep{flex:none;width:64px;position:relative}
+  .funnel .sep::before{content:"";position:absolute;left:31px;top:8%;bottom:8%;width:2px;background:rgba(255,255,255,.35)}
+  .funnel .arr{flex:none;width:56px;position:relative}
+  .funnel .arr::after{content:"";position:absolute;left:14px;top:50%;width:20px;height:20px;margin-top:-10px;border:solid var(--acc);border-width:4px 4px 0 0;transform:rotate(45deg)}
+  .big{font-size:104px;font-weight:800;line-height:1;letter-spacing:-3px;background:var(--num-grad);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .big .u{font-size:.42em;letter-spacing:-1px}
+  /* выноски */
+  .callout{display:flex;gap:18px;align-items:flex-start}
+  .callout .step-n{width:48px;height:48px;font-size:24px}
+  .callout p{font-size:25px;line-height:1.34}
+  /* таблица груминга */
+  .gt td,.gt th{font-size:23px}
+  .gt td:first-child{font-weight:700;white-space:nowrap}
+  /* светлые слайды */
+  .tbl-sc td,.tbl-sc th{font-size:25px}
+  .bank-bars{display:flex;flex-direction:column;gap:12px}
+  .bank-bar{display:flex;align-items:center;gap:16px;font-size:23px}
+  .bank-bar span{width:220px;flex:none;color:var(--mut)}
+  .bank-bar i{display:block;height:34px;border-radius:12px;background:linear-gradient(90deg,#1557E6,#1FA8F0);width:calc(var(--v) / 175.3 * 380px)}
+  .bank-bar b{font-size:27px}
+  .revbar{display:flex;height:46px;border-radius:14px;overflow:hidden}
+  .revbar i{display:flex;align-items:center;justify-content:center;font-style:normal;font-size:20px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden}
+  .rev-legend{display:flex;gap:6px 22px;font-size:21px;color:var(--mut);flex-wrap:wrap}
+  .rev-legend b{color:var(--fg)}
+  .dot{display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:8px;vertical-align:middle}
+  /* торнадо */
+  .tor{display:flex;flex-direction:column;gap:10px;position:relative}
+  .tor-row{display:flex;align-items:center;gap:18px}
+  .tor-name{width:330px;flex:none;font-size:22px;font-weight:700;line-height:1.15;display:flex;flex-direction:column}
+  .tor-name small{font-size:17px;font-weight:600;color:var(--mut)}
+  .tor-track{position:relative;flex:1 1 0;height:40px}
+  .tor-bar{position:absolute;top:6px;height:28px;border-radius:8px;background:linear-gradient(90deg,#C2334A,#1FA8F0)}
+  .tor-v{position:absolute;top:6px;font-size:19px;line-height:28px;white-space:nowrap}
+  .tor-v.l{transform:translateX(calc(-100% - 10px))}
+  .tor-v.r{margin-left:10px}
+  .tor-note{font-size:16px;font-weight:600;color:var(--mut)}
+  .tor-axis{position:absolute;top:-38px;bottom:-6px;width:140px;margin-left:-70px}
+  .tor-axis::before{content:"";position:absolute;left:69px;top:28px;bottom:0;border-left:2px dashed rgba(11,26,74,.45)}
+  .tor-axis span{display:block;text-align:center;font-size:18px;line-height:24px;font-weight:700;color:var(--mut)}
+  .rule li{font-size:24px;line-height:1.3}
+  .lev{display:flex;align-items:baseline;gap:16px}
+  .lev b{font-size:32px;letter-spacing:-1px;flex:none;width:118px}
+  .lev span{font-size:21px;line-height:1.28}
+  .neg{color:#C2334A}.pos{color:#0F8A5F}
+  .kv .flat{display:flex;flex-direction:column;gap:4px;padding:16px 22px}
+  .kv small{font-size:20px;color:var(--mut);font-weight:700}
+  .kv span{font-size:23px;line-height:1.3}
+  .tl-month{font-size:20px;color:var(--mut)}
+  /* печать: градиентный текст в PDF даёт рамку — печатаем сплошным цветом */
+  @media print{.big,.num{background:none !important;color:var(--fg) !important;-webkit-text-fill-color:currentColor !important}.slide.dark .big,.slide.dark .num{color:#FFFFFF !important}.slide.light .num{color:#0A2896 !important} }
+</style>
+</head>
+<body>
+<main class="deck">
+
+  <!-- 1. Обложка -->
+  <section class="slide dark" data-foot="none" data-orbs="a">
+    <div class="cover">
+      <div class="cover-l">
+        <h1 class="reveal">Финкалендарь</h1>
+        <p class="sub reveal">Клиент заранее видит, хватит ли денег до зарплаты</p>
+        <p class="lead reveal" style="max-width:960px">Календарь денежных событий в приложении банка: выплаты, обязательные платежи, прогноз остатка по дням, траты по категориям</p>
+        <div class="nav6 reveal">
+          <div class="flat"><b>Проблема и рынок</b><span>слайды 2–3</span></div>
+          <div class="flat"><b>Зрелость</b><span>слайды 4–5</span></div>
+          <div class="flat"><b>Данные и комплаенс</b><span>слайды 6–7</span></div>
+          <div class="flat"><b>Техника и масштаб</b><span>слайд 8</span></div>
+          <div class="flat"><b>Ценность</b><span>слайды 9–10</span></div>
+          <div class="flat"><b>Пилот</b><span>слайды 11–12</span></div>
+        </div>
+        <p class="caption reveal" style="max-width:880px">«Финтех без границ» · трек «Решения для розничных клиентов» · MVP v3, ноябрь 2026<br>Команда Kaizen: Вержбицкий Константин, Милов Данил</p>
+      </div>
+      <div class="ph-wrap reveal" style="margin-right:40px">
+        <figure class="phone" style="--w:378px"><img src="img/app-main.png" alt="Главный экран MVP v3: остаток, вывод о нехватке, календарь месяца"><i class="sheen"></i></figure>
+      </div>
+    </div>
+    <div class="finik cover-fk reveal pop" data-mood="calm" data-day="10"></div>
+    <p class="sources abs" style="left:128px;bottom:40px">Экран MVP: демо-данные, суммы условные, демо-дата 11&nbsp;октября 2026</p>
+  </section>
+
+  <!-- 2. Проблема -->
+  <section class="slide dark" data-section="проблема" data-orbs="b" style="gap:28px">
+    <h2 class="reveal">У 43&nbsp;% работающих денег до зарплаты не хватает или хватает с трудом</h2>
+    <div class="row reveal" style="gap:40px;align-items:stretch">
+      <div class="glass panel" style="width:600px;flex:none;display:flex;flex-direction:column;gap:16px;padding:36px 40px">
+        <span class="num">43<span class="u">&nbsp;%</span></span>
+        <div class="finik" data-mood="alert" data-day="26" style="position:absolute;right:30px;top:22px;width:170px"></div>
+        <div class="seg"><i style="width:28%;background:#4CC3FF"></i><i style="width:15%;background:#FF9AA8"></i></div>
+        <p class="card-t">28&nbsp;% — «хватало с трудом», 15&nbsp;% — «не хватало» на самое необходимое</p>
+        <span><span class="badge strong">сильное: опрос ВЦИОМ, 1&nbsp;600 человек</span></span>
+      </div>
+      <div class="grid g3 grow" style="gap:24px">
+        <div class="glass" style="display:flex;flex-direction:column;gap:14px"><span class="card-n">47,6&nbsp;%</span><p class="card-t">займов МФО — с полной стоимостью от 150&nbsp;% годовых</p><span class="mt-auto"><span class="badge strong">сильное: регулятор</span></span></div>
+        <div class="glass" style="display:flex;flex-direction:column;gap:14px"><span class="card-n">14&nbsp;%</span><p class="card-t">клиентов пользуются только одним банком — деньги у остальных в нескольких</p><span class="mt-auto"><span class="badge strong">сильное: опрос ВЦИОМ</span></span></div>
+        <div class="glass" style="display:flex;flex-direction:column;gap:14px"><span class="card-n">44&nbsp;%</span><p class="card-t">зарплаты клиенты переводят на свои счета в других банках</p><span class="mt-auto"><span class="badge mid">среднее: отраслевое</span></span></div>
+      </div>
+    </div>
+    <div class="plate reveal" style="font-size:24px">Своих опросов пока нет: анкета, гайд интервью и юзабилити-тест с SUS готовы и проводятся на пилоте. Пороги заданы заранее: не меньше 60&nbsp;% сталкивались с нехваткой, не меньше 50&nbsp;% хотят прогноз <span class="cond">гипотеза</span></div>
+    <p class="sources">ВЦИОМ, «Деньги для жизни», 2025 и «Банки в цифровую эпоху», 2026 — wciom.ru · Банк России, «Тенденции на рынке МФО», II квартал 2025 — cbr.ru · Frank RG, «Зарплатные проекты в России 2026» — frankrg.com · пороги — гипотеза команды · источники проверены 22–25&nbsp;ноября 2026</p>
+  </section>
+
+  <!-- 3. Рынок -->
+  <section class="slide dark" data-section="рынок" data-orbs="c">
+    <h2 class="reveal">Оценка рынка: около 17,9&nbsp;млн работающих с нехваткой до зарплаты</h2>
+    <div class="funnel reveal">
+      <div class="glass"><span class="big">56,2<span class="u">&nbsp;млн</span></span><p class="card-t">получают зарплату на банковский счёт, 2025</p></div>
+      <i class="arr"></i>
+      <div class="glass accent"><span class="big">17,9<span class="u">&nbsp;млн</span></span><p class="card-t">из них с мобильным банком и нехваткой до зарплаты; диапазон 14,0–18,5&nbsp;млн</p></div>
+      <i class="sep"></i>
+      <div class="glass"><span class="big">9,72<span class="u">&nbsp;млн</span></span><p class="card-t">зарплатных клиентов в приложении банка из топ-10</p></div>
+      <i class="arr"></i>
+      <div class="glass dash"><span class="big">1,5<span class="u">&nbsp;млн</span></span><p class="card-t">подключат календарь за первый год раскатки <span class="cond">допущение: 15&nbsp;%</span></p></div>
+    </div>
+    <div class="row reveal" style="gap:24px">
+      <div class="flat grow card-t">Формула: 56,2&nbsp;млн × 74&nbsp;% с мобильным банком × 43&nbsp;% с нехваткой (прокси, допущение)</div>
+      <div class="flat grow card-t">Банк-лидер: 30,4 → 4,6&nbsp;млн · импорт выписок: +0,2 / +0,7&nbsp;млн клиентов <span class="cond">допущение</span></div>
+    </div>
+    <div class="plate reveal">Пилот на 320&nbsp;000 клиентов — <b>3,3&nbsp;%</b> зарплатных клиентов приложения банка из топ-10</div>
+    <p class="sources">Frank RG, 2026 — frankrg.com · АЦ НАФИ, 2024 — nbj.ru · ВЦИОМ, 2025 — wciom.ru · аудитория приложений банков, 2026 — eastrussia.ru, abnews.ru · подключение и импорт — расчёт команды на допущениях · источники проверены 22–25&nbsp;ноября 2026</p>
+  </section>
+
+  <!-- 4. Продукт -->
+  <section class="slide dark" data-section="зрелость: MVP v3" data-orbs="a">
+    <h2 class="reveal">Календарь строится сам из данных банка и заранее показывает нехватку</h2>
+    <div class="row reveal" style="gap:48px;align-items:center;flex:1 1 auto;min-height:0">
+      <figure class="phone" style="--w:290px"><img src="img/app-main.png" alt="Главный экран: вывод о нехватке и календарь"><i class="sheen"></i></figure>
+      <figure class="phone" style="--w:290px"><img src="img/app-offer.png" alt="Что можно сделать: кредитный лимит с ценой и бесплатные варианты"></figure>
+      <div class="col grow" style="gap:26px">
+        <div class="callout"><span class="step-n">1</span><p><b>Нехватку видно за три недели:</b> «С 1 ноября не хватит 12&nbsp;887&nbsp;₽ до зарплаты 10 ноября»</p></div>
+        <div class="callout"><span class="step-n">2</span><p><b>Цена до нажатия:</b> лимит 13&nbsp;000&nbsp;₽ ≈ 100&nbsp;₽ за 9 дней, рядом — бесплатно перенести аренду и «Пока не решать»</p></div>
+        <div class="callout"><span class="step-n">3</span><p><b>Аванс по производственному календарю:</b> 25 октября — воскресенье, выплата 23-го</p></div>
+        <div class="callout"><span class="step-n">4</span><p><b>Клиент ничего не вводит:</b> данные из API банка, категории — по MCC</p></div>
+        <div class="flat card-t">Один код: браузер, ПК (установка как приложение) и Android</div>
+      </div>
+    </div>
+    <p class="sources">Демо-данные, суммы условные, демо-дата 11&nbsp;октября 2026 · ПСК 31&nbsp;% — среднерыночное значение, Банк России — cbr.ru (в демо условно) · выплата накануне выходного — ст. 136 ТК РФ, consultant.ru · производственный календарь 2026 — постановление Правительства РФ №&nbsp;1466</p>
+  </section>
+
+  <!-- 5. Было → стало -->
+  <section class="slide dark" data-section="зрелость: было → стало" data-orbs="d">
+    <h2 class="reveal" style="max-width:1420px">Замечания груминга закрыты: календарь&nbsp;— первый экран, вместо 11 блоков — 5</h2>
+    <div class="row reveal" style="gap:44px;align-items:center;flex:1 1 auto;min-height:0">
+      <div class="ph-wrap"><span class="chip tag">было · MVP v2</span><figure class="phone dim" style="--w:262px"><img src="img/v2-main.png" alt="Главный экран MVP v2"></figure></div>
+      <div class="ph-wrap"><span class="chip solid tag">стало · MVP v3</span><figure class="phone" style="--w:262px"><img src="img/app-main.png" alt="Главный экран MVP v3"></figure></div>
+      <div class="glass grow" style="padding:22px 30px">
+        <table class="gtable compact gt">
+          <thead><tr><th>Замечание</th><th>Что сделали</th><th>Статус</th></tr></thead>
+          <tbody>
+            <tr><td>Куда нажимать</td><td>вывод и дни — кнопки, 4 вкладки</td><td><span class="chip in">сделано</span></td></tr>
+            <tr><td>Одинаковые блоки</td><td>11 → 5 блоков на главном экране</td><td><span class="chip in">сделано</span></td></tr>
+            <tr><td>Предельно просто</td><td>одно главное действие на экране</td><td><span class="chip in">сделано</span></td></tr>
+            <tr><td>Календарь наверх</td><td>сразу под остатком, аналитика ниже</td><td><span class="chip in">сделано</span></td></tr>
+            <tr><td>Категории трат</td><td>по MCC без разметки, выписки — по описанию</td><td><span class="chip in">сделано</span></td></tr>
+            <tr><td>CJM и SUS</td><td>CJM из 7 этапов, тест на 10 задач, SUS ≥ 68</td><td><span class="chip accent">на пилоте</span></td></tr>
+            <tr><td>Выписка другого банка</td><td>разбор на телефоне, личные данные удаляются</td><td><span class="chip in">сделано</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="finik at-tr" data-mood="happy" data-day="10" style="width:190px;top:56px;right:84px"></div>
+    <p class="sources">Демо-данные, суммы условные, демо-дата 11&nbsp;октября 2026 · SUS 68 — средний балл по базе исследований SUS, MeasuringU — measuringu.com</p>
+  </section>
+
+  <!-- 6. Импорт выписки и защита данных -->
+  <section class="slide dark" data-section="данные и комплаенс" data-orbs="b">
+    <h2 class="reveal">Выписка разбирается на телефоне, а календарь работает без ФИО и паспорта</h2>
+    <div class="row reveal" style="gap:40px;align-items:center;flex:1 1 auto;min-height:0">
+      <figure class="phone" style="--w:262px"><img src="img/app-import-report.png" alt="Отчёт «Что мы удалили» после разбора выписки"></figure>
+      <figure class="phone" style="--w:262px"><img src="img/app-import-added.png" alt="Календарь со вторым банком"></figure>
+      <div class="col grow" style="gap:22px">
+        <div class="row" style="gap:22px">
+          <div class="glass tight grow"><h4>Удаляем до сохранения</h4><p class="card-t t-muted" style="margin-top:8px">ФИО, паспорт, дату рождения, адрес, ИНН, СНИЛС, телефоны, e-mail, полные номера карт и счетов</p></div>
+          <div class="glass tight grow"><h4>Оставляем</h4><p class="card-t t-muted" style="margin-top:8px">даты, суммы, магазины, последние 4 цифры счёта — этого хватает для прогноза</p></div>
+        </div>
+        <div class="glass accent tight" style="display:flex;gap:28px;align-items:center">
+          <span class="big" style="font-size:120px">0</span>
+          <p class="card-t"><b>утечек личных данных</b> — 569 проверок, 41&nbsp;355 операций <span class="cond">на синтетических выписках</span></p>
+        </div>
+        <div class="chips">
+          <span class="chip">PDF не сохраняется и не отправляется</span>
+          <span class="chip">у APK нет разрешений</span>
+          <span class="chip">3 раздельных согласия</span>
+          <span class="chip">«Удалить всё» — одним шагом</span>
+        </div>
+      </div>
+    </div>
+    <p class="sources">Метрики разбора — на синтетических выписках, замер команды 28&nbsp;ноября 2026; на настоящих выписках — на пилоте, по согласию клиента · 152-ФЗ «О персональных данных» — consultant.ru · демо-данные, суммы условные, демо-дата 11&nbsp;октября 2026</p>
+  </section>
+
+  <!-- 7. Сценарии -->
+  <section class="slide dark" data-section="данные и комплаенс: сценарии" data-orbs="c">
+    <h2 class="reveal">Продукт банка — не реклама, а расчёт «что будет, если…» с ценой в рублях</h2>
+    <div class="row reveal" style="gap:40px;align-items:center;flex:1 1 auto;min-height:0">
+      <figure class="phone" style="--w:262px"><img src="img/app-payday.png" alt="День выплаты: по прогнозу свободно 29 000 рублей"></figure>
+      <figure class="phone" style="--w:262px"><img src="img/app-installment.png" alt="Планирую покупку: бесплатные варианты и рассрочка с переплатой в рублях"></figure>
+      <div class="col grow" style="gap:20px">
+        <div class="glass tight callout"><i class="mark yes"></i><p>Вариантов не меньше двух, один из них — «Пока не решать»</p></div>
+        <div class="glass tight callout"><i class="mark yes"></i><p>Сумму и решение выбирает клиент; сначала — бесплатные варианты</p></div>
+        <div class="glass tight callout"><i class="mark yes"></i><p>Кредит — только при нехватке, крупном платеже или покупке, с переплатой в рублях</p></div>
+        <p class="caption">Выписки и планы влияют на предложения банка только с отдельным согласием: по умолчанию выключено, отзывается в один шаг</p>
+        <div class="glass warn tight" style="display:flex;gap:24px;align-items:center">
+          <span class="card-n" style="font-size:56px;white-space:nowrap">−7,3<span style="font-size:28px">&nbsp;млн&nbsp;₽</span></span>
+          <p class="card-t">Сценарный канал — эксперимент: NPV за 3 года; сценарий выплаты окупается при доле новых денег от 63,5&nbsp;%</p>
+        </div>
+      </div>
+    </div>
+    <p class="sources">Нормы о персональных данных, банковской тайне, рекламе и потребкредите — consultant.ru, garant.ru, cbr.ru · NPV после налога, ставка 22,6&nbsp;%, расчёт команды на допущениях; модель — в репозитории: docs/analytics/finmodel.xlsx · демо-данные, ставки условные</p>
+  </section>
+
+  <!-- 8. Техника -->
+  <section class="slide dark" data-section="техника и масштаб" data-orbs="d">
+    <h2 class="reveal">Один код — три платформы; пилоту на 320&nbsp;000 клиентов хватит двух потоков</h2>
+    <div class="steps reveal">
+      <div class="step glass tight"><h4>Системы банка</h4><p class="caption">процессинг, АБС, зарплатный проект, лимиты</p></div>
+      <i class="arrow"></i>
+      <div class="step glass tight"><h4>Сервис календаря</h4><p class="caption">в контуре банка: ночной пересчёт и по событию</p></div>
+      <i class="arrow"></i>
+      <div class="step glass tight"><h4>API: 26 операций</h4><p class="caption">контракт OpenAPI 3.0</p></div>
+      <i class="arrow"></i>
+      <div class="step glass tight accent"><h4>Экран в приложении</h4><p class="caption">браузер, ПК, Android (APK 0,89&nbsp;МБ)</p></div>
+    </div>
+    <div class="grid g3 reveal" style="gap:28px">
+      <div class="glass tight"><span class="big">2</span><p class="card-t">потока на ночное окно 6&nbsp;ч (7,8&nbsp;ч процессора при прогнозе на 365 дней)</p></div>
+      <div class="glass tight"><span class="big">≈&nbsp;3</span><p class="card-t">запроса в секунду к API в пиковый час</p></div>
+      <div class="glass tight"><span class="big">≈&nbsp;66<span class="u">&nbsp;ГБ</span></span><p class="card-t">хранилища с запасом ×3</p></div>
+    </div>
+    <div class="chips reveal">
+      <span class="chip accent">228 автотестов</span>
+      <span class="chip accent">710 проверок интерфейса в 18 сценариях</span>
+      <span class="chip accent">контракт API — 0 ошибок валидатора</span>
+      <span class="chip">все зарплатные клиенты банка из топ-10 — 40 потоков</span>
+    </div>
+    <p class="sources">Нагрузка — расчёт команды на допущениях; тесты и проверки — прогон команды 28&nbsp;ноября 2026; CI проверен по шагам, APK на телефоне проверяется по чек-листу до пилота</p>
+  </section>
+
+  <!-- 9. Ценность -->
+  <section class="slide light" data-section="ценность" data-orbs="b">
+    <h2 class="reveal">Выигрывают обе стороны: клиенту — 455&nbsp;₽ в год, банку — 76&nbsp;₽ на активного</h2>
+    <div class="row reveal" style="gap:32px;align-items:stretch">
+      <div class="col" style="width:620px;flex:none;gap:24px">
+        <div class="glass tight" style="display:flex;flex-direction:column;gap:10px">
+          <h4>Клиенту, в год</h4>
+          <span class="num sm">455<span class="u">&nbsp;₽</span></span>
+          <p class="caption">меньше займов МФО, отменённые подписки, проценты на накоплениях; проценты по кредиту вычтены</p>
+        </div>
+        <div class="glass tight bank-bars">
+          <h4>Банку, на активного в 2029</h4>
+          <div class="bank-bar"><span>доход</span><i style="--v:175.273"></i><b>175,3&nbsp;₽</b></div>
+          <div class="bank-bar"><span>маржинальный доход</span><i style="--v:161.703"></i><b>161,7&nbsp;₽</b></div>
+          <div class="bank-bar"><span>прибыль</span><i style="--v:76.087"></i><b>76,1&nbsp;₽</b></div>
+        </div>
+      </div>
+      <div class="col grow" style="gap:22px">
+        <div class="glass" style="padding:22px 28px">
+          <table class="gtable compact tbl-sc">
+            <thead><tr><th>Сценарий</th><th class="r">NPV 3&nbsp;года</th><th class="r">NPV 5&nbsp;лет</th><th class="r">ROI 3&nbsp;года</th><th class="r">Простая окупаемость</th></tr></thead>
+            <tbody>
+              <tr><td>Пессимистичный</td><td class="r">−142,6</td><td class="r">−181,3</td><td class="r">−99,7&nbsp;%</td><td class="r">после 60-го мес.</td></tr>
+              <tr class="hl"><td class="hl"><b>Базовый</b></td><td class="r hl"><b>−47,8</b></td><td class="r hl"><b>+15,6</b></td><td class="r hl"><b>−25,8&nbsp;%</b></td><td class="r hl"><b>мес. 45</b></td></tr>
+              <tr><td>Оптимистичный</td><td class="r">+285,4</td><td class="r">+769,4</td><td class="r">+298,3&nbsp;%</td><td class="r">мес. 18</td></tr>
+              <tr><td>Банк-лидер <span class="cond">запас 42&nbsp;%</span></td><td class="r">+73,8</td><td class="r">+335,5</td><td class="r">+65,5&nbsp;%</td><td class="r">мес. 27</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="col" style="gap:10px">
+          <div class="revbar">
+            <i style="width:38.196%;background:#1557E6">удержание</i>
+            <i style="width:25.737%;background:#1FA8F0">потери по картам</i>
+            <i style="width:18.196%;background:#5B8DEF">траты</i>
+            <i style="width:1.422%;background:#E29A2E"></i>
+            <i style="flex:1 1 0;background:#AFC3EA"></i>
+          </div>
+          <div class="rev-legend"><span>Доход за 3 года: удержание <b>38,2&nbsp;%</b></span><span>потери по картам <b>25,7&nbsp;%</b></span><span>траты по карте <b>18,2&nbsp;%</b></span><span><i class="dot" style="background:#E29A2E"></i>кредит при нехватке <b>1,4&nbsp;%</b></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="finik" data-mood="think" data-day="25" style="position:absolute;left:600px;top:228px;width:150px"></div>
+    <p class="sources">NPV и окупаемость — млн&nbsp;₽, месяцы от старта в январе 2027 (допущение); простая окупаемость базового сценария — в сентябре 2030; годовая безубыточность — при подключении 7,3&nbsp;% зарплатных клиентов приложения (в базе 15&nbsp;%, допущение) · NPV после налога, ставка 22,6&nbsp;%; ROI — до налога · расчёт команды на допущениях; модель — в репозитории: docs/analytics/finmodel.xlsx</p>
+  </section>
+
+  <!-- 10. Риск и гейт -->
+  <section class="slide light" data-section="ценность: риск и решение" data-orbs="a" style="gap:26px">
+    <h2 class="reveal">До гейта банк рискует 52,6&nbsp;млн&nbsp;₽, дальше решает по правилу гейта</h2>
+    <div class="row reveal" style="gap:36px;align-items:stretch">
+      <div class="col" style="width:660px;flex:none;gap:22px">
+        <div>
+          <span class="num sm">52,6<span class="u">&nbsp;млн&nbsp;₽</span></span>
+          <p class="caption">MVP и пилот до гейта 1 в месяце 8, до налога; пессимистично 76,5, оптимистично 47,4&nbsp;млн&nbsp;₽</p>
+        </div>
+        <div class="glass tight">
+          <h4>Календарь — на всех, если</h4>
+          <ul class="rule" style="margin-top:10px">
+            <li>разрывов в тесте меньше, чем в контроле</li>
+            <li>активных ≥ 6,01&nbsp;% теста (в базе 6,75&nbsp;%)</li>
+            <li>стоп-правила не сработали</li>
+          </ul>
+          <p class="caption" style="margin-top:8px">Рост кредитных выдач — не условие</p>
+          <p class="card-t" style="margin-top:10px"><b class="pos">+11,7&nbsp;млн&nbsp;₽</b> — NPV после гейта, 3 года раскатки</p>
+        </div>
+      </div>
+      <div class="glass grow" style="padding:50px 34px 20px">
+        <div class="tor">
+          <div class="tor-axis" style="left:calc(348px + (100% - 348px) * 52.78 / 100)"><span>база −47,8</span></div>
+          <div class="tor-row"><span class="tor-name">Доля подключивших<small>гейт 1</small></span><span class="tor-track"><i class="tor-bar" style="left:23.80%;width:57.98%"></i><b class="tor-v l" style="left:23.80%">−71,0</b><b class="tor-v r" style="left:81.77%">−24,6</b></span></div>
+          <div class="tor-row"><span class="tor-name">Снижение оттока<small>раскатка</small></span><span class="tor-track"><i class="tor-bar" style="left:35.69%;width:51.28%"></i><b class="tor-v l" style="left:35.69%">−61,4</b><b class="tor-v r" style="left:86.97%">−20,4</b></span></div>
+          <div class="tor-row"><span class="tor-name">Потери по кредитным картам<small>модель риска</small></span><span class="tor-track"><i class="tor-bar" style="left:33.40%;width:45.24%"></i><b class="tor-v l" style="left:33.40%">−63,3</b><b class="tor-v r" style="left:78.63%">−27,1</b></span></div>
+          <div class="tor-row"><span class="tor-name">Доля активных<small>гейт 1</small></span><span class="tor-track"><i class="tor-bar" style="left:31.64%;width:42.29%"></i><b class="tor-v l" style="left:31.64%">−64,7</b><b class="tor-v r" style="left:73.93%">−30,9</b></span></div>
+          <div class="tor-row"><span class="tor-name">Ставка накопительного счёта<small>казначейство</small></span><span class="tor-track"><i class="tor-bar" style="left:10.81%;width:41.98%"></i><b class="tor-v l" style="left:10.81%">−81,4</b><b class="tor-v r" style="left:52.78%">−47,8 <span class="tor-note">оптимистично = база</span></b></span></div>
+          <div class="tor-row"><span class="tor-name">Траты по карте<small>раскатка</small></span><span class="tor-track"><i class="tor-bar" style="left:34.51%;width:36.55%"></i><b class="tor-v l" style="left:34.51%">−62,4</b><b class="tor-v r" style="left:71.06%">−33,2</b></span></div>
+          <div class="tor-row"><span class="tor-name">Зарплата команды<small>бюджет</small></span><span class="tor-track"><i class="tor-bar" style="left:41.65%;width:22.55%"></i><b class="tor-v l" style="left:41.65%">−56,7</b><b class="tor-v r" style="left:64.20%">−38,6</b></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="plate reveal" style="font-size:23px;padding:18px 28px"><b>Два плохих исхода:</b> подключение ниже порога — стоп на гейте, 52,6&nbsp;млн&nbsp;₽; эффекты слабые — накопленный убыток до 170,0&nbsp;млн&nbsp;₽ к месяцу 37 (142,9 — к первому пересмотру). Риск ограничивает только гейт 1</div>
+    <p class="sources">Торнадо — NPV за 3 года, млн&nbsp;₽; под фактором — кто его проверяет · NPV после налога, ставка 22,6&nbsp;%; потери и цена пилота — до налога · расчёт команды на допущениях; модель — в репозитории: docs/analytics/finmodel.xlsx</p>
+  </section>
+
+  <!-- 11. Пилот -->
+  <section class="slide light" data-section="пилот" data-orbs="c">
+    <h2 class="reveal">Пилот проверяет пользу, а не продажи: 320&nbsp;000 клиентов, 12 недель, два гейта</h2>
+    <div class="roadmap reveal">
+      <div class="stage glass tight"><span class="when">4 недели</span><h4>Подготовка</h4></div>
+      <div class="gate" style="width:64px"></div>
+      <div class="stage glass tight accent" style="flex:3 1 0"><span class="when">12 недель</span><h4>Пилот: тест против контроля</h4></div>
+      <div class="gate" style="width:64px"></div>
+      <div class="stage glass tight"><span class="when">2 недели</span><h4>Отчёт</h4></div>
+      <div class="gate"><i></i><span>гейт 1 · мес. 8</span></div>
+    </div>
+    <div class="grid g3 kv reveal" style="gap:18px">
+      <div class="flat"><small>Выборка</small><span>160&nbsp;000 тест + 160&nbsp;000 контроль; ячейки сценариев по 80&nbsp;000</span></div>
+      <div class="flat"><small>North Star</small><span>доля активных пользователей без кассового разрыва за месяц</span></div>
+      <div class="flat"><small>Гипотезы</small><span>меньше разрывов; кредит не вредит; SUS ≥ 68; без утечек</span></div>
+      <div class="flat"><small>Стоп-правила, 16</small><span>жалобы на навязывание вдвое выше базы — кредит на паузу; утечка — полный стоп</span></div>
+      <div class="flat"><small>Гейт 1</small><span>календарь без кредита — на всех: разрывов меньше, активных ≥ 6,01&nbsp;%</span></div>
+      <div class="flat"><small>Гейт 2</small><span>кредит по продуктам: «мостик» — мес. 27, рассрочка — мес. 59</span></div>
+    </div>
+    <div class="glass warn tight reveal card-t"><b>Пилот не измерит 82,1&nbsp;% дохода модели</b> — удержание, траты и потери по картам. Их проверяет раскатка с постоянной контрольной группой 10&nbsp;% <span class="cond">условно</span>: мощность по удержанию 61&nbsp;%, при группе 20&nbsp;% — 87&nbsp;%</div>
+    <p class="sources">Цели и пороги — гипотезы команды; выборку уточняет расчёт мощности банка; мощность — расчёт команды на допущениях · SUS 68 — measuringu.com · модель — в репозитории: docs/analytics/finmodel.xlsx</p>
+  </section>
+
+  <!-- 12. Внедрение -->
+  <section class="slide light" data-section="внедрение" data-orbs="d" style="gap:28px">
+    <h2 class="reveal" style="max-width:1440px">От банка — доступ, данные и 4 решения; ответ о раскатке — в августе 2027</h2>
+    <div class="roadmap reveal">
+      <div class="stage glass tight"><span class="when">мес. 1–4</span><h4>Интеграция</h4></div>
+      <div class="gate" style="width:48px"></div>
+      <div class="stage glass tight"><span class="when">мес. 5–7</span><h4>Пилот</h4></div>
+      <div class="gate"><i></i><span>гейт 1 · 8</span></div>
+      <div class="stage glass tight accent"><span class="when">с мес. 10</span><h4>Раскатка</h4></div>
+      <div class="gate" style="width:48px"></div>
+      <div class="stage glass tight"><span class="when">мес. 22 и 34</span><h4>Пересмотры</h4></div>
+      <div class="gate"><i></i><span>гейт 2 · 27</span></div>
+    </div>
+    <div class="grid g3 reveal" style="gap:24px">
+      <div class="glass tight"><h4>Доступ и проверки</h4><ul class="caption" style="margin-top:10px"><li>песочница: обезличенная история за 13 месяцев</li><li>реплика процессинга и АБС, события с MCC</li><li>API лимитов, юрист, проверка ИБ</li></ul></div>
+      <div class="glass tight"><h4>Данные до пилота</h4><ul class="caption" style="margin-top:10px"><li>аудитория приложения, доля зарплатных</li><li>отток и маржа зарплатного клиента</li><li>кредитные карты: долг, риск; FTP</li></ul></div>
+      <div class="glass tight"><h4>4 решения банка, ΔNPV 3&nbsp;года</h4>
+        <div class="col" style="gap:8px;margin-top:10px">
+          <div class="lev"><b class="pos">+20,9</b><span>раскатка за 6 месяцев вместо 12</span></div>
+          <div class="lev"><b class="neg">−33,6</b><span>ставка накопительного счёта 13,81&nbsp;% вместо 8,26&nbsp;%</span></div>
+          <div class="lev"><b class="neg">−21,5</b><span>ждать 6-го месяца жизни кредитов пилота</span></div>
+          <div class="lev"><b class="neg">−4,8</b><span>контрольная группа 20&nbsp;%: мощность 87&nbsp;%</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="caption reveal">Готово у команды: прогноз, сценарии, категории, импорт выписок, три платформы, контракт API, автопроверки</p>
+    <div class="finik at-tr" data-mood="happy" data-day="10" style="width:170px;top:60px;right:90px"></div>
+    <p class="sources">Месяцы модели от старта в январе 2027 (допущение) · ΔNPV — млн&nbsp;₽, после налога, ставка 22,6&nbsp;%, расчёт команды на допущениях · ставки накопительных счетов — Финуслуги, октябрь 2026, finuslugi.ru</p>
+  </section>
+
+</main>
+<script src="../_shared/finik.js"></script>
+<script src="../_shared/deck.js"></script>
+</body>
+</html>

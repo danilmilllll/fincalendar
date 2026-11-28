@@ -94,7 +94,7 @@ test('тексты для клиента (data-protection.md, раздел 9: 9.
   const differs = rows.filter(([key, text]) => norm(COPY[key] ?? '') !== norm(text));
   assert.deepEqual(differs.map(([key]) => key), []);
   assert.equal(norm(COPY['scenario.credit.none.na']), 'этот продукт пока недоступен в расчёте');
-  assert.equal(norm(COPY['mydata.delete.all.confirm_text']), 'Удалим выписки, ваши правки и планы, согласия и настройки. Данные банка останутся в банке.');
+  assert.equal(norm(COPY['mydata.delete.all.confirm_text']), 'Удалим выписки, «Мои деньги», планы покупок, подкатегории, лимиты и метки, ваши правки, согласия и настройки. Данные банка останутся в банке.');
 });
 
 test('Журнал: каждое событие таблицы журнала (data-protection.md, §3) пишет интерфейс или модуль сценариев', () => {

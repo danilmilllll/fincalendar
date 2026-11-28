@@ -16,7 +16,7 @@
   --text:#F4F7FF;--muted:#C4D0F3;--accent:#7FE3FF;--accent-2:#4CC3FF;
   --warn:#FFC37A;--bad:#FF9AA8;--bad-hi:#FFCCD3;--good:#8EF0C4;--ink:#061445;
   --shadow:rgba(2,8,40,.45);--app-tint:rgba(4,13,56,.62);
-  --sheet-a:rgba(40,66,160,.94);--sheet-b:rgba(10,24,86,.96);
+  --sheet-a:rgba(40,66,160,.94);--sheet-b:rgba(10,24,86,.96);--sheet-solid:#0A1856;
   --inset:rgba(3,10,46,.32);--line:rgba(255,255,255,.13);
   --glow1:rgba(76,195,255,.2);--glow2:rgba(123,97,255,.3);--glow3:rgba(42,99,240,.42);
   --font:'FcDot','Manrope',system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;
@@ -27,7 +27,7 @@
     --bg-a:#1A44BF;--bg-b:#081B66;--bg-c:#030B2E;
     --glass-hi:rgba(255,255,255,.12);--glass-lo:rgba(255,255,255,.04);
     --shadow:rgba(0,4,24,.6);--app-tint:rgba(2,8,36,.7);
-    --sheet-a:rgba(26,48,132,.96);--sheet-b:rgba(6,16,64,.98);--inset:rgba(2,7,34,.4);
+    --sheet-a:rgba(26,48,132,.96);--sheet-b:rgba(6,16,64,.98);--sheet-solid:#061040;--inset:rgba(2,7,34,.4);
     --glow1:rgba(76,195,255,.16);--glow2:rgba(123,97,255,.26);--glow3:rgba(42,99,240,.36);
   }
 }
@@ -35,7 +35,7 @@
   --bg-a:#1A44BF;--bg-b:#081B66;--bg-c:#030B2E;
   --glass-hi:rgba(255,255,255,.12);--glass-lo:rgba(255,255,255,.04);
   --shadow:rgba(0,4,24,.6);--app-tint:rgba(2,8,36,.7);
-  --sheet-a:rgba(26,48,132,.96);--sheet-b:rgba(6,16,64,.98);--inset:rgba(2,7,34,.4);
+  --sheet-a:rgba(26,48,132,.96);--sheet-b:rgba(6,16,64,.98);--sheet-solid:#061040;--inset:rgba(2,7,34,.4);
   --glow1:rgba(76,195,255,.16);--glow2:rgba(123,97,255,.26);--glow3:rgba(42,99,240,.36);
 }
 *,*::before,*::after{box-sizing:border-box}
@@ -70,7 +70,16 @@ button[disabled],[aria-disabled="true"]{cursor:default}
 .intro p{color:var(--muted);font-size:15px;line-height:1.55;margin:0 0 10px;max-width:44ch}
 .intro h2{font-size:15px;font-weight:800;margin:20px 0 10px}
 .try{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.try[hidden]{display:none}
 .try li{padding:12px 14px;font-size:14px;line-height:1.45;border-radius:18px}
+/* «Ещё что попробовать»: одна раскрывающаяся строка вместо второго списка подсказок рядом с «Что посмотреть за 3 минуты» */
+.try-more{margin-top:12px}
+.try-more.pblock{padding:2px 16px}
+.try-t{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:48px;border:0;background:none;padding:0;text-align:left;font-size:15px;font-weight:800;line-height:1.3;color:var(--text)}
+.try-t svg{width:18px;height:18px;opacity:.7;flex:none;transition:transform .2s}
+.try-t[aria-expanded="true"] svg{transform:rotate(90deg)}
+.try-more .try{gap:0;margin:0 0 6px}
+.try-more .try li{padding:10px 0;border-top:1px solid var(--line);border-radius:0;color:var(--text)}
 .note{margin-top:14px;font-size:13px;color:var(--muted);line-height:1.5}
 .pblock{border-radius:24px;padding:14px 16px;margin-top:12px}
 .pblock h2{margin:0 0 8px}
@@ -82,7 +91,9 @@ button[disabled],[aria-disabled="true"]{cursor:default}
   box-shadow:0 50px 110px var(--shadow),inset 0 1px 0 rgba(255,255,255,.75),inset 0 -1px 0 rgba(255,255,255,.15);
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
 }
-.app{position:relative;height:100%;border-radius:45px;overflow:hidden;background:var(--app-tint);isolation:isolate;display:flex;flex-direction:column}
+/* overflow:clip — .app не контейнер прокрутки: закрытый лист сдвинут вниз на 40 px, и переход к блоку
+   (scrollIntoView) иначе прокручивал всё приложение — шапка уезжала за верхний край, под таб-баром появлялась полоса */
+.app{position:relative;height:100%;border-radius:45px;overflow:hidden;overflow:clip;background:var(--app-tint);isolation:isolate;display:flex;flex-direction:column}
 .app::before{content:"";position:absolute;inset:0;z-index:-1;background:
   radial-gradient(260px circle at 92% 2%,var(--glow1),transparent 70%),
   radial-gradient(240px circle at 6% 48%,var(--glow2),transparent 70%),
@@ -465,7 +476,8 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
 .check[aria-checked="true"] .bx::after{content:"";width:11px;height:6px;border-left:2.5px solid var(--ink);border-bottom:2.5px solid var(--ink);transform:rotate(-45deg) translate(1px,-1px)}
 /* правка категории: флажок «Запомнить для всех операций» и кнопка с числом операций видны всегда, список категорий
    прокручивается под ними (4.5.3): клиент видит размах правки до нажатия */
-.op-foot{position:sticky;bottom:-18px;z-index:2;margin:6px -18px -18px;padding:4px 18px 18px;background:var(--sheet-b);border-top:1px solid var(--line);border-radius:0 0 34px 34px}
+/* закреплённая полоса кнопок листа: фон непрозрачный — текст листа под ней не просвечивает */
+.op-foot{position:sticky;bottom:-18px;z-index:2;margin:6px -18px -18px;padding:4px 18px 18px;background:var(--sheet-solid);border-top:1px solid var(--line);border-radius:0 0 34px 34px}
 .op-foot .sacts{margin-top:6px}
 .op-kv{display:grid;gap:8px;margin:8px 0 12px}
 .op-kv div{display:flex;justify-content:space-between;gap:12px;font-size:14px;line-height:1.4}
@@ -717,3 +729,33 @@ pre.json{margin:10px 0 0;max-height:60vh;overflow:auto;font-family:var(--mono);f
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   .sk::after,.pbar i{display:none}
 }
+/* знакомство: три экрана */
+.onb .welcome .onb-art{display:flex;justify-content:center;color:var(--muted);margin:2px 0 6px}
+.onb .welcome .step{margin:0 0 4px;font-size:12px;color:var(--muted);text-align:center}
+.onb .welcome .onb-list{margin:0 0 8px;padding-left:20px;font-size:15px;line-height:1.5}
+.onb .welcome .onb-list li{margin:0 0 4px}
+.onb .welcome .onb-dots{display:flex;justify-content:center;gap:6px;margin:6px 0 10px}
+.onb .welcome .onb-dots i{width:8px;height:8px;border-radius:50%;background:var(--muted);opacity:.35}
+.onb .welcome .onb-dots i.on{background:var(--accent);opacity:1}
+/* лимит на категорию */
+.cat-limit{margin:10px 0}
+.cat-limit h3{margin:0 0 8px}
+.lim-bar{height:10px;border-radius:6px;background:color-mix(in srgb,var(--muted) 25%,transparent);overflow:hidden;margin:4px 0 8px}
+.lim-bar i{display:block;height:100%;background:var(--accent);border-radius:6px}
+.lim-bar.over i{background:var(--neg,#E0556B)}
+.lim-pace{margin:4px 0 0;font-size:15px;font-weight:700}
+.cat-limit .terms{margin:8px 0}
+
+/* «Мои деньги»: итог, записи клиента, форма добавления */
+.wallet-total{font-size:20px;font-weight:700;margin:4px 0 8px!important}
+.wallet .md-row>div{flex:1;min-width:0}
+.wallet .md-row .amt{flex:none;font-weight:600;font-variant-numeric:tabular-nums}
+.wdel{flex:none;width:44px;height:44px;border:0;border-radius:12px;background:transparent;color:inherit;display:grid;place-items:center;cursor:pointer}
+.wdel svg{width:18px;height:18px}
+.wdel:focus-visible{outline:2px solid var(--focus,#5aa9ff);outline-offset:2px}
+.wallet-form{margin-top:10px}
+.wallet-form select{width:100%;min-height:44px}
+.metric{margin:0 0 8px}
+.metric .note{margin:2px 0 0!important}
+.cjournal{margin-top:8px}
+.cjournal summary{min-height:44px;display:flex;align-items:center;cursor:pointer}

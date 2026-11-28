@@ -106,6 +106,18 @@ test('Полная сборка в памяти: CSP совпадает с хе�
   assert.ok(Array.isArray(warnings));
 });
 
+test('Тексты: словарь месяцев с дательным падежом («изменение к августу»); после слова «минус» — сумма без второго знака «−»', () => {
+  const { copy } = B.parseCopy(B.readText(join(ROOT, 'app', 'copy.md')));
+  assert.deepEqual(copy.months.map((m) => m.dat), ['январю', 'февралю', 'марту', 'апрелю', 'маю', 'июню', 'июлю', 'августу', 'сентябрю', 'октябрю', 'ноябрю', 'декабрю']);
+  // {min} и {min_after} — остаток со знаком: «возможен минус до {min} ₽» дал бы «минус до −14 137 ₽»; после «минус» — {deficit}
+  const signed = Object.entries(copy.t).filter(([, s]) => /минус[\s ]+(?:—[\s ]+)?(?:[а-яё]+[\s ]+)?до[\s ]+\{(?:min|min_after|balance|acc_balance)\}/i.test(s)).map(([k]) => k);
+  assert.deepEqual(signed, []);
+  for (const k of ['offers.dead_ends', 'offer.income_save.none', 'month.gap.move.partial', 'month.big.split.partial']) assert.match(copy.t[k], /\{deficit\}/, k);
+  // подписи к значкам изменения категорий и их чтение экранным диктором (copy.md, 18.1 и 14)
+  for (const k of ['cat.delta.caption_cur', 'cat.delta.caption', 'cat.delta.less_cur', 'cat.delta.more_cur', 'cat.delta.less', 'cat.delta.more', 'aria.cat_row_delta', 'aria.cat_row_lt1_delta']) assert.ok(copy.t[k], k);
+  assert.match(copy.t['aria.cat_row_delta'], /\{change\}$/);
+});
+
 test('Лицензии открытого ПО: полные тексты Apache-2.0 (pdf.js) и SIL OFL 1.1 (Manrope) встроены в app/index.html', () => {
   const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const norm = (s) => s.replace(/\r\n?/g, '\n').trim();

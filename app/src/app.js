@@ -17,6 +17,8 @@ import {
 import { CATEGORIES, categoryById, categorize, foldForMatch, isOwnTransfer } from './categories.js';
 import { importStatement, LOW_CONFIDENCE } from './statement/index.js';
 import { platform, hasNative, openBankApps, readPickedFile, installBridge, launchParams, FILE_ACCEPT, SHELL_ORIGIN } from './bridge.js';
+import { createNav } from './nav.js';
+import { LIMITS_KEY, limitPeriod, limitStatus, cleanLimits, spentIn } from './budget.js';
 
 // =====================================================================
 // Финкалендарь — интерфейс MVP v3 (DOM). Модель — app/src/model.js и app/src/categories.js (чистые функции),
@@ -35,7 +37,7 @@ const COPY = JSON.parse($('copy-ru').textContent);
 const NB = ' ';
 // Параметры адреса (bridge.js, launchParams). Проверочные — ?debug=1, ?api=fail, ?today=, ?offers=v1 — действуют только
 // с диска и с локального адреса, где работают сценарии проверки и CI; в Android-оболочке и на других адресах их нет.
-// ?hints=0 — сессия юзабилити-теста: «Что посмотреть за 3 минуты» и «Что попробовать» скрыты, чтобы подсказки
+// ?hints=0 — сессия юзабилити-теста: «Что посмотреть за 3 минуты» и «Ещё что попробовать» скрыты, чтобы подсказки
 // не решали задачи за участника
 const LP = launchParams(location);
 const DEBUG = LP.debug;
@@ -312,7 +314,7 @@ let S = MS[MODE];
 let O = null;
 const UI = {
   view: 'month', month: monthKey(S.ctx.asOf), sel: null, loading: false, failedOnce: false, terms: {}, apiOpen: false,
-  charForm: {}, theme: 'system', afterLoad: null, catUndo: null, scoredPanel: false, consentAsked: false, regOpen: false, installEvt: null, loadTimer: 0,
+  charForm: {}, theme: 'system', afterLoad: null, catUndo: null, scoredPanel: false, consentAsked: false, regOpen: false, installEvt: null, loadTimer: 0, tryOpen: false,
   // сценарии: «клиент с запасом» (только демо), сумма на ползунке дня выплаты, «Не трогаем … до …», последняя ссылка на продукт
   reserve: false, scnAmount: null, scnKey: null, pin: null, lastLink: null,
 };
@@ -649,14 +651,21 @@ function splitLine(fc) {
 function lastAccount() {
   return (S.accounts || []).reduce((m, a) => (!m || a.periodTo > m.periodTo ? a : m), null);
 }
+/** Текст с маской счёта; без номера счёта — шаблон без маски (cut убирает « {mask}» и соседние слова). */
+const maskOr = (mask, key, p, cut) => (mask ? t(key, { ...p, mask }) : t(key, { ...p, mask: '' }, cut));
+/** «Выписка {mask} — по…» без номера счёта — «Выписка — по…»: без двойного пробела перед тире. */
+const noMask = (s) => s.replace(' {mask}', '');
+/** Вход в импорт: на Android — «Запросить выписку» (открывает приложение банка), на ПК и в браузере — «Загрузить выписку». */
+const impBtn = (key) => te(NATIVE ? key : 'acc.add_pc');
 function sourceLine() {
   const last = lastAccount();
   if (isStatements()) return last ? t('month.hero.source_statements', { until: fdate(last.periodTo) }) : '';
-  if (last) return t('month.hero.source_import', { as_of: fdate(asOf()), mask: last.mask || '', until: fdate(last.periodTo) });
+  if (last) return maskOr(last.mask, 'month.hero.source_import', { as_of: fdate(asOf()), until: fdate(last.periodTo) }, noMask);
   return t('month.hero.source', { as_of: fdate(asOf()) });
 }
 /** Выписка устарела, если конец её периода раньше «сегодня» больше чем на 14 дней (Д-5). */
-const staleAccount = () => (S.accounts || []).find((a) => diffDays(a.periodTo, asOf()) > RULES.staleDays) || null;
+const isStale = (a) => diffDays(a.periodTo, asOf()) > RULES.staleDays;
+const staleAccount = () => (S.accounts || []).find(isStale) || null;
 function verdictHtml(fc) {
   if (fc.noBalance) {
     return `<div class="verdict none"><span class="vi" aria-hidden="true">?</span><span class="vt">${te('month.verdict.no_balance')}</span></div>
@@ -691,7 +700,7 @@ function heroHtml() {
   const accs = S.accounts || [];
   if (isStatements() && !accs.length && fc.noBalance) {
     return `<section class="card glass hero empty-hero" id="b-hero"><div class="big">${te('month.hero.no_data')}</div><p class="sub">${te('mode.empty.text')}</p>
-<div class="acts"><button class="btn pri full" type="button" data-act="import-open" data-entry="empty" data-fk="empty-add">${te('mode.empty.btn')}</button></div>
+<div class="acts"><button class="btn pri full" type="button" data-act="import-open" data-entry="empty" data-fk="empty-add">${impBtn('mode.empty.btn')}</button></div>
 <div class="links"><button class="lnk" type="button" data-act="mode" data-v="api" data-fk="empty-demo">${te('mode.empty.demo_link')}</button><button class="lnk" type="button" data-act="add-open" data-from="empty" data-fk="empty-manual">${te('mode.empty.manual')}</button></div></section>`;
   }
   // сумма включает остаток счёта, досчитанный по прогнозу после конца выписки, а разбивки с «≈» под ней нет (один счёт
@@ -705,12 +714,12 @@ function heroHtml() {
   const stale = staleAccount();
   // «Мои выписки», последняя выписка устарела: одна строка о дате и ссылка «Запросить свежую» вместо двух строк
   const staleOwn = isStatements() && stale && stale === lastAccount();
-  const src = staleOwn ? t('month.hero.stale_short', { mask: stale.mask || '', until: fdate(stale.periodTo) }) : sourceLine();
+  const src = staleOwn ? maskOr(stale.mask, 'month.hero.stale_short', { until: fdate(stale.periodTo) }, noMask) : sourceLine();
   let html = `<section class="card glass hero" id="b-hero"><div class="h-top"><span class="lbl">${te(label)}</span>${src ? `<span class="src"><i aria-hidden="true"></i><span>${esc(src)}</span></span>` : ''}</div>`;
   // «На карте сейчас» — остаток с учётом перевода на накопительный счёт; покупка «сегодня» — в прогнозе на конец дня
   const link = staleOwn
     ? `<button class="lnk src-l" type="button" data-act="import-open" data-entry="update" data-fk="hero-import">${te('month.hero.stale_link')}</button>`
-    : `<button class="lnk src-l" type="button" data-act="import-open" data-entry="home" data-fk="hero-import">${te(isStatements() ? 'acc.add_statements' : 'acc.add')}</button>`;
+    : `<button class="lnk src-l" type="button" data-act="import-open" data-entry="home" data-fk="hero-import">${impBtn(isStatements() ? 'acc.add_statements' : 'acc.add')}</button>`;
   const amount = fc.noBalance ? '—' : est ? `<span aria-hidden="true">≈${NB}</span><span class="vh">${te('aria.hero_est')} </span>${rub(fc.now)}` : rub(fc.now);
   html += `<div class="h-mid"><div class="big${!fc.noBalance && fc.now < 0 ? ' neg' : ''}">${amount}</div>${src ? link : ''}</div>`;
   if (split) html += `<p class="split">${esc(split)}</p>`;
@@ -719,7 +728,7 @@ function heroHtml() {
     const pin = t('scn.reserve.pinned', { amount: num(UI.pin.amount), date: fdate(UI.pin.until) });
     html += `<div class="pin"><p>${esc(pin)}</p><button class="x" type="button" data-act="scn-unpin" data-fk="scn-unpin" aria-label="${esc(`${t('scn.reserve.unpin')}: ${pin}`)}">${ICON.x}</button></div>`;
   }
-  if (stale && !staleOwn) html += `<div class="stale"><p>${te('month.hero.stale', { mask: stale.mask || '', until: fdate(stale.periodTo) })}</p><button class="lnk" type="button" data-act="import-open" data-entry="update" data-fk="stale">${te('month.hero.stale_btn')}</button></div>`;
+  if (stale && !staleOwn) html += `<div class="stale"><p>${esc(maskOr(stale.mask, 'month.hero.stale', { until: fdate(stale.periodTo) }, noMask))}</p><button class="lnk" type="button" data-act="import-open" data-entry="update" data-fk="stale">${te('month.hero.stale_btn')}</button></div>`;
   return `${html}</section>`;
 }
 
@@ -883,12 +892,35 @@ function compareText(v, where) {
   return t(keys[v.compare], p);
 }
 const barHtml = (cats) => `<div class="cbar" aria-hidden="true">${cats.map((c) => `<i style="width:${(c.share * 100).toFixed(2)}%;background:${esc(c.color)}"></i>`).join('')}</div>`;
-function catRowHtml(c, from, full) {
+/** С чем сравнивают значки изменения: текущий месяц — с теми же числами прошлого (по {d}), прошедший — с прошлым целиком. */
+function deltaBase(v) {
+  const pm = monOf(shiftMonth(v.month, -1));
+  return { d: +v.prevTo.slice(8, 10), prev_month_gen: pm.gen, prev_month_prep: pm.prep, prev_month_dat: pm.dat };
+}
+/** Подпись к значкам под заголовком «Категории»: «Значок — изменение к 1–11 сентября» или «…к августу». */
+function deltaCaption(v) {
+  const p = deltaBase(v);
+  if (!v.current) return t('cat.delta.caption', p);
+  return t('cat.delta.caption_cur', p, p.d === 1 ? (s) => s.replace('1–{d}', '{d}') : undefined);
+}
+const DELTA_WORDS = { more: { cur: 'cat.delta.more_cur', past: 'cat.delta.more' }, less: { cur: 'cat.delta.less_cur', past: 'cat.delta.less' } };
+/** Изменение категории словами — для экранного диктора: «на 30 % меньше, чем с 1 по 11 сентября». */
+function deltaWords(c, v) {
+  const p = { ...deltaBase(v), pct: Math.abs(c.deltaPct) };
+  const key = DELTA_WORDS[c.deltaPct > 0 ? 'more' : 'less'][v.current ? 'cur' : 'past'];
+  return t(key, p, v.current && p.d === 1 ? (s) => s.replace('с 1 по {d}', '{d}') : undefined);
+}
+/** Строка категории; v — траты месяца (spendView): у полной строки «Трат» значок изменения и его чтение диктором. */
+function catRowHtml(c, from, full, v) {
   const pct = Math.round(c.share * 100);
   // доля меньше половины процента — «меньше 1 %», а не «0 %»
   const lt1 = pct === 0 && c.amount > 0;
-  const chip = full && c.deltaPct != null ? `<span class="dchip ${c.deltaPct > 0 ? 'up' : 'down'}">${te(c.deltaPct > 0 ? 'cat.delta.up' : 'cat.delta.down', { pct: Math.abs(c.deltaPct) })}</span>` : '';
-  const aria = t(lt1 ? 'aria.cat_row_lt1' : 'aria.cat_row', { category: catName(c.id), amount: num(c.amount), pct });
+  const delta = full && v && c.deltaPct != null;
+  const chip = delta ? `<span class="dchip ${c.deltaPct > 0 ? 'up' : 'down'}">${te(c.deltaPct > 0 ? 'cat.delta.up' : 'cat.delta.down', { pct: Math.abs(c.deltaPct) })}</span>` : '';
+  const ap = { category: catName(c.id), amount: num(c.amount), pct };
+  const aria = delta
+    ? t(lt1 ? 'aria.cat_row_lt1_delta' : 'aria.cat_row_delta', { ...ap, change: deltaWords(c, v) })
+    : t(lt1 ? 'aria.cat_row_lt1' : 'aria.cat_row', ap);
   return `<button class="crow" type="button" data-act="cat" data-cat="${esc(c.id)}" data-from="${from}" data-fk="cat|${from}|${esc(c.id)}" aria-label="${esc(aria)}"><i class="cd" style="background:${esc(c.color)}" aria-hidden="true"></i><span class="cn">${esc(catName(c.id))}</span>${chip}<span class="ca">${rub(c.amount)}${full ? `<small>${lt1 ? te('cat.pct_lt1') : `${pct}${NB}%`}</small>` : ''}</span></button>`;
 }
 function catsHtml(mk) {
@@ -1099,6 +1131,15 @@ function limitPartial(o, where) {
 /** Лимит без согласия «Учитывать выписки»: посчитан только по данным банка — подпись и ссылка на переключатель в листе лимита. */
 const bankOnlyNote = (o, where = 'row') => (o && o.bankOnly ? `<div class="row-link bank-note"><p class="vd sm" style="margin:0">${te('offer.limit.bank_only')}</p><button class="lnk" type="button" data-act="mydata" data-fk="bank-only|${where}|${esc(o.id)}">${te('offer.limit.bank_only_link')}</button></div>` : '');
 
+/** Выгода переноса в рублях: если перенос закрывает минус целиком и рядом посчитан лимит — его стоимость; иначе — без суммы. */
+function moveBenefit(v, need) {
+  if (!need || need.trigger !== 'gap' || !need.date) return '';
+  const g = O.groups.find((x) => x.id === need.id);
+  const lim = g ? g.offers.find((x) => x.type === 'limit' && x.cost > 0 && !x.partial) : null;
+  return lim
+    ? `<p class="vd free">${te('month.gap.move.benefit', { date: fdate(need.date), cost: num(lim.cost) })}</p>`
+    : `<p class="vd free">${te('month.gap.move.benefit_free', { date: fdate(need.date) })}</p>`;
+}
 function variantRow(v, need, cls, screen) {
   // копилка, которая не успевает, — строка без кнопки: это не вариант, offer_shown не пишется
   if (saveTiny(v)) return saveTinyLine(v);
@@ -1116,12 +1157,12 @@ ${creditPrice(v)}${partial}${creditLegalRow({ hours: waitHours(v.limit), note: v
   if (v.type === 'move') {
     const r = recName(v.recurringId);
     return `<div class="vrow">${head}<h4>${te('month.gap.move.title', { name_acc: r.acc, new_date: fdate(v.to) })}</h4>
-<p class="vd free">${te('month.gap.move.short')}</p>${v.partial ? `<p class="vd bad">${te('month.gap.move.partial', { min_after: sgn(v.minAfter) })}</p>` : ''}
+<p class="vd free">${te('month.gap.move.short')}</p>${v.partial ? `<p class="vd bad">${te('month.gap.move.partial', { deficit: num(v.minAfter) })}</p>` : moveBenefit(v, need)}
 <div class="acts">${btn(cls, 'offer-apply', v, te('month.gap.move.btn', { new_date: fdate(v.to) }), sc)}</div></div>`;
   }
   if (v.type === 'bill_move') {
     return `<div class="vrow">${head}<h4>${esc(splitTitle(v))}</h4>
-<p class="vd free">${te('month.big.split.short')}</p>${v.partial ? `<p class="vd bad">${te('month.big.split.partial', { min_after: sgn(v.minAfter) })}</p>` : ''}
+<p class="vd free">${te('month.big.split.short')}</p>${v.partial ? `<p class="vd bad">${te('month.big.split.partial', { deficit: num(v.minAfter) })}</p>` : ''}
 <div class="acts">${btn(cls, 'offer-apply', v, esc(splitBtn(v)), sc)}</div></div>`;
   }
   if (v.type === 'cut') {
@@ -1659,7 +1700,7 @@ const firstCredit = (sc) => { const v = sc.variants.find((x) => CREDIT_IDS.inclu
 function buyOpen(from, date, opener) {
   if (UI.loading || O.fc.noBalance || O.fc.thin || sheetOpen('buy')) return;
   scnTrack([scenarioEvent('purchase_open', null, { from })]);
-  BUY = { from, amount: '', amt: 0, date: okDate(date) && date >= asOf() ? date : '', regular: false, useSavings: false, err: {}, sc: null, inp: null, credit: null, term: null, decided: false, why: false };
+  BUY = { from, what: '', amount: '', amt: 0, date: okDate(date) && date >= asOf() ? date : '', regular: false, useSavings: false, err: {}, sc: null, inp: null, credit: null, term: null, decided: false, why: false };
   openSheet('buy', buyHtml, opener, { full: true, onClose: buyClosed });
 }
 /** «Назад» с экрана расчёта без выбора: scenario_dismiss{close}; ничего не сохраняется — ни сумма, ни дата. */
@@ -1668,7 +1709,15 @@ function buyClosed() {
   BUY = null;
   if (B && B.sc && !B.decided) scnAct(B.sc, { action: 'close' });
 }
-const buyReady = (B) => parseNum(B.amount) > 0 && okDate(B.date);
+const buyReady = (B) => String(B.what || '').trim() !== '' && parseNum(B.amount) > 0 && okDate(B.date);
+/** Название покупки — текст клиента: в лист попадает только через textContent и value, не через разметку. */
+function buyFillText(root) {
+  if (!BUY || !root) return;
+  const w = String(BUY.what || '').trim();
+  root.querySelectorAll('[data-buy-what]').forEach((el) => { el.textContent = w; });
+  const inp = root.querySelector('#bWhat');
+  if (inp && inp.value !== BUY.what) inp.value = BUY.what;
+}
 function buyHtml() {
   const B = BUY;
   if (!B) return sheetHead('');
@@ -1681,7 +1730,8 @@ function buyFormHtml(B) {
   const sv = isStatements() ? 0 : Math.round(savingsBalance(S));
   const sw = (act, on, fk, label, small) => `<button class="switch" type="button" role="switch" aria-checked="${on}" data-act="${act}" data-fk="${fk}"><span class="st">${label}${small ? `<small>${small}</small>` : ''}</span><span class="knob" aria-hidden="true"></span></button>`;
   return `<form id="buyForm" class="buy-form" novalidate>
-<div class="fld"><label for="bAmt">${te('scn.buy.amount')}</label><div class="rub-in"><input id="bAmt" inputmode="numeric" autocomplete="off" value="${esc(B.amount)}" aria-describedby="hbAmt ebAmt" data-autofocus data-fk="b-amt"${B.err.amount ? ' aria-invalid="true"' : ''}><span aria-hidden="true">₽</span></div><span class="hint" id="hbAmt">${te('scn.buy.amount_hint')}</span><div class="ferr" id="ebAmt">${esc(B.err.amount || '')}</div></div>
+<div class="fld"><label for="bWhat">${te('scn.buy.what')}</label><input id="bWhat" type="text" maxlength="60" autocomplete="off" placeholder="${esc(t('scn.buy.what_ph'))}" aria-describedby="ebWhat" aria-required="true" data-autofocus data-fk="b-what"${B.err.what ? ' aria-invalid="true"' : ''}><div class="ferr" id="ebWhat">${esc(B.err.what || '')}</div></div>
+<div class="fld"><label for="bAmt">${te('scn.buy.amount')}</label><div class="rub-in"><input id="bAmt" inputmode="numeric" autocomplete="off" value="${esc(B.amount)}" aria-describedby="hbAmt ebAmt" data-fk="b-amt"${B.err.amount ? ' aria-invalid="true"' : ''}><span aria-hidden="true">₽</span></div><span class="hint" id="hbAmt">${te('scn.buy.amount_hint')}</span><div class="ferr" id="ebAmt">${esc(B.err.amount || '')}</div></div>
 <div class="fld"><label for="bDate">${te('scn.buy.date')}</label><input id="bDate" type="date" min="${today}" max="${addDays(today, SCENARIO_RULES.maxPurchaseDays)}" value="${esc(B.date)}" aria-describedby="ebDate" data-fk="b-date"${B.err.date ? ' aria-invalid="true"' : ''}><div class="ferr" id="ebDate">${esc(B.err.date || '')}</div></div>
 ${sw('buy-regular', B.regular, 'b-reg', te('scn.buy.regular'), te('scn.buy.regular_hint'))}
 ${sv > 0 ? sw('buy-savings', B.useSavings, 'b-sav', te('scn.buy.use_savings', { amount: num(sv) }), '') : ''}
@@ -1696,7 +1746,8 @@ function buyEdit() {
 }
 function buyInput() {
   if (!BUY) return;
-  const a = $('bAmt'), d = $('bDate');
+  const w = $('bWhat'), a = $('bAmt'), d = $('bDate');
+  if (w) BUY.what = w.value.slice(0, 60);
   if (a) BUY.amount = a.value;
   if (d) BUY.date = d.value;
   const go = $('bGo');
@@ -1714,22 +1765,23 @@ function buyCalc() {
   const today = asOf();
   const amt = parseNum(B.amount);
   const err = {};
+  if (!String(B.what || '').trim()) err.what = t('scn.buy.err.what');
   if (!(amt > 0)) err.amount = t('scn.buy.err.amount');
   else if (amt > SCENARIO_RULES.maxPurchaseAmount) err.amount = t('scn.buy.err.amount_max', { amount_max: num(SCENARIO_RULES.maxPurchaseAmount) });
   if (!okDate(B.date) || B.date < today) err.date = t('scn.buy.err.date_past');
   else if (diffDays(today, B.date) > SCENARIO_RULES.maxPurchaseDays) err.date = t('scn.buy.err.date_far');
   B.err = err;
-  if (!err.amount && !err.date) {
+  if (!err.what && !err.amount && !err.date) {
     B.amt = Math.round(amt);
     const r = buyRun(B);
     if (r.sc.ok) Object.assign(B, { sc: r.sc, inp: r.inp, term: null, decided: false, why: false, credit: firstCredit(r.sc) });
     else B.err = { date: t('scn.buy.err.no_data') };
   }
   if (!B.sc) {
-    const field = B.err.amount ? 'amount' : 'date';
+    const field = B.err.what ? 'what' : B.err.amount ? 'amount' : 'date';
     track('form_error', { form: 'purchase', field });
     refreshSheet();
-    const el = $(field === 'amount' ? 'bAmt' : 'bDate');
+    const el = $(field === 'what' ? 'bWhat' : field === 'amount' ? 'bAmt' : 'bDate');
     if (el) el.focus();
     return;
   }
@@ -1867,7 +1919,7 @@ function buyResultHtml(B) {
   const own = free.find((v) => v.id === 'own' || v.id === 'move');
   const credit = sc.variants.find((v) => v.id === B.credit) || null;
   const other = sc.variants.find((v) => CREDIT_IDS.includes(v.id) && v.id !== B.credit) || null;
-  let h = `<div class="buy-sum"><p>${te('scn.buy.summary', { amount: num(sc.amount), date: fdate(sc.date) })}</p><button class="lnk" type="button" data-act="buy-edit" data-fk="b-edit">${te('scn.buy.edit')}</button></div>`;
+  let h = `<div class="buy-sum"><p>${String(B.what || '').trim() ? te('scn.buy.summary', { what: '{{buy_what}}', amount: num(sc.amount), date: fdate(sc.date) }).replace('{{buy_what}}', '<span data-buy-what></span>') : te('scn.buy.summary_plain', { amount: num(sc.amount), date: fdate(sc.date) })}</p><button class="lnk" type="button" data-act="buy-edit" data-fk="b-edit">${te('scn.buy.edit')}</button></div>`;
   const ans = own.id === 'own' ? ['scn.buy.sum_own', 'good', {}] : own.beyond ? ['scn.buy.sum_beyond', 'bad', {}] : ['scn.buy.sum_move', 'warn', { date: fdate(own.date) }];
   h += `<p class="ans" id="bAns" tabindex="-1"><i class="adot ${ans[1]}" aria-hidden="true"></i><span>${te(ans[0], ans[2])}</span></p>`;
   // «обычно остаётся» — одной строкой под ответом; в кредитной строке этого числа нет, оно — в листе условий (6.4, п. 3)
@@ -2096,7 +2148,7 @@ function regularHtml() {
 function spendHtml() {
   const mk = UI.month;
   if (isStatements() && !(S.accounts || []).length) {
-    return `<section class="card glass empty-hero"><p>${te('cat.empty_statements')}</p><div class="acts"><button class="btn pri full" type="button" data-act="import-open" data-entry="empty" data-fk="spend-add">${te('cat.empty_statements_btn')}</button></div></section>`;
+    return `<section class="card glass empty-hero"><p>${te('cat.empty_statements')}</p><div class="acts"><button class="btn pri full" type="button" data-act="import-open" data-entry="empty" data-fk="spend-add">${impBtn('cat.empty_statements_btn')}</button></div></section>`;
   }
   const v = spendView(S, mk);
   if (v.future) return `<section class="card glass"><p>${te('cat.future', { month: monOf(mk).name })}</p></section>${regularHtml()}`;
@@ -2106,7 +2158,9 @@ function spendHtml() {
   html += '</section>';
   if (!v.cats.length) html += `<section class="card glass"><p>${te('cat.empty', { month_prep: monOf(mk).prep })}</p></section>`;
   else {
-    html += `<section class="card glass" id="b-cats-all"><h3>${te('cat.list.title')}</h3>${barHtml(v.cats)}${v.cats.map((c) => catRowHtml(c, 'spend', true)).join('')}`;
+    // подпись к значкам «−30 %» — к какому периоду изменение; без значков подписи нет
+    const cap = v.cats.some((c) => c.deltaPct != null) ? `<p class="sub dcap">${esc(deltaCaption(v))}</p>` : '';
+    html += `<section class="card glass" id="b-cats-all"><h3>${te('cat.list.title')}</h3>${cap}${barHtml(v.cats)}${v.cats.map((c) => catRowHtml(c, 'spend', true, v)).join('')}`;
     if (v.otherDefault > 0) html += `<button class="hint-row" type="button" data-act="cat" data-cat="default" data-from="spend" data-fk="cat-default"><span>${te('cat.other_hint', { n: v.otherDefault })}</span>${ICON.chev}</button>`;
     html += `<p class="sub" style="margin-top:8px">${te('cat.source')}</p></section>`;
   }
@@ -2145,7 +2199,7 @@ function feedText(o) {
     case 'installment': return [t('offer.inst.feed.text', { amount: num(o.amount), date: fdate(o.date), first_date: fdate(tm.first_date) }), t('offer.inst.feed.cost', { overpay: num(tm.overpay), rate: pctOf(o.rate) })];
     // сколько накопится — взносы и доход, то же число, что на главном экране
     case 'savings': return [`${o.partial ? t('month.big.save.partial', { date: fdate(o.date), saved: num(o.saved), amount: num(o.amount) }) : t('offer.save.feed.text', { n: o.n, date: fdate(o.date), amount: num(o.saved != null ? o.saved : o.per * o.n + o.interest) })} ${saveEffect(o)}`.trim(), t('offer.save.feed.cost', { interest: num(o.interest), save_rate: pctOf(o.rate) })];
-    case 'bill_move': return [o.partial ? `${t('offer.split.feed.text')} ${t('month.big.split.partial', { min_after: sgn(o.minAfter) })}` : t('offer.split.feed.text'), t('offer.split.feed.cost')];
+    case 'bill_move': return [o.partial ? `${t('offer.split.feed.text')} ${t('month.big.split.partial', { deficit: num(o.minAfter) })}` : t('offer.split.feed.text'), t('offer.split.feed.cost')];
     case 'savings_reduce': return [reduceText(o), t('common.free')];
     case 'savings_cancel': return [t('month.savings_gap.cancel.text'), t('common.free')];
     case 'insurance': return [t('offer.insurance.feed.text', { vac_from: fdate(o.vacFrom), vac_to: fdate(o.vacTo) }), t('offer.insurance.feed.cost', { price: num(o.price) })];
@@ -2233,7 +2287,8 @@ function itemHtml(o, cls, screen = 'offers') {
 function incomeSaveNone(g) {
   const m = g.incomeMin;
   if (!m) return '';
-  const p = { min: sgn(m.balance), min_date: fdate(m.date), payout_gen: payw(g.nextPayout).gen, next_payday: g.nextPayday ? fdate(g.nextPayday) : '' };
+  // «уйдёт в минус — до 3 000 ₽»: после слова «минус» сумма без второго знака «−» ({deficit}); «опустится до» — остаток со знаком ({min})
+  const p = { min: sgn(m.balance), deficit: num(m.balance), min_date: fdate(m.date), payout_gen: payw(g.nextPayout).gen, next_payday: g.nextPayday ? fdate(g.nextPayday) : '' };
   const key = m.balance < 0 ? 'offer.income_save.none' : 'offer.income_save.none_low';
   return g.nextPayday ? t(key, p) : t(key, { ...p, payout_gen: '', next_payday: fdate(S.ctx.horizonEnd) }, (s) => s.replace('{payout_gen} ', ''));
 }
@@ -2272,13 +2327,13 @@ function offersHtml() {
   if (!feed) feed = `<section class="card glass"><p>${te(S.offersConsent === false && O.groups.length ? 'offers.empty.off' : 'offers.empty.all')}</p></section>`;
   return top + feed;
 }
-/** «20–31 декабря возможен минус до −14 137 ₽. Бесплатных вариантов пока нет…» — все тупики одной строкой. */
+/** «20–24 декабря возможен минус до 14 137 ₽. Бесплатных вариантов пока нет…» — все тупики одной строкой; после «минус» — сумма без знака. */
 function deadEndsText(needs) {
   const from = needs.reduce((m, n) => (n.start < m ? n.start : m), needs[0].start);
   const to = needs.reduce((m, n) => (n.end > m ? n.end : m), needs[0].end);
   const low = needs.reduce((m, n) => Math.min(m, n.min.balance), 0);
   const range = monthKey(from) === monthKey(to) ? `${+from.slice(8, 10)}–${fdate(to)}` : `${fdate(from)}${NB}— ${fdate(to)}`;
-  return t('offers.dead_ends', { range, min: sgn(low) });
+  return t('offers.dead_ends', { range, deficit: num(low) });
 }
 
 // ---------------------------------------------------------------------
@@ -2301,8 +2356,11 @@ function accountRows() {
     // вторая сумма подписана: конец выписки — факт, «сейчас» — досчитано по прогнозу
     const est = now && now.balance != null && now.estimated ? `<small>${te('acc.other.now', { balance: sgn(now.balance) })}</small>` : '';
     const amt = now && now.balance != null && !now.estimated && a.closing == null ? `<span class="a">${rub(now.balance)}</span>` : '';
+    // «Запросить свежую» — только у устаревшей выписки (то же правило, что в блоке 1): у свежей под строкой не два
+    // похожих действия подряд с главной кнопкой «Запросить выписку», а одно «Удалить»
+    const upd = isStale(a) ? `<button class="lnk" type="button" data-act="import-open" data-entry="update" data-fk="upd|${esc(a.id)}">${te('acc.other.update')}</button>` : '';
     return `<div class="arow"><span class="t">${esc(name)}<small>${te('acc.other.period', { from: fdate(a.periodFrom), until: fdate(a.periodTo), ops: a.ops })}</small>${bal}${est}</span>${amt}</div>
-<div class="acc-acts"><button class="lnk" type="button" data-act="import-open" data-entry="update" data-fk="upd|${esc(a.id)}">${te('acc.other.update')}</button><button class="lnk" type="button" data-act="delete-one" data-id="${esc(a.id)}" data-fk="del|${esc(a.id)}" style="color:var(--bad)">${te('acc.other.delete')}</button></div>`;
+<div class="acc-acts">${upd}<button class="lnk" type="button" data-act="delete-one" data-id="${esc(a.id)}" data-fk="del|${esc(a.id)}" style="color:var(--bad)">${te('acc.other.delete')}</button></div>`;
   }).join('');
 }
 function accountsHtml() {
@@ -2317,7 +2375,7 @@ function accountsHtml() {
   }
   html += `<section class="card glass"><h3>${te(isStatements() ? 'acc.other.title_statements' : 'acc.other.title')}</h3>${accountRows()}</section>`;
   // «Запросить выписку» и подпись по платформе: на Android откроется приложение банка, на ПК — выбор файла (вход «Запросить выписку» — mvp-v3-spec, Д-19)
-  html += `<div class="add-block"><button class="btn pri full" type="button" data-act="import-open" data-entry="accounts" data-fk="acc-add">${te(isStatements() ? 'acc.add_statements' : 'acc.add')}</button><p class="sub">${te(NATIVE ? 'acc.add_hint' : 'acc.add_hint_pc')}</p></div>`;
+  html += `<div class="add-block"><button class="btn pri full" type="button" data-act="import-open" data-entry="accounts" data-fk="acc-add">${impBtn(isStatements() ? 'acc.add_statements' : 'acc.add')}</button><p class="sub">${te(NATIVE ? 'acc.add_hint' : 'acc.add_hint_pc')}</p></div>`;
   html += `<section class="card glass" style="margin-top:12px;padding:4px 16px"><button class="line-btn" type="button" data-act="add-open" data-from="accounts" data-fk="acc-manual">${te('acc.manual')}${ICON.chev}</button><button class="line-btn" type="button" data-act="mydata" data-fk="acc-data">${te('acc.data')}${ICON.chev}</button></section>`;
   return html;
 }
@@ -2347,11 +2405,14 @@ function paintSheet({ focus = false, keepScroll = false } = {}) {
   const act = document.activeElement;
   const fk = keepScroll && act && sheet.contains(act) && act.dataset ? act.dataset.fk : null;
   sheet.innerHTML = `<div class="grab" aria-hidden="true"></div>${top.render()}`;
+  if (top.kind === 'buy') buyFillText(sheet);
+  if (top.kind === 'settings') walletFillText(sheet);
   sheet.scrollTop = sc;
   wrap.classList.toggle('full', top.full);
   wrap.inert = false;
   wrap.classList.add('open');
   for (const id of ['hdr', 'whatif', 'scroll', 'tabbar']) $(id).inert = true;
+  navSync();
   if (fk) {
     const el = sheet.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
     if (el) { el.focus({ preventScroll: true }); return; }
@@ -2369,7 +2430,12 @@ function hideSheetLayer() {
   wrap.inert = true;
   for (const id of ['hdr', 'whatif', 'scroll', 'tabbar']) $(id).inert = false;
   setTimeout(() => { if (!SHEETS.length) $('sheet').innerHTML = ''; }, 300);
+  navSync();
 }
+// История: лист и экран, кроме «Календаря», — шаг «назад» (app/src/nav.js); NAV создаётся при старте
+let NAV = null;
+const navDepth = () => SHEETS.length + (UI.view !== 'month' && !UI.loading ? 1 : 0);
+function navSync() { if (NAV) NAV.sync(); }
 /** Вернуть фокус: на ту же кнопку, а если её перерисовали — на кнопку с тем же data-fk; иначе — на заголовок листа или экрана. */
 function restoreFocus(target) {
   let el = target;
@@ -2482,6 +2548,7 @@ function sheetParts(o) {
       gives: o.partial
         ? t('offer.save.sheet.gives_partial', { per: num(o.per), date: fdate(o.date), saved: num(o.saved), amount: num(o.amount), rest: num(Math.max(0, o.amount - o.saved)) })
         : t('offer.save.sheet.gives', { per: num(o.per), date: fdate(o.date) }),
+      how: t('offer.save.sheet.how', { per: num(o.per) }),
       effect: saveEffect(o),
       cost: t('offer.save.sheet.cost'), note: t('offer.save.sheet.cost_note', { interest: num(o.interest), save_rate: pctOf(o.rate), date: fdate(o.date) }),
       range: [addDays(c.asOf, 1), addDays(o.date, 8)],
@@ -2526,6 +2593,7 @@ function offerSheetHtml(o, screen) {
   const P = sheetParts(o);
   let html = `<p class="ev">${esc(P.event)}</p>${sheetHead(esc(P.title))}`;
   html += `<div class="lbl" style="margin-top:8px">${te('sheet.gives.label')}</div><p class="gives">${esc(P.gives)}</p>`;
+  if (P.how) html += `<p class="sub">${esc(P.how)}</p>`;
   if (P.effect) html += `<p class="eff${o.type === 'savings' && o.effect && !o.effect.ok ? ' bad' : ''}">${esc(P.effect)}</p>`;
   html += P.chart;
   if (o.type === 'installment') {
@@ -2915,6 +2983,50 @@ function setErr(input, errEl, msg) {
 }
 /** «Средний день» без правки клиента: то же число, что в листе дня и в лимите трат (C-30). */
 const defaultDaily = () => Math.round(isStatements() ? avgDaily({ ...S, settings: { ...S.settings, daily: null } }) : S.ctx.history.base);
+// «Мои деньги»: записи клиента (наличные, карты и вклады других банков) — только на устройстве, fc.wallet
+const WALLET_KEY = 'fc.wallet';
+const WALLET_KINDS = ['cash', 'card', 'deposit', 'other'];
+const WALLET_KIND_KEY = { cash: 'wallet.kind.cash', card: 'wallet.kind.card', deposit: 'wallet.kind.deposit', other: 'wallet.kind.other' };
+const cleanWallet = (v) => (Array.isArray(v) ? v : []).filter((w) => w && WALLET_KINDS.includes(w.kind) && Number.isFinite(w.amount) && w.amount > 0)
+  .slice(0, 50).map((w) => ({ id: String(w.id || ''), kind: w.kind, name: String(w.name || '').slice(0, 40), amount: Math.round(w.amount), updated: String(w.updated || '').slice(0, 10) }));
+let WALLET = cleanWallet(store.get(WALLET_KEY));
+function walletHtml() {
+  const s = settingsOf(S);
+  const bank = isStatements() ? 0 : Math.max(0, Math.round(Number(s.balance) || 0));
+  const sum = bank + WALLET.reduce((a, w) => a + w.amount, 0);
+  let h = `<section class="md-sec wallet"><p class="wallet-total">${te('wallet.total', { sum: num(sum) })}</p>`;
+  if (!isStatements()) h += `<div class="md-row"><div><p>${te('wallet.bank')}</p><p class="mut">${te('wallet.bank_note')}</p></div><p class="amt">${num(bank)}&nbsp;₽</p></div>`;
+  h += `<h3>${te('wallet.own_title')}</h3><p class="sub">${te('wallet.own_note')}</p>`;
+  h += WALLET.map((w) => `<div class="md-row"><div><p data-wallet-name="${esc(w.id)}"></p><p class="mut">${te(WALLET_KIND_KEY[w.kind])}</p></div><p class="amt">${num(w.amount)}&nbsp;₽</p><button class="wdel" type="button" data-act="wallet-del" data-id="${esc(w.id)}" aria-label="${esc(t('wallet.del', { kind: t(WALLET_KIND_KEY[w.kind]) }))}">${ICON.x}</button></div>`).join('');
+  h += `<form id="walletForm" class="wallet-form" novalidate><div class="fld"><label for="wKind">${te('wallet.kind.label')}</label><select id="wKind">${WALLET_KINDS.map((k) => `<option value="${k}">${te(WALLET_KIND_KEY[k])}</option>`).join('')}</select></div>
+<div class="two"><div class="fld"><label for="wName">${te('wallet.name.label')}</label><input id="wName" type="text" maxlength="40" autocomplete="off" placeholder="${esc(t('wallet.name.ph'))}"></div>
+<div class="fld"><label for="wAmt">${te('wallet.amount.label')}</label><input id="wAmt" inputmode="numeric" autocomplete="off" aria-describedby="ewAmt"><div class="ferr" id="ewAmt"></div></div></div>
+<button class="btn sec full" type="submit">${te('wallet.add')}</button></form></section>`;
+  return h;
+}
+/** Названия записей — текст клиента: только textContent. */
+function walletFillText(root) {
+  for (const w of WALLET) {
+    const el = root.querySelector(`[data-wallet-name="${CSS.escape(w.id)}"]`);
+    if (el) el.textContent = w.name || t(WALLET_KIND_KEY[w.kind]);
+  }
+}
+function walletAdd() {
+  const amt = parseNum($('wAmt').value);
+  if (!(amt > 0)) { setErr($('wAmt'), $('ewAmt'), t('wallet.err.amount')); $('wAmt').focus(); return; }
+  const kind = WALLET_KINDS.includes($('wKind').value) ? $('wKind').value : 'other';
+  WALLET.push({ id: 'w' + Date.now().toString(36) + WALLET.length, kind, name: $('wName').value.trim().slice(0, 40), amount: Math.round(amt), updated: asOf() });
+  WALLET = cleanWallet(WALLET);
+  store.set(WALLET_KEY, WALLET);
+  refreshSheet();
+  toast(t('toast.wallet.added'));
+}
+function walletDel(id) {
+  WALLET = WALLET.filter((w) => w.id !== id);
+  if (WALLET.length) store.set(WALLET_KEY, WALLET); else store.del(WALLET_KEY);
+  refreshSheet();
+  toast(t('toast.wallet.deleted'));
+}
 function settingsSheet(opener) {
   openSheet('settings', () => {
     const s = settingsOf(S);
@@ -2922,13 +3034,13 @@ function settingsSheet(opener) {
     const daily = s.daily != null ? Math.round(s.daily) : avg;
     if (isStatements()) {
       const bal = S.settings && S.settings.balance != null ? S.settings.balance : O.fc.noBalance ? '' : Math.round(O.fc.opening);
-      return `${sheetHead(te('settings.title'))}<p class="sub">${te('settings.sub_statements')}</p><form id="setForm" novalidate>
+      return `${sheetHead(te('settings.title'))}${walletHtml()}<h3>${te('settings.form.title')}</h3><p class="sub">${te('settings.sub_statements')}</p><form id="setForm" novalidate>
 <div class="two"><div class="fld"><label for="sBal">${te('settings.balance_sheet.label')}</label><input id="sBal" inputmode="numeric" value="${esc(bal)}" aria-describedby="esBal" data-autofocus><div class="ferr" id="esBal"></div></div>
 <div class="fld"><label for="sDaily">${te('settings.daily.label')}</label><input id="sDaily" inputmode="numeric" value="${daily}" aria-describedby="esDaily hsDaily"><div class="ferr" id="esDaily"></div></div></div>
 <p class="sub" id="hsDaily" style="margin:-4px 0 12px">${te('settings.daily.hint', { avg: num(avg) }, (x) => x.replace(/, по выходным больше\. .*$/, '.'))}</p>
 <button class="btn pri full" type="submit">${te('settings.btn')}</button></form>`;
     }
-    return `${sheetHead(te('settings.title'))}<p class="sub">${te('settings.sub')}</p><form id="setForm" novalidate>
+    return `${sheetHead(te('settings.title'))}${walletHtml()}<h3>${te('settings.form.title')}</h3><p class="sub">${te('settings.sub')}</p><form id="setForm" novalidate>
 <div class="fld"><label for="sGross">${te('settings.gross.label')}</label><input id="sGross" inputmode="numeric" value="${s.gross}" aria-describedby="esGross" data-autofocus><div class="ferr" id="esGross"></div></div>
 <div class="two"><div class="fld"><label for="sBal">${te('settings.balance.label')}</label><input id="sBal" inputmode="numeric" value="${s.balance}" aria-describedby="esBal"><div class="ferr" id="esBal"></div></div>
 <div class="fld"><label for="sDaily">${te('settings.daily.label')}</label><input id="sDaily" inputmode="numeric" value="${daily}" aria-describedby="esDaily hsDaily"><div class="ferr" id="esDaily"></div></div></div>
@@ -3083,8 +3195,68 @@ function categorySheet(catId, from, opener) {
     if (!ops.length) return `${html}<p class="empty">${te('cat.sheet.empty', { month_prep: monOf(mk).prep })}</p>`;
     const total = ops.reduce((s, o) => s - o.amount, 0);
     html += `<p class="sub">${te('cat.sheet.total', { amount: num(total), n: ops.filter((o) => o.amount < 0).length })}</p>`;
+    html += limitHtml(catId);
     return `${html}<section class="card glass rows">${ops.map((o) => opRowHtml(o, 'cal')).join('')}</section>`;
   }, opener, { data: { catId } });
+}
+// Лимит на категорию («Траты»): только для текущего периода; хранится в fc.limits
+let LIMITS = cleanLimits(store.get(LIMITS_KEY));
+function limitOf(catId) {
+  const lim = LIMITS[catId];
+  if (!lim) return null;
+  const cur = curMonth();
+  const { from, to } = limitPeriod(asOf(), lim.period);
+  const ops = [...categoryOps(S, cur, catId), ...categoryOps(S, shiftMonth(cur, -1), catId)];
+  return { ...lim, ...limitStatus({ limit: lim.amount, spent: spentIn(ops, from, to), from, to, asOf: asOf() }) };
+}
+function limitHtml(catId) {
+  if (catId === 'default' || UI.month !== curMonth()) return '';
+  const edit = UI.limitEdit && UI.limitEdit.cat === catId ? UI.limitEdit : null;
+  const st = limitOf(catId);
+  let html = `<section class="card glass cat-limit" aria-labelledby="limT"><h3 id="limT">${te('cat.limit.title')}</h3>`;
+  if (edit) {
+    const seg = ['week', 'month'].map((p) => `<button type="button" role="radio" aria-checked="${edit.period === p}" tabindex="${edit.period === p ? 0 : -1}" data-act="limit-period" data-p="${p}" data-fk="lim|${p}">${te(`cat.limit.${p}`)}</button>`).join('');
+    html += `<div class="fld rub-f"><label for="limAmt">${te('cat.limit.amount')}</label><input id="limAmt" inputmode="numeric" autocomplete="off" value="${esc(edit.amount || '')}" data-autofocus data-fk="lim-amt"${edit.bad ? ' aria-invalid="true" aria-describedby="eLim"' : ''}><div class="ferr" id="eLim">${edit.bad ? te('cat.limit.bad') : ''}</div></div>`;
+    html += `<div class="terms" role="radiogroup" aria-label="${esc(t('cat.limit.title'))}">${seg}</div>`;
+    html += `<div class="acts"><button class="btn pri full" type="button" data-act="limit-save">${te('cat.limit.save')}</button></div>`;
+  } else if (st) {
+    const pct = Math.round(st.share * 100);
+    html += `<div class="lim-bar${st.over ? ' over' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(t('cat.limit.title'))}"><i style="width:${pct}%"></i></div>`;
+    html += `<p class="sub">${te('cat.limit.progress', { spent: num(st.spent), limit: num(st.limit), left: num(Math.max(0, st.left)) })} · ${te(`cat.limit.${st.period}`).toLowerCase()}</p>`;
+    html += `<p class="lim-pace">${st.over ? te('cat.limit.over', { over: num(-st.left) }) : st.endDate ? te('cat.limit.end', { date: fdate(st.endDate) }) : te('cat.limit.ok')}</p>`;
+    html += `<div class="acts"><button class="btn sec" type="button" data-act="limit-edit">${te('cat.limit.edit')}</button><button class="lnk" type="button" data-act="limit-remove">${te('cat.limit.remove')}</button></div>`;
+  } else {
+    html += `<div class="acts"><button class="btn sec full" type="button" data-act="limit-edit">${te('cat.limit.set')}</button></div>`;
+  }
+  return `${html}<p class="note">${te('cat.limit.note')}</p></section>`;
+}
+function limitAction(act, b) {
+  const top = sheetTop();
+  const catId = top && top.data ? top.data.catId : null;
+  if (!catId) return;
+  if (act === 'limit-edit') {
+    const cur = LIMITS[catId];
+    UI.limitEdit = { cat: catId, amount: cur ? String(cur.amount) : '', period: cur ? cur.period : 'month', bad: false };
+  } else if (act === 'limit-period' && UI.limitEdit) {
+    UI.limitEdit.amount = ($('limAmt') || {}).value || '';
+    UI.limitEdit.period = b.dataset.p === 'week' ? 'week' : 'month';
+  } else if (act === 'limit-save' && UI.limitEdit) {
+    const v = parseNum(($('limAmt') || {}).value || '');
+    if (!(v > 0)) { UI.limitEdit.bad = true; UI.limitEdit.amount = ($('limAmt') || {}).value || ''; refreshSheet(); return; }
+    LIMITS = cleanLimits({ ...LIMITS, [catId]: { amount: v, period: UI.limitEdit.period } });
+    store.set(LIMITS_KEY, LIMITS);
+    track('category_limit_set', { category: catId, period: UI.limitEdit.period });
+    UI.limitEdit = null;
+    toast(t('toast.catlimit.saved'));
+  } else if (act === 'limit-remove') {
+    const next = { ...LIMITS };
+    delete next[catId];
+    LIMITS = next;
+    if (Object.keys(LIMITS).length) store.set(LIMITS_KEY, LIMITS); else store.del(LIMITS_KEY);
+    track('category_limit_remove', { category: catId });
+    toast(t('toast.catlimit.removed'));
+  }
+  refreshSheet();
 }
 function opSheetHtml(E) {
   const op = E.src.find(E.id);
@@ -3153,7 +3325,7 @@ function undoCategory() {
 }
 
 // ---------------------------------------------------------------------
-// «Что банк узнаёт», тема, «О приложении», «Ответ API», «Как банк выбирает предложения»
+// «Что видит банк и зачем», тема, «О приложении», «Ответ API», «Как банк выбирает предложения»
 // ---------------------------------------------------------------------
 function scoreHtml(screen) {
   const title = `<h2 class="score-t">${te('score.title')}</h2>`;
@@ -3165,22 +3337,35 @@ function scoreHtml(screen) {
   return `${title}<dl>
 <div><dt>${te('score.obligations.label')}</dt><dd>${te('score.obligations.value', { confirmed: sc.confirmed, recognized: sc.recognized })}</dd></div>
 <div><dt>${te('score.on_time.label')}</dt><dd>${sc.expected ? te('score.on_time.value', { on_time: sc.onTime, expected: sc.expected, pct: sc.pct }) : te('score.on_time.none')}</dd></div>
-<div><dt>${te('score.income.label')}</dt><dd>${esc(inc)}</dd></div></dl>
-<p class="cap">${te(cap)}</p><p class="cap">${te('score.statements_note')}</p>${hasFound ? `<p class="hint">${te('score.hint')}</p>` : ''}`;
+<div><dt>${te('score.income.label')}</dt><dd>${esc(inc)}</dd></div>
+<div><dt>${te('score.cats.label')}</dt><dd>${te('score.cats.value')}</dd></div>
+<div><dt>${te('score.ext.label')}</dt><dd>${te('score.ext.value')}</dd></div>
+<div><dt>${te('score.st.label')}</dt><dd>${hasStatementConsent() ? te('score.statements_on') : `${te('score.statements_off')} <button class="lnk" type="button" data-act="mydata" data-fk="score-data|${esc(screen)}">${te('score.statements_on_link')}</button>`}</dd></div></dl>
+<p class="cap">${te(cap)}</p>${hasFound ? `<p class="hint">${te('score.hint')}</p>` : ''}`;
 }
 function themeSeg(where) {
   const cur = UI.theme || 'system';
   // «Яркая» и «Тёмная»: обе темы — в сине-голубой палитре, подпись под переключателем это говорит
   return `<div class="seg2" role="group" aria-label="${esc(t('aria.theme'))}" aria-describedby="themeHint-${where}">${['system', 'light', 'dark'].map((v) => `<button type="button" data-act="theme" data-v="${v}" aria-pressed="${cur === v}" data-fk="theme|${where}|${v}">${te(`settings.theme.${v}`)}</button>`).join('')}</div><p class="theme-h" id="themeHint-${where}">${te('settings.theme.hint')}</p>`;
 }
-/** «Что попробовать»: первая подсказка ведёт к первому дню нехватки — со стрелкой ›, если он в другом месяце. */
+/**
+ * «Ещё что попробовать»: только то, чего нет в «Что посмотреть за 3 минуты» (нехватка, выписка, клиент с запасом
+ * и «Мои данные» — там): найденные платежи, пока они есть, и правка категории «для всех».
+ */
 function tryItems() {
   if (NO_HINTS) return [];
-  const gap = O && !isStatements() ? O.fc.firstNegative : null;
-  const first = !gap ? t('try.1_nogap')
-    : monthKey(gap) === UI.month ? t('try.1_here', { gap_date: fdate(gap) })
-      : t('try.1', { month_acc: monOf(monthKey(gap)).name.toLowerCase(), gap_date: fdate(gap) });
-  return [first, t('try.2'), t('try.3'), t('try.4'), t('try.5')];
+  const items = [];
+  if (S && O && foundList(S).length) items.push(t('try.found'));
+  items.push(t('try.category'));
+  return items;
+}
+/** Одна раскрывающаяся строка «Ещё что попробовать» — в панели ПК и в «О приложении»; свёрнута, пока её не открыли. */
+function tryMoreHtml(where) {
+  const items = tryItems();
+  if (!items.length) return '';
+  const id = `tryL-${where}`;
+  const open = !!UI.tryOpen;
+  return `<div class="try-more${where === 'panel' ? ' pblock glass' : ''}"><button class="try-t" type="button" data-act="try-toggle" aria-expanded="${open}" aria-controls="${id}" data-fk="try|${where}"><span>${te('try.more')}</span>${ICON.chev}</button><ul class="try" id="${id}"${open ? '' : ' hidden'}>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
 }
 
 // ---------------------------------------------------------------------
@@ -3234,9 +3419,8 @@ function aboutSheet(opener) {
     html += `<div class="acts">${demo ? `<button class="btn sec" type="button" data-act="api-sheet" data-fk="about-api">${te('about.api_btn')}</button>` : ''}<button class="btn sec" type="button" data-act="mydata" data-fk="about-data">${te('about.data')}</button></div>`;
     if (demo) html += `<section class="md-sec"><h3>${te('scn.demo.section')}</h3>${whatifSwitch('about')}</section>`;
     if (demo) html += `<section class="card glass score" style="margin-top:14px">${scoreHtml('about')}</section>`;
-    const tries = tryItems();
-    if (tries.length) html += `<div class="lbl" style="margin:12px 0 6px">${te('about.try.title')}</div><ul class="try">${tries.map((x) => `<li class="card glass" style="margin:0">${esc(x)}</li>`).join('')}</ul>`;
-    html += `<section class="card glass counter" style="margin-top:12px" aria-label="${esc(t('aria.counter', { n: EV.length }))}"><h2 class="score-t">${te('panel.counter.title')}</h2><div id="aboutCounterIn">${counterHtml()}</div><p class="note">${te('panel.counter.note')}</p></section>`;
+    html += tryMoreHtml('about');
+    html += `<section class="card glass counter" style="margin-top:12px" aria-label="${esc(t('aria.counter', { n: EV.length }))}"><h2 class="score-t">${te('panel.counter.title')}</h2><div id="aboutCounterIn">${counterHtml()}</div><details class="cjournal"><summary>${te('panel.counter.journal')}</summary><div id="aboutTechIn">${techHtml()}</div></details><p class="note">${te('panel.counter.note')}</p></section>`;
     html += `<div class="lbl" style="margin:6px 0 6px">${te('settings.theme.label')}</div>${themeSeg('about')}`;
     html += `<h3>${te('about.install')}</h3><p class="sub">${te('about.install.android')}</p><p class="sub" style="margin-top:6px">${te('about.install.pc')}</p>`;
     if (UI.installEvt) html += `<div class="acts"><button class="btn sec" type="button" data-act="pwa-install">${te('about.install_pwa')}</button></div>`;
@@ -3371,13 +3555,14 @@ function consentHtml() {
   const accept = f ? 'import.consent.accept_shared' : NATIVE ? 'import.consent.accept_bank' : 'import.consent.accept_pick';
   // «Мои выписки»: данных банка нет — клиент добавляет выписку своего банка, а не «другого»
   const own = isStatements() ? '_own' : '';
+  // текст согласия — сразу под лидом: на первом экране листа его не закрывает полоса кнопок
   let html = `${sheetHead(te(`import.consent.title${own}`), t('aria.import_close'))}<p>${te(`import.consent.lead${own}`)}</p>
+<p class="legal legal-c">${te('import.consent.legal')}</p>
 <div class="shield"><div class="sh-t">${ICON.shield}<span>${te('mydata.where.title')}</span></div><ul>
 <li>${te('import.consent.local')}</li><li>${te('import.consent.remove')}</li><li>${te('import.consent.keep')}</li><li>${te('import.consent.bank')}</li><li>${te('import.consent.delete_one')}</li></ul></div>
 <p class="own">${te('import.consent.own')}</p>`;
   if (f) html += fileBox(f);
-  html += `<p class="legal">${te('import.consent.legal')}</p>
-<div class="links" style="padding:0"><button class="lnk" type="button" data-act="mydata" data-fk="imp-more">${te('import.consent.more')}</button>${!NATIVE && !f ? `<button class="lnk" type="button" data-act="imp-how" aria-expanded="${IMP.how}" data-fk="imp-how">${te('import.btn.how')}</button>` : ''}</div>`;
+  html += `<div class="links" style="padding:0"><button class="lnk" type="button" data-act="mydata" data-fk="imp-more">${te('import.consent.more')}</button>${!NATIVE && !f ? `<button class="lnk" type="button" data-act="imp-how" aria-expanded="${IMP.how}" data-fk="imp-how">${te('import.btn.how')}</button>` : ''}</div>`;
   if (IMP.how && !f) html += stepsList();
   // кнопки согласия и «Попробовать на примере» — закреплённой полосой внизу листа: видны без прокрутки
   html += `<div class="op-foot"><div class="sacts col"><button class="btn pri" type="button" data-act="imp-consent" data-fk="imp-consent">${te(accept)}</button><button class="btn sec" type="button" data-act="imp-decline">${te('import.consent.decline')}</button></div>${f ? '' : sampleLink()}</div>`;
@@ -3875,12 +4060,11 @@ const allStatements = () => {
   return { n: accs.length, ops: (MS.api.stOps || []).length + (MS.statements.stOps || []).length };
 };
 const editsCount = () => (S.rules || []).length + (S.stRec || []).filter((r) => r.name).length;
-const maskOr = (mask, key, p, cut) => (mask ? t(key, { ...p, mask }) : t(key, { ...p, mask: '' }, cut));
 /** Переключатель «Мои данные»: подпись, состояние и действие; без выключенных кнопок. */
 const mdSwitch = (on, act, fk, label, small, aria, extra = '') => `<button class="switch" type="button" role="switch" aria-checked="${on}" data-act="${act}" data-fk="${fk}"${extra}${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="st">${label}<small>${small}</small></span><span class="knob" aria-hidden="true"></span></button>`;
 /**
  * «Мои данные» — три группы: «Что хранится» (у каждой записи своё удаление, нулей нет), «Согласия»
- * (переключатели) и «Удалить всё». «Где хранится» — подзаголовок, «Что банк узнаёт» — отдельный лист.
+ * (переключатели) и «Удалить всё». «Где хранится» — подзаголовок, «Что видит банк и зачем» — отдельный лист.
  */
 function mydataHtml() {
   const demo = !isStatements();
@@ -3902,7 +4086,7 @@ function mydataHtml() {
   const rules = (S.rules || []).length;
   const edits = editsCount();
   if (edits) {
-    html += `<div class="md-row"><p><b>${te('mydata.edits.title')}</b><br>${te('mydata.edits.text', { n: edits })}</p>${rules ? `<button class="btn sec" type="button" data-act="md-del" data-what="rules" data-fk="md-rules" aria-label="${esc(t('mydata.rules.reset'))}">${te('mydata.rules.confirm')}</button>` : ''}</div>`;
+    html += `<div class="md-row"><p><b>${te('mydata.edits.title')}</b><br>${te('mydata.edits.count', { n: edits })}</p>${rules ? `<button class="btn sec" type="button" data-act="md-del" data-what="rules" data-fk="md-rules" aria-label="${esc(t('mydata.rules.reset'))}">${te('mydata.rules.confirm')}</button>` : ''}</div>`;
   }
   const plans = savePlansOf(S).length;
   const buys = purchasesOf(S).length;
@@ -3939,7 +4123,7 @@ function mydataHtml() {
   html += `<div class="md-del"><button class="btn danger" type="button" data-act="md-del" data-what="all" data-fk="md-all">${te('mydata.delete.all')}</button></div>`;
   return html;
 }
-/** «Что банк узнаёт» — отдельный лист из «Мои данные». */
+/** «Что видит банк и зачем» — отдельный лист из «Мои данные». */
 function scoreSheet(opener) {
   track('scoring_block_view', { screen: 'data' });
   openSheet('score', () => `${sheetHead(te('score.title'))}<section class="md-sec score">${scoreHtml('data')}</section>`, opener);
@@ -4091,9 +4275,11 @@ function deleteAll() {
   // сценарии: решения, паузы, «Не показывать», планы, покупки и переводы — заново; «клиент с запасом» выключен
   G = scenarioGuard(null);
   BUY = null;
+  WALLET = []; // «Мои деньги» (fc.wallet) стёрты вместе с остальными записями
+  LIMITS = {}; // лимиты категорий (fc.limits) стёрты вместе с остальными записями
   scnLogged.clear();
   recompute();
-  Object.assign(UI, { view: 'month', month: curMonth(), sel: null, terms: {}, consentAsked: false, regOpen: false, reserve: false, scnAmount: null, scnKey: null, pin: null, lastLink: null, stDeleted: false });
+  Object.assign(UI, { limitEdit: null, scrollOf: {}, view: 'month', month: curMonth(), sel: null, terms: {}, consentAsked: false, regOpen: false, reserve: false, scnAmount: null, scnKey: null, pin: null, lastLink: null, stDeleted: false });
   gapWarned.clear();
   applyTheme('system', false);
   toast(t('toast.deleted.all'));
@@ -4122,19 +4308,41 @@ function toggleOffers(btn) {
 // ---------------------------------------------------------------------
 const ONB = { active: false, step: 0, afterImport: false, pendingTip: 0, done: null };
 function onbInert(on) { for (const id of ['hdr', 'whatif', 'scroll', 'tabbar']) $(id).inert = on || SHEETS.length > 0; }
+// три экрана знакомства: что это → что можно сделать → откуда данные и выбор; простые SVG без персонажей
+const ONB_ART = [
+  '<svg viewBox="0 0 120 72" width="120" height="72" aria-hidden="true"><rect x="14" y="8" width="92" height="58" rx="12" fill="none" stroke="currentColor" stroke-width="3"/><path d="M14 24h92" stroke="currentColor" stroke-width="3"/><g fill="var(--accent)"><circle cx="34" cy="38" r="5"/><circle cx="60" cy="38" r="5" opacity=".35"/><circle cx="86" cy="38" r="5" opacity=".35"/><circle cx="34" cy="54" r="5" opacity=".35"/><circle cx="60" cy="54" r="5"/></g></svg>',
+  '<svg viewBox="0 0 120 72" width="120" height="72" aria-hidden="true"><path d="M12 56 L36 40 L58 48 L84 22 L108 30" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 64h96" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".5"/><circle cx="84" cy="22" r="6" fill="var(--accent)"/></svg>',
+  '<svg viewBox="0 0 120 72" width="120" height="72" aria-hidden="true"><rect x="38" y="6" width="44" height="62" rx="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M60 22 l14 6 v10 c0 9 -6 14 -14 17 c-8 -3 -14 -8 -14 -17 v-10 z" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linejoin="round"/><path d="M54 37 l5 5 l8 -9" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+];
+function onbScreenHtml(n) {
+  const dots = `<p class="onb-dots" aria-hidden="true">${[1, 2, 3].map((i) => `<i${i === n ? ' class="on"' : ''}></i>`).join('')}</p>`;
+  const head = `<div class="onb-art">${ONB_ART[n - 1]}</div><p class="step">${te('onb.screen', { n })}</p>`;
+  if (n === 1) {
+    return `${head}<h2 id="onbT" tabindex="-1">${te('onb.1.title')}</h2><p id="onbD">${te('onb.1.text')}</p>${dots}
+<div class="acts"><button class="btn pri" type="button" data-act="onb-screen" data-n="2" data-autofocus>${te('onb.next')}</button></div>`;
+  }
+  if (n === 2) {
+    return `${head}<h2 id="onbT" tabindex="-1">${te('onb.can.title')}</h2><ul id="onbD" class="onb-list"><li>${te('onb.can.1')}</li><li>${te('onb.can.2')}</li><li>${te('onb.can.3')}</li></ul>${dots}
+<div class="acts"><button class="btn pri" type="button" data-act="onb-screen" data-n="3" data-autofocus>${te('onb.next')}</button></div>`;
+  }
+  return `${head}<h2 id="onbT" tabindex="-1">${te('onb.data.title')}</h2><p id="onbD">${te('onb.data.text')}</p><p class="data">${ICON.shield}<span>${te('onb.1.data')}</span></p>${dots}
+<div class="acts"><button class="btn pri" type="button" data-act="onb-demo" data-autofocus>${te('onb.1.demo')}</button><button class="btn sec" type="button" data-act="onb-statements">${te('onb.1.statements')}</button></div>`;
+}
+function onbScreen(n) {
+  ONB.screen = n;
+  const el = $('onb');
+  el.hidden = false;
+  el.innerHTML = `<div class="shade"></div><div class="welcome glass" role="dialog" aria-modal="true" aria-labelledby="onbT" aria-describedby="onbD">${onbScreenHtml(n)}
+<div style="text-align:center;margin-top:4px"><button class="lnk" type="button" data-act="onb-skip">${te('onb.skip')}</button></div></div>`;
+  onbInert(true);
+  el.querySelector('[data-autofocus]').focus({ preventScroll: true });
+}
 function onbStart() {
   closeSheets();
   ONB.active = true;
   ONB.step = 1;
   ONB.done = null;
-  const el = $('onb');
-  el.hidden = false;
-  el.innerHTML = `<div class="shade"></div><div class="welcome glass" role="dialog" aria-modal="true" aria-labelledby="onbT" aria-describedby="onbD">
-<h2 id="onbT" tabindex="-1">${te('onb.1.title')}</h2><p id="onbD">${te('onb.1.text')}</p><p class="data">${ICON.shield}<span>${te('onb.1.data')}</span></p>
-<div class="acts"><button class="btn pri" type="button" data-act="onb-demo" data-autofocus>${te('onb.1.demo')}</button><button class="btn sec" type="button" data-act="onb-statements">${te('onb.1.statements')}</button></div>
-<div style="text-align:center;margin-top:4px"><button class="lnk" type="button" data-act="onb-skip">${te('onb.skip')}</button></div></div>`;
-  onbInert(true);
-  el.querySelector('[data-autofocus]').focus({ preventScroll: true });
+  onbScreen(1);
   track('onboarding_shown', { step: 1 });
 }
 function onbHide() {
@@ -4188,7 +4396,7 @@ function showTip(step) {
     : `<span></span><button class="btn pri" type="button" data-act="onb-done" data-autofocus>${te('onb.done')}</button>`;
   el.innerHTML = `<div class="hole" style="top:${top}px;left:${left}px;width:${right - left}px;height:${bottom - top}px"></div>
 <div class="tip glass" role="dialog" aria-modal="true" aria-label="${esc(t('aria.onb', { step }))}" aria-describedby="onbD"><span class="arrow" aria-hidden="true"></span>
-<p class="step">${te('onb.step', { step })}</p><h2 id="onbT">${title}</h2><p id="onbD">${text}</p><div class="foot">${foot}</div></div>`;
+<h2 id="onbT">${title}</h2><p id="onbD">${text}</p><div class="foot">${foot}</div></div>`;
   const tip = el.querySelector('.tip');
   const h = tip.offsetHeight;
   const below = box.height - bottom - 14 >= h;
@@ -4225,16 +4433,16 @@ function onbAfterImport() {
 }
 
 // ---------------------------------------------------------------------
-// Левая панель на ПК (4.11): режим, ответ API, «Что банк узнаёт», «Что попробовать», счётчик сеанса
+// Левая панель на ПК (4.11): режим, ответ API, «Что видит банк и зачем», «Ещё что попробовать», счётчик сеанса
 // ---------------------------------------------------------------------
 function buildPanel() {
   $('panelIn').innerHTML = `<h1>${te('panel.title')}</h1><p>${te('panel.p1')}</p><p id="pP2"></p><div id="pTour"></div>
 <section class="pblock glass"><h2>${te('panel.mode.label')}</h2><div id="pMode"></div>
 <div class="prow" id="pApiRow"><button class="btn sec" type="button" id="apiBtn" data-act="api-toggle" aria-expanded="false" aria-controls="apiPanel">${te('panel.api_btn')}</button></div><div id="pWhatif"></div></section>
 <section class="pblock glass score" id="pScore"></section>
-<h2 id="pTryT">${te('panel.try.title')}</h2><ul class="try" id="pTry"></ul>
+<div id="pTry"></div>
 <section class="pblock glass counter" id="pCounter"><h2>${te('panel.counter.title')}</h2><div id="pCounterIn"></div>
-<details id="pJournal"><summary>${te('panel.counter.journal')}</summary><ol id="pJournalList"></ol></details><p class="note">${te('panel.counter.note')}</p></section>
+<details id="pJournal"><summary>${te('panel.counter.journal')}</summary><div id="pTechIn"></div><ol id="pJournalList"></ol></details><p class="note">${te('panel.counter.note')}</p></section>
 <section class="pblock glass"><h2>${te('panel.theme.label')}</h2><div id="pTheme"></div></section>
 <p class="note">${te('panel.note')}</p><div class="prow"><button class="lnk" type="button" data-act="licenses" data-fk="p-licenses">${te('about.licenses')}</button></div>`;
   $('apiPanel').innerHTML = `<h2 id="apiPanelT">${te('api.title')}</h2><p>${esc(apiSub())}</p><pre class="json" tabindex="0">${esc(apiText())}</pre><div class="prow"><button class="btn sec" type="button" data-act="api-toggle">${te('api.hide')}</button></div>`;
@@ -4252,9 +4460,7 @@ function renderPanel() {
   $('pWhatif').innerHTML = demo ? whatifSwitch('panel') : '';
   if (!demo && UI.apiOpen) toggleApi(false);
   $('pScore').innerHTML = scoreHtml('panel');
-  const tries = tryItems();
-  $('pTryT').hidden = !tries.length;
-  $('pTry').innerHTML = tries.map((x) => `<li class="glass">${esc(x)}</li>`).join('');
+  $('pTry').innerHTML = tryMoreHtml('panel');
   $('pTheme').innerHTML = themeSeg('panel');
   updateCounters();
   if (fk) { const el = $('panel').querySelector(`[data-fk="${CSS.escape(fk)}"]`); if (el) el.focus({ preventScroll: true }); }
@@ -4291,7 +4497,18 @@ function counterLines() {
     scnAudit: auditScenarioEvents(ev).length,
   };
 }
+/** «Показатели демо»: пять продуктовых метрик, у каждой — строка «зачем банку»; технические счётчики — в «Журнал событий». */
 function counterHtml() {
+  const c = counterLines();
+  const m = (line, why, bad) => `<div class="metric"><p class="${bad ? 'careful bad' : ''}">${line}</p><p class="note">${why}</p></div>`;
+  const reached = EV.some((e) => e.name === 'forecast_update');
+  return m(te('panel.counter.m.forecast', { state: t(reached ? 'panel.counter.yes' : 'panel.counter.no') }), te('panel.counter.m.forecast_why'))
+    + m(te('panel.counter.m.import', { requested: c.requested, received: c.received, added: c.added }), te('panel.counter.m.import_why'))
+    + m(te('panel.counter.m.cats', { auto_pct: autoPct(S) }), te('panel.counter.m.cats_why'))
+    + m(te('panel.counter.m.offers', { shown: c.shown, accepted: c.accepted }), te('panel.counter.m.offers_why'))
+    + m(te('panel.counter.careful', { n: c.careful }), te('panel.counter.m.careful_why'), c.careful > 0);
+}
+function techHtml() {
   const c = counterLines();
   const st = (v) => t(v ? 'panel.counter.state_on' : 'panel.counter.state_off');
   let html = `<p>${te('panel.counter.total', { n: c.total })}</p><p>${te('panel.counter.offers', { shown: c.shown, opened: c.opened, accepted: c.accepted })}</p>
@@ -4323,9 +4540,13 @@ function updateCounters() {
     cnt.innerHTML = counterHtml();
     $('pCounter').setAttribute('aria-label', t('aria.counter', { n: EV.length }));
     $('pJournalList').innerHTML = journalHtml();
+    const tch = $('pTechIn');
+    if (tch) tch.innerHTML = techHtml();
   }
   const ab = $('aboutCounterIn');
   if (ab) ab.innerHTML = counterHtml();
+  const abt = $('aboutTechIn');
+  if (abt) abt.innerHTML = techHtml();
   if (DEBUG) {
     const bad = auditCareful(EV, CAREFUL);
     if (bad.length && !updateCounters.warned) { updateCounters.warned = true; console.log('[fc] auditCareful', bad); }
@@ -4406,13 +4627,17 @@ function goMonth(mk, from) {
 }
 function setView(v) {
   if (UI.loading || v === UI.view) return;
+  // прокрутка каждой вкладки запоминается: «Назад» возвращает на то же место
+  UI.scrollOf = { ...(UI.scrollOf || {}), [UI.view]: $('scroll').scrollTop };
+  const back = v === 'month';
   UI.view = v;
-  if (v === 'month' || v === 'spend') UI.sel = null;
+  if (v === 'spend') UI.sel = null;
   newScreen();
   track('view_open', { view: v });
   render();
-  $('scroll').scrollTop = 0;
+  $('scroll').scrollTop = back ? (UI.scrollOf.month || 0) : 0;
   renderTabs(true);
+  navSync();
 }
 const findOffer = (id) => O.byId[id] || S.products.find((p) => p.id === id) || null;
 function acceptToast(o, months) {
@@ -4641,6 +4866,7 @@ document.addEventListener('click', (e) => {
     case 'legend': legendSheet(b); break;
     case 'how': howSheet(b); break;
     case 'settings': settingsSheet(b); break;
+    case 'wallet-del': walletDel(b.dataset.id); break;
     case 'add-open': if (!UI.loading) addSheet(b.dataset.day, b.dataset.from || 'day', b); break;
     case 'manual-delete': {
       setS({ ...S, manual: S.manual.filter((x) => x.id !== id) });
@@ -4653,6 +4879,13 @@ document.addEventListener('click', (e) => {
     }
     case 'about': if (!sheetOpen('about')) { track('view_open', { view: 'about' }); aboutSheet(b); } break;
     case 'tour': tourGo(b.dataset.v, b); break;
+    case 'try-toggle': {
+      UI.tryOpen = !UI.tryOpen;
+      renderPanel();
+      const top = sheetTop();
+      if (top && top.kind === 'about') refreshSheet();
+      break;
+    }
     case 'api-sheet': apiSheet(b); break;
     case 'licenses': if (!sheetOpen('licenses')) licensesSheet(b); break;
     case 'api-toggle': toggleApi(); break;
@@ -4668,7 +4901,8 @@ document.addEventListener('click', (e) => {
       toast(t('toast.theme', { theme_name: t(`settings.theme.${v}`).toLowerCase() }));
       break;
     }
-    case 'cat': categorySheet(b.dataset.cat, b.dataset.from || 'month', b); break;
+    case 'cat': UI.limitEdit = null; categorySheet(b.dataset.cat, b.dataset.from || 'month', b); break;
+    case 'limit-edit': case 'limit-period': case 'limit-save': case 'limit-remove': limitAction(b.dataset.act, b); break;
     case 'op': opSheet(id, b.dataset.kind === 'review' ? REVIEW_OPS : CAL_OPS, b); break;
     case 'op-edit': case 'op-cancel': {
       const top = sheetTop();
@@ -4788,6 +5022,7 @@ document.addEventListener('click', (e) => {
     case 'onb-demo': onbChoose('demo'); break;
     case 'onb-statements': onbChoose('statements'); break;
     case 'onb-skip': onbSkip(); break;
+    case 'onb-screen': onbScreen(Math.min(3, Math.max(1, +b.dataset.n || 1))); break;
     case 'onb-next': showTip(3); break;
     case 'onb-done': onbFinish('done', 3); break;
     // сценарии «что будет, если…»: день выплаты, «Планирую покупку», лист условий, «Мои данные» и переключатель демо
@@ -4830,6 +5065,7 @@ document.addEventListener('submit', (e) => {
   const id = e.target.id;
   if (id === 'addForm') { e.preventDefault(); saveAdd(); }
   else if (id === 'setForm') { e.preventDefault(); saveSettingsForm(); }
+  else if (id === 'walletForm') { e.preventDefault(); walletAdd(); }
   else if (id === 'balForm') { e.preventDefault(); saveBalance(); }
   else if (id === 'pwForm') { e.preventDefault(); submitPassword(); }
   else if (id === 'buyForm') { e.preventDefault(); buyCalc(); }
@@ -4837,7 +5073,7 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   const id = e.target.id;
   if (id === 'fAmt' || id === 'fDay') updateAddForm();
-  else if (id === 'bAmt' || id === 'bDate') buyInput();
+  else if (id === 'bWhat' || id === 'bAmt' || id === 'bDate') buyInput();
   else if (id === 'scnRange') scnSlide(+e.target.value, 'range');
   else if (id === 'scnAmt') { const v = parseNum(e.target.value); if (v > 0) scnSlide(v, 'field'); }
 });
@@ -5003,6 +5239,7 @@ const FC_API = Object.freeze({
   buildPanel();
   installDrop();
   installNative();
+  NAV = createNav({ history: window.history, target: window, getDepth: navDepth, onBack: () => handleBack() });
   setupPwa();
   track('app_start', { platform: PLATFORM, mode: modeCode(), first: !SETTINGS.onboarded });
   if (!SETTINGS.onboarded) onbStart();

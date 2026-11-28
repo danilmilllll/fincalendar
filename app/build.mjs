@@ -81,7 +81,7 @@ export function parseCopy(md) {
     } else if (h0 === 'Короткое') {
       out.weekdays.push({ short: clean(cells[0]), name: clean(cells[1]), acc: clean(cells[2]), datPl: clean(cells[3]) });
     } else if (h0 === '`{month}`') {
-      out.months.push({ name: clean(cells[0]), gen: clean(cells[1]), prep: clean(cells[2]) });
+      out.months.push({ name: clean(cells[0]), gen: clean(cells[1]), prep: clean(cells[2]), dat: clean(cells[3] || '') });
     }
   }
   return { copy: out, dup };
@@ -395,6 +395,7 @@ export function build({ root = ROOT } = {}) {
   const missing = [...used].filter((k) => !(k in copy.t));
   if (missing.length) fail(`в app/copy.md нет ключей: ${missing.join(', ')}`);
   if (copy.months.length !== 12 || copy.weekdays.length !== 7) fail('словари месяцев и дней недели в app/copy.md не разобраны');
+  if (copy.months.some((m) => !m.name || !m.gen || !m.prep || !m.dat)) fail('в словаре месяцев app/copy.md (17.3) пустая форма месяца');
   for (const k of ['short', 'payout', 'payment', 'busy', 'quiet', 'off', 'normal']) if (!copy.chars[k]) fail(`нет подписи характера дня «${k}»`);
   if (dup.length) warn(`ключи с разными текстами в app/copy.md: ${dup.join(', ')}`);
   if (/<\/style/i.test(css)) fail('в стилях есть «</style»');
