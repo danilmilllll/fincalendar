@@ -199,3 +199,24 @@ test('согласие версии 1 до начала журнала: пров
   const revoked = [{ name: 'consent_changed', consent: 'offers', value: false }, ...ev];
   assert.deepEqual(M.auditCareful(revoked, { requireConsent: true, initialConsent: true }).map((p) => p[1]), ['предложение банка без согласия']);
 });
+
+test('кредит с процентами и переплатой в текстах интерфейса — «кредит», не «рассрочка»; в интерфейсе нет «Выписки других банков сюда не входят»', () => {
+  // строки дословных разделов документа о защите данных (9.5, 9.6), которые меняются только вместе с ним
+  const verbatim = new Set([]);
+  const left = Object.entries(COPY).filter(([key, text]) => /рассрочк/i.test(text) && !verbatim.has(key)).map(([key]) => key);
+  assert.deepEqual(left, []);
+  for (const key of ['month.big.inst.btn', 'offer.inst.accept']) assert.match(norm(COPY[key]), /^Оформить кредит на \{amount\} ₽$/, key);
+  assert.equal(norm(COPY['scn.credit.compare_inst']), 'Сравнить с кредитом');
+  assert.equal(norm(COPY['scn.terms.title.inst']), 'Условия кредита на покупку');
+  assert.doesNotMatch(appSrc, /рассрочку на \$\{/, 'строка принятых вариантов');
+  assert.equal(COPY['score.statements_note'], undefined);
+  assert.ok(!Object.values(COPY).some((x) => /сюда не входят/.test(x)));
+});
+
+test('Версия согласия «Учитывать выписки и мои планы» в коде совпадает с версией текста 9.6', () => {
+  const dp = readText('../../docs/analytics/data-protection.md');
+  const head = dp.split('\n').find((l) => l.startsWith('### 9.6.')) || '';
+  const m = head.match(/версия (\d+)/);
+  assert.ok(m, head);
+  assert.match(appSrc, new RegExp(`const STATEMENT_OFFERS_VERSION = ${m[1]};`));
+});

@@ -12,10 +12,12 @@
 1. app/index.html открывается с диска как в первый раз, вид ПК 1440 × 900: левая панель и рамка телефона,
    демо-клиент, демо-дата 11 октября 2026. Шаги и селекторы — как в сценариях проверки интерфейса
    qa/tools/app_flows.py: знакомство и подсказки; вывод «хватит ли до выплаты», календарь и перенос аванса;
-   «Мои деньги» (запись наличных); лимит на «Развлечения» и «Назад» телефона; «Запросить выписку» → встроенный
-   пример → отчёт «Что мы удалили»; «Мои данные» и «Удалить всё» → снова первый запуск.
-2. Подписи, заставки, рамка «смотрите сюда» и кружок касания — элементы, которые скрипт вставляет на страницу только
-   на время записи (слой поверх страницы, pointer-events: none). Файлы приложения не меняются.
+   «Мои деньги» (запись наличных); «Траты»: лимит на «Развлечения» и метка «Хочется»; «Планирую покупку» —
+   коляска из панели «Что посмотреть за 3 минуты» (клиент с запасом); «Запросить выписку» → встроенный пример →
+   отчёт «Что мы удалили»; «Назад» телефона закрывает отчёт, выписка не добавляется.
+2. Подписи, заставки, рамка «смотрите сюда», кружок касания и значок «Назад» (нажатие системной кнопки телефона) —
+   элементы, которые скрипт вставляет на страницу только на время записи (слой поверх страницы, pointer-events: none).
+   Файлы приложения не меняются.
 3. Кадры снимает сам Chrome (CDP Page.startScreencast), кодирует его встроенный видеокодер (WebCodecs, VP8, с
    заданным битрейтом); упаковку в WebM (кластеры, перемотка, метаданные цвета) делает этот скрипт.
 4. Проверки записи: ни одной ошибки и предупреждения консоли, ни одного нарушения CSP; запросы страницы
@@ -46,7 +48,8 @@ DUR_MIN, DUR_MAX = 60.0, 120.0
 CPS = 16                    # скорость чтения подписи, знаков в секунду (допущение: спокойный темп субтитров)
 CAP_MIN = 4.5               # подпись видна не меньше 4,5 с
 LOCAL = ("file:", "data:", "blob:")
-NB = "\u00a0"               # неразрывный пробел: перед тире и в «1 из 6»
+NB = "\u00a0"               # неразрывный пробел: перед тире, ₽ и в «1 из 7»
+STEPS = 7                   # шагов в видео (значок «1 из 7» в подписи)
 
 ONBOARDED = "if (!localStorage.getItem('fc.settings')) localStorage.setItem('fc.settings', JSON.stringify({ mode: 'demo', onboarded: true }));"
 JS_CSP = """document.addEventListener('securitypolicyviolation', (e) => {
@@ -103,15 +106,22 @@ JS_LAYER = r"""(capW) => {
 #rec-cur.on{opacity:1}
 .rec-rip{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid #7FE3FF;
   box-shadow:0 0 0 1px rgba(6,20,69,.4);animation:rec-rip .6s ease-out forwards}
-@keyframes rec-rip{from{transform:scale(.6);opacity:1}to{transform:scale(2.8);opacity:0}}`;
+@keyframes rec-rip{from{transform:scale(.6);opacity:1}to{transform:scale(2.8);opacity:0}}
+#rec-back{position:absolute;left:0;top:0;display:flex;align-items:center;gap:12px;padding:12px 24px 12px 18px;border-radius:999px;
+  background:linear-gradient(150deg,rgba(8,27,102,.96),rgba(3,11,46,.96));border:2px solid #7FE3FF;
+  box-shadow:0 0 0 4px rgba(127,227,255,.22),0 10px 28px rgba(2,8,40,.55);font-size:22px;line-height:1;font-weight:800;color:#F4F7FF;
+  opacity:0;transform:scale(.92);transition:opacity .2s ease,transform .2s ease}
+#rec-back.on{opacity:1;transform:none}
+#rec-back i{flex:none;width:0;height:0;border-style:solid;border-width:10px 16px 10px 0;border-color:transparent #7FE3FF transparent transparent}`;
   document.head.appendChild(st);
   const layer = document.createElement('div');
   layer.id = 'rec-layer';
   layer.setAttribute('aria-hidden', 'true');
-  layer.innerHTML = '<div id="rec-mark"></div><div id="rec-card"><div class="in"></div></div><div id="rec-cap"><div class="h"><span class="n"></span><span class="tt"></span></div><p class="t"></p></div><div id="rec-cur"></div>';
+  layer.innerHTML = '<div id="rec-mark"></div><div id="rec-card"><div class="in"></div></div><div id="rec-cap"><div class="h"><span class="n"></span><span class="tt"></span></div><p class="t"></p></div><div id="rec-cur"></div><div id="rec-back"><i></i><span>Назад</span></div>';
   document.body.appendChild(layer);
   const cap = layer.querySelector('#rec-cap'), card = layer.querySelector('#rec-card'), cur = layer.querySelector('#rec-cur'), mk = layer.querySelector('#rec-mark');
-  let x = 0, y = 0, follow = false, swap = 0, liftT = 0;
+  let x = 0, y = 0, follow = false, swap = 0, liftT = 0, backT = 0;
+  const bk = layer.querySelector('#rec-back');
   const place = (ms) => { cur.style.transition = `opacity .3s ease, transform ${ms}ms cubic-bezier(.45,0,.2,1)`; cur.style.transform = `translate(${x}px, ${y}px)`; };
   document.addEventListener('mousemove', (e) => { if (follow) { x = e.clientX; y = e.clientY; place(0); } }, true);
   // слова с дефисом («25-го», «e-mail») не переносятся по дефису: такие слова — в span с nowrap, текст — только через textContent
@@ -143,6 +153,8 @@ JS_LAYER = r"""(capW) => {
     follow(on) { follow = !!on; },
     tap(cx, cy) { const r = document.createElement('div'); r.className = 'rec-rip'; r.style.left = cx + 'px'; r.style.top = cy + 'px'; layer.appendChild(r); setTimeout(() => r.remove(), 700); },
     pos() { return [x, y]; },
+    // нажатие системной кнопки «Назад» телефона: значок рядом с телефоном, гаснет сам
+    back(bx, by) { bk.style.left = bx + 'px'; bk.style.top = by + 'px'; bk.classList.add('on'); clearTimeout(backT); backT = setTimeout(() => bk.classList.remove('on'), 1300); },
   };
   return true;
 }"""
@@ -277,7 +289,7 @@ class Demo:
         wait = self.cap_until - time.time()
         if wait > 0:
             self.pg.wait_for_timeout(int(wait * 1000))
-        badge = f"{n}{NB}из{NB}6"
+        badge = f"{n}{NB}из{NB}{STEPS}"
         self.pg.evaluate("([n, a, b]) => window.__rec.say(n, a, b)", [badge, title, text])
         now = time.time()
         self.cap_until = now + max(CAP_MIN, 1.0 + len(text) / CPS)
@@ -387,6 +399,22 @@ class Demo:
         self.pg.evaluate("() => window.__rec.lift(550)")
         self.wait(after)
 
+    def back(self, after=900):
+        """Системная «Назад» телефона: значок «Назад» рядом с телефоном и шаг назад по истории (как кнопка Android)."""
+        self.pg.evaluate("() => window.__rec.unmark()")
+        bx, by = self.pg.evaluate("() => { const r = document.getElementById('device').getBoundingClientRect(); return [r.right + 28, r.bottom - 150]; }")
+        self.pg.evaluate("([x, y]) => window.__rec.back(x, y)", [bx, by])
+        self.wait(260)
+        self.pg.go_back()
+        self.wait(after)
+
+    def close_sheets(self, n=3, after=500):
+        """Закрыть открытые листы системной «Назад» — по одному."""
+        for _ in range(n):
+            if self.pg.locator("#wrap.open").count() == 0:
+                break
+            self.back(after)
+
     def drag_range(self, sel, value):
         """Перетащить ползунок input[type=range] к значению value — мышью, чтобы движение было видно."""
         self.pg.evaluate("() => window.__rec.unmark()")
@@ -416,43 +444,49 @@ TITLE_CARD = (
 END_CARD = (
     f'<p class="k">MVP v3 · ноябрь 2026</p><h1>Финкалендарь</h1>'
     f'<p class="l">Один код{NB}— браузер, ПК и Android-приложение. Выписка разбирается на устройстве, без сети.</p>'
+    f'<p class="l2">Всё, что приложение хранит на устройстве, удаляется в один шаг: «Мои данные» → «Удалить всё».</p>'
     f'<p class="l2">Попробовать самим: app/index.html из репозитория{NB}— двойным щелчком, без установки.</p>'
     f'<p class="f">Демо-данные, суммы условные, демо-дата 11 октября 2026</p>'
 )
 
 
 def poster_card(duration):
-    return TITLE_CARD.replace('<p class="f">', f'<p class="play"><i></i>Шесть шагов за {fmt_dur(duration)}</p><p class="f">')
+    return TITLE_CARD.replace('<p class="f">', f'<p class="play"><i></i>Семь шагов за {fmt_dur(duration)}</p><p class="f">')
+
+
+JS_MARK_FREE = """() => { const b = document.querySelector('#sheet [data-act="buy-add"][data-v="move"]');
+  const v = b && (b.closest('.vrow') || b.parentElement); if (!v) return false; v.setAttribute('data-rec-free', '1'); return true; }"""
 
 
 def scenario(d):
-    """Шаги видео. Селекторы — как в qa/tools/app_flows.py (flow_onboarding, flow_main, flow_nav_limits, flow_import, flow_cats)."""
+    """Шаги видео. Селекторы — как в qa/tools/app_flows.py (flow_onboarding, flow_main, flow_wallet, flow_nav_limits,
+    flow_cats, flow_desktop, flow_import)."""
     pg = d.pg
-    d.card(TITLE_CARD, 4.0, "Заставка", shown=True)
+    d.card(TITLE_CARD, 3.6, "Заставка", shown=True)
     dev = pg.evaluate("() => { const r = document.getElementById('device').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * 0.62]; }")
     pg.evaluate("([x, y]) => window.__rec.cursor(false, x, y)", dev)
 
-    # 1. Первый запуск: три экрана знакомства и подсказки на главном
+    # 1. Первый запуск на телефоне: три экрана знакомства и подсказки на главном
     d.say(1, "Первый запуск: знакомство за три экрана",
           f"Что такое Финкалендарь, что в нём можно сделать и откуда данные{NB}— три коротких экрана.",
           "1. Первый запуск: знакомство")
-    d.look("#onb .welcome", 1600)
-    d.tap('#onb [data-act="onb-screen"]', 1300)
+    d.look("#onb .welcome", 1500)
+    d.tap('#onb [data-act="onb-screen"]', 1200)
     d.tap('#onb [data-act="onb-screen"]', 900)
     pg.wait_for_function(JS_READY, timeout=15000)
     d.say(1, "Первый запуск: знакомство за три экрана",
           "Одна главная кнопка: посмотреть на примере клиента. Затем подсказки на главном экране.")
-    d.tap('#onb [data-act="onb-demo"]', 2600)
-    d.tap('#onb [data-act="onb-next"]', 2400)
-    d.tap('#onb [data-act="onb-done"]', 700)
+    d.tap('#onb [data-act="onb-demo"]', 2500)
+    d.tap('#onb [data-act="onb-next"]', 2300)
+    d.tap('#onb [data-act="onb-done"]', 600)
 
     # 2. Прогноз до выплаты: вывод одной строкой, календарь, перенос аванса
     d.say(2, "Хватит ли до выплаты",
           f"Сколько на карте и хватит ли до зарплаты{NB}— одной строкой. Сразу под ней{NB}— календарь месяца.",
           "2. Прогноз до выплаты")
-    d.look('#b-hero [data-act="verdict"]', 1700)
-    d.look("#b-cal .grid", 1300)
-    d.tap('.day[data-date="2026-10-23"]', 1000)
+    d.look('#b-hero [data-act="verdict"]', 1600)
+    d.look("#b-cal .grid", 1200)
+    d.tap('.day[data-date="2026-10-23"]', 900)
     d.say(2, "Хватит ли до выплаты",
           f"Аванс 25-го выпал на воскресенье{NB}— по производственному календарю выплата сдвинута на 23-е.")
     d.look("#dayStrip", 0)
@@ -465,78 +499,74 @@ def scenario(d):
     d.tap('#sheet [data-act="settings"]', 1000)
     d.reveal("#walletForm", "center")
     d.tap("#wName", 200)
-    pg.locator("#wName").press_sequentially("Наличные дома", delay=55)
+    pg.locator("#wName").press_sequentially("Наличные дома", delay=50)
     d.tap("#wAmt", 200)
-    pg.locator("#wAmt").press_sequentially("5000", delay=90)
+    pg.locator("#wAmt").press_sequentially("5000", delay=85)
     d.tap('#walletForm button[type="submit"]', 900)
     d.reveal("#sheet .wallet-total", "start", 8)
-    d.look("#sheet .wallet-total", 1400)
+    d.look("#sheet .wallet-total", 1200)
 
-    # 4. Лимит на «Развлечения» и «Назад»
-    d.say(4, "Лимит на «Развлечения»",
+    # 4. «Траты»: лимит на «Развлечения» и метка «Нужно / Хочется»
+    d.say(4, "«Траты»: лимит на «Развлечения»",
           "Траты разложены по категориям сами, по коду магазина. На любую категорию можно поставить лимит.",
-          "4. Лимит на «Развлечения» и «Назад»")
-    for _ in range(3):
-        if pg.locator("#wrap.open").count() == 0:
-            break
-        pg.go_back()
-        d.wait(450)
-    d.tap('#seg [data-v="spend"]', 1100)
+          "4. «Траты»: лимит на «Развлечения», «Нужно / Хочется»")
+    d.close_sheets()
+    d.tap('#seg [data-v="spend"]', 1000)
     d.tap('#scroll [data-act="cat"][data-cat="entertainment"]', 900)
     d.tap('#sheet [data-act="limit-edit"]', 600)
-    pg.locator("#limAmt").press_sequentially("3000", delay=90)
+    pg.locator("#limAmt").press_sequentially("3000", delay=85)
     d.tap('#sheet [data-act="limit-period"][data-p="month"]', 400)
-    d.tap('#sheet [data-act="limit-save"]', 900)
-    d.say(4, "Лимит на «Развлечения»",
-          f"Видно, сколько осталось и хватит ли до конца месяца. «Назад» телефона{NB}— на шаг назад, как везде.")
-    d.look("#sheet .cat-limit", 2400)
-    # «Назад» телефона: сначала закрывается лист, потом — вкладка «Траты» и снова календарь
-    pg.evaluate("() => window.__rec.unmark()")
-    pg.go_back()
-    d.wait(1600)
-    pg.go_back()
-    d.wait(1400)
-    d.settle()
+    d.tap('#sheet [data-act="limit-save"]', 800)
+    d.say(4, "«Траты»: лимит на «Развлечения»",
+          "Видно, сколько осталось и когда лимит закончится при таком темпе трат.")
+    d.look("#sheet .cat-limit", 1800)
+    d.say(4, "«Траты»: «Нужно» или «Хочется»",
+          f"Любую трату можно отметить «Нужно» или «Хочется»{NB}— на «Тратах» появятся суммы по меткам.")
+    d.tap('#sheet .rows [data-act="op"]', 900)
+    d.tap('#sheet [data-act="op-tag"][data-tag="want"]', 900)
+    d.close_sheets(after=650)
+    d.reveal("#scroll #b-tags", "center")
+    d.look("#scroll #b-tags", 1700)   # суммы по меткам — дольше: действия под подписью дольше её чтения
 
-    # 5. Импорт выписки другого банка: встроенный пример и «Что мы удалили»
-    d.say(5, "Выписка другого банка: что мы удалили",
-          f"«Запросить выписку» ведёт в приложение банка клиента за PDF-выпиской. Здесь{NB}— встроенный пример.",
-          "5. Выписка другого банка: «Что мы удалили»")
+    # 5. «Планирую покупку»: коляска — пример из панели «Что посмотреть за 3 минуты» (клиент с запасом)
+    d.say(5, "«Планирую покупку»: коляска",
+          f"Клиент с запасом хочет коляску за 50{NB}000{NB}₽ к 10 декабря. Ответ{NB}— одной строкой.",
+          "5. «Планирую покупку»: коляска")
+    d.tap('#pTour [data-v="buy"]', 1100)
+    pg.wait_for_selector("#bAns", timeout=8000)
+    d.look("#bAns", 1400)
+    d.say(5, "«Планирую покупку»: коляска",
+          f"Сначала{NB}— бесплатное: перенести покупку на 17 декабря. Предложения банка{NB}— только если клиент их включил.")
+    if pg.evaluate(JS_MARK_FREE):
+        d.look('#sheet [data-rec-free="1"]', 2200)
+    else:
+        d.look('#sheet [data-act="buy-add"][data-v="move"]', 2200)
+    d.tap('#sheet [data-act="buy-add"][data-v="move"]', 1500)
+
+    # 6. Импорт выписки другого банка: встроенный пример и «Что мы удалили»
+    d.say(6, "Выписка другого банка: что мы удалили",
+          f"На телефоне «Запросить выписку» открывает приложение банка, на ПК{NB}— «Загрузить выписку». Здесь{NB}— встроенный пример.",
+          "6. Выписка другого банка: «Что мы удалили»")
     d.reveal("#b-hero", "start")
     d.tap('#b-hero [data-act="import-open"][data-entry="home"]', 1000)
     d.point('#sheet [data-act="imp-sample"]', 400)
     d.tap('#sheet [data-act="imp-sample"]', 200)
     pg.wait_for_function("() => window.__fc.importStep === 'report'", timeout=20000)
     d.wait(500)
-    d.say(5, "Выписка другого банка: что мы удалили",
+    d.say(6, "Выписка другого банка: что мы удалили",
           "До сохранения убраны ФИО, паспорт, дата рождения, адрес, ИНН, СНИЛС, телефоны, e-mail, полные номера карт и счетов.")
     d.look("#sheet .shield", 0, where="start", gap=10)
-    d.say(5, "Выписка другого банка: что мы удалили",
-          "Найденные регулярные доходы и платежи клиент добавляет в календарь сам. PDF не сохраняется.")
-    d.look('#sheet [data-act="imp-rec"]', 0, where="start", gap=70)
 
-    # 6. «Мои данные»: удаление в один шаг
-    d.say(6, "Мои данные: удаление в один шаг",
-          f"«Удалить всё»{NB}— один шаг: выписки, «Мои деньги», лимиты, правки, согласия и настройки.",
-          "6. Мои данные: удаление в один шаг")
-    d.tap('#sheet [data-act="imp-discard"]', 900)
-    for _ in range(3):
-        if pg.locator("#wrap.open").count() == 0:
-            break
-        pg.keyboard.press("Escape")
-        d.wait(400)
-    d.tap('#pTour [data-v="data"]', 1300)
-    d.reveal("#sheet .sh-head", "start")
-    d.look("#sheet .md-sec", 1300)
-    d.tap('#sheet [data-act="md-del"][data-what="all"]', 1200)
-    d.tap('#sheet [data-act="md-confirm"]', 900)
-    pg.wait_for_selector("#onb .welcome", timeout=8000)
-    d.say(6, "Мои данные: удаление в один шаг",
-          f"На устройстве ничего не осталось{NB}— приложение открывается как в первый раз.")
-    d.look("#onb .welcome", 0)
+    # 7. «Назад» телефона: отчёт закрывается, выписка не добавляется, календарь — там же
+    d.say(7, f"«Назад»{NB}— на шаг назад, как везде",
+          f"«Назад» телефона закрывает отчёт: выписка не добавлена, файл не сохранён. Календарь{NB}— там же, где был.",
+          "7. «Назад»")
+    d.wait(1000)
+    d.back(1400)
+    d.look("#b-cal .grid", 0)
     d.settle()
     pg.evaluate("() => window.__rec.cursor(false)")
-    d.card(END_CARD, 5.0, "Итог", keep=True)
+    d.card(END_CARD, 4.6, "Итог", keep=True)
 
 
 # ---------------------------------------------------------------------------

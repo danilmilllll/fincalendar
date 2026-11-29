@@ -37,7 +37,7 @@ export const RULES = Object.freeze({
   sameShare: 0.01,          // «столько же», если траты отличаются меньше чем на 1 % (3.17, условно)
   catDeltaMin: 10,          // чип изменения категории — от 10 % (условно)
   // копилка к крупному платежу (docs/ux/scenarios.md, 7; условно): к дате платежа она собирает меньше 10 % суммы —
-  // вариантом не считается (строка без кнопки, рядом с рассрочкой не стоит), меньше половины — не главная кнопка экрана
+  // вариантом не считается (строка без кнопки, рядом с кредитом на платёж не стоит), меньше половины — не главная кнопка экрана
   saveUseful: 0.1,
   saveMain: 0.5,
   billPartStep: 1000,       // часть крупного платежа в срок при оплате частями — шагом 1 000 ₽ (условно)
@@ -601,6 +601,9 @@ export function spendFor(state, date) {
   // «Траты в день» — средний день за 90 дней (база); новое значение масштабирует недельный рисунок в той же пропорции (C-30)
   if (s.daily != null && h.base > 0) v = (v * s.daily) / h.base;
   for (const p of prods) if (p.type === 'cut' && date >= p.from && date <= p.until) v = Math.min(v, p.cap);
+  // лимиты категорий клиента: обычные траты сверх лимита в прогнозе не повторяются (state.limitCut — ₽ в день)
+  const cut = Number(state.limitCut);
+  if (Number.isFinite(cut) && cut > 0) v = Math.max(0, v - cut);
   return v + st;
 }
 
@@ -633,7 +636,10 @@ export function forecast(state) {
   const moved = movedBy(state, ctx.asOf);
   const todayOut = decisionToday(state);
   const now = stMode ? (userBalance != null ? userBalance : accSum) : s.balance - moved + accSum;
-  const opening = now - todayOut;
+  // «Мои деньги»: записи клиента с «Учитывать в прогнозе» прибавляются к началу прогноза клиента (bankOnly их убирает);
+  // «На карте сейчас» (now) остаётся остатком карты и счетов
+  const wallet = walletIn(state);
+  const opening = now + wallet - todayOut;
   let bal = opening, min = null, firstNegative = null;
   const days = [], index = {};
   for (const date of datesBetween(from, to)) {
@@ -651,7 +657,7 @@ export function forecast(state) {
     from, to, asOf: ctx.asOf, opening: Math.round(opening * 100) / 100, days, index, min, firstNegative,
     // v3: карта отдельно от счетов из выписок (блок 1), остаток неизвестен («Указать остаток»), оценка до «сегодня» («≈»)
     card: stMode ? null : s.balance - moved, now: Math.round(now * 100) / 100, accounts, noBalance: stMode && userBalance == null && (noBalance || !accounts.length),
-    estimated: userBalance == null && estimated, basis: basisOf(state),
+    estimated: userBalance == null && estimated, basis: basisOf(state), wallet,
   };
   // «Мои выписки», выписок мало для прогноза (verdictFor → thin): прогноз без выплат уводит в минус, которого может не
   // быть. Тогда thin — как в выводе блока 1: будущих остатков, «не хватит» в сетке и потребностей нет, остаток на
@@ -709,7 +715,7 @@ function nextPayoutAfter(fc, date) {
   return null;
 }
 /**
- * Платёж закрыт рассрочкой, копилкой, в которой к дате платежа набирается вся сумма, или договорённостью об оплате
+ * Платёж закрыт кредитом на платёж, копилкой, в которой к дате платежа набирается вся сумма, или договорённостью об оплате
  * частями (переносе) — после неё отдельной потребности «крупный платёж» нет, решение видно строкой «Вариант принят».
  */
 const billCovered = (prods, b) => prods.some((p) => p.billId === b.id && p.date === b.date &&
@@ -769,7 +775,7 @@ export function annuity(amount, rateApr, months) {
   const r = rateApr / 12;
   return r === 0 ? amount / months : (amount * r) / (1 - Math.pow(1 + r, -months));
 }
-/** Условия рассрочки: платёж до рубля, всего = платёж × срок, переплата; первый платёж — через месяц (C-5). */
+/** Условия кредита на платёж: платёж до рубля, всего = платёж × срок, переплата; первый платёж — через месяц (C-5). */
 export function installmentTerms(amount, rateApr, months, date) {
   const monthly = Math.round(annuity(amount, rateApr, months));
   return { months, monthly, total: monthly * months, overpay: monthly * months - amount, first_date: addMonths(date, 1), last_date: addMonths(date, months) };
@@ -831,8 +837,9 @@ function limitOption(state, need, aux = {}) {
   const cl = state.ctx.preapproved.credit_limit;
   if (!cl || !need.payday) return null;
   if (aux.bank && state.statementOffers !== true) {
-    // без согласия «Учитывать выписки в предложениях банка» лимит тот же, что без выписки (правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; data-protection.md,
-    // §5; DP-12): повод, сумма, срок и стоимость — из предложений по прогнозу только данных банка (aux.bank.limits).
+    // без согласия «Учитывать выписки и мои планы в предложениях банка» лимит тот же, что без выписки: кредит считается
+    // только по данным банка (data-protection.md, §5; DP-12) — повод, сумма, срок и стоимость из предложений по прогнозу
+    // только данных банка (aux.bank.limits).
     // К этой нехватке встаёт лимит той нехватки банка, которая с ней пересекается и ещё не получила свой лимит;
     // нет такой — у этой нехватки лимита нет. Лимит без пары остаётся отдельной группой «по данным банка» (offers)
     const b = (aux.bank.limits || []).find((x) => !aux.bank.used.has(x.group) && x.need.start <= need.end && x.need.end >= need.start);
@@ -864,7 +871,7 @@ function limitOption(state, need, aux = {}) {
   const limit = Math.min(want, cl.amount);
   const cost = limitCost(limit, cl.rate_apr, days);
   const partial = limit < need.deficit;
-  // partialWhy: 'cap' — больше банк не предлагает (preapproved или правило И-4), 'savings' — остаток минуса создают взносы в копилку
+  // partialWhy: 'cap' — больше банк не предлагает (preapproved или расчёт по данным банка, И-4), 'savings' — остаток минуса создают взносы в копилку
   const partialWhy = !partial ? null : limit < want0 ? 'cap' : 'savings';
   const p = base(need, 'limit', 'credit', { payday: need.payday, payout: need.payout, days, limit, amount: limit, cost, cost_rub: cost, rate: cl.rate_apr, deficit: need.deficit, partial, partialWhy, importOn, preliminary: importOn, basis: importOn ? 'bank_statement' : 'bank' });
   const fc2 = forecast(withProduct(state, p));
@@ -950,7 +957,7 @@ function bigOffers(state, fc, need) {
       }
     }
     // saved — взносы и доход к дате платежа: одно и то же число на главном экране и в «Предложениях»; share — доля
-    // платежа. Меньше saveUseful — копилка не успевает: строка без кнопки, бесплатной альтернативой рассрочке она не
+    // платежа. Меньше saveUseful — копилка не успевает: строка без кнопки, бесплатной альтернативой кредиту на платёж она не
     // считается; меньше saveMain — вариант не бывает главной кнопкой экрана (docs/ux/scenarios.md, 7)
     const saved = savings.per * savings.n + savings.interest;
     const share = b.amount > 0 ? Math.min(1, saved / b.amount) : 1;
@@ -958,17 +965,18 @@ function bigOffers(state, fc, need) {
   }
   need.noSave = !savings;
   const split = billMoveOption(state, fc, need);
-  // бесплатная альтернатива рассрочке: копилка, которая успевает собрать заметную часть платежа, или оплата частями
+  // бесплатная альтернатива кредиту на платёж: копилка, которая успевает собрать заметную часть платежа, или оплата частями
   const freeAlt = !!((savings && savings.useful) || split);
   need.freeAlt = freeAlt;
   const inst = ctx.preapproved.installment;
   const rate = ctx.preapproved.credit_limit ? ctx.preapproved.credit_limit.rate_apr : 0;
-  // рассрочка — только на сумму до max_amount и только рядом с бесплатной альтернативой
+  // кредит на платёж — только на сумму до max_amount и только рядом с бесплатной альтернативой
   if (inst && freeAlt && b.amount <= inst.max_amount && rate > 0 && bankOffersAllowed(state)) {
     const options = [...inst.months].sort((x, y) => x - y);
     const months = options.includes(6) ? 6 : options[Math.floor(options.length / 2)];
     const terms = Object.fromEntries(options.map((n) => [n, installmentTerms(b.amount, rate, n, b.date)]));
-    // рассрочка — на платёж из данных банка, её условия от выписки не зависят (правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; data-protection.md, раздел 5): basis — bank
+    // кредит на платёж — на платёж из данных банка, его условия считаются по данным банка и от выписки не зависят
+    // (data-protection.md, раздел 5): basis — bank
     const p = base(need, 'installment', 'credit', { billId: b.id, amount: b.amount, rate, options, months, terms, ...terms[months], cost_rub: terms[months].overpay, short: need.deficit > 0, basis: 'bank' });
     const fc2 = forecast(withProduct(state, p));
     out.push({ ...p, minBefore: balanceOn(fc, b.date), minAfter: balanceOn(fc2, b.date) });
@@ -1003,7 +1011,8 @@ function billMoveOption(state, fc, need) {
 function incomeGroups(state, fc) {
   if (!isApi(state)) return [];
   const { ctx } = state;
-  // предложения партнёров от выписки не зависят (правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; data-protection.md, раздел 5): их условие — по прогнозу только данных банка
+  // предложения партнёров без согласия на учёт выписок от выписки не зависят (data-protection.md, раздел 5): их условие —
+  // по прогнозу только данных банка
   const fcBank = (state.accounts || []).length ? forecast(bankOnly(state)) : fc;
   return ctx.planned.incomes.filter((inc) => inc.date > ctx.asOf && inc.date <= ctx.horizonEnd).map((inc) => {
     const group = `income:${inc.date}`;
@@ -1067,14 +1076,15 @@ export function offers(state, fc = forecast(state)) {
   // «Мои выписки» без остатка: прогноз не построен — и потребностей нет (4.1.1); выписок мало для прогноза — тоже
   const needs = fc.noBalance || fc.thin ? [] : findNeeds(state, fc);
   const groups = [];
-  // прогноз только по данным банка — для правила «выписка только уменьшает лимит» (И-4)
+  // прогноз только по данным банка: без согласия на учёт выписок кредит считается по нему
   let aux = {};
-  if (bankOffersAllowed(state) && (state.accounts || []).length) {
+  if (bankOffersAllowed(state) && hasOwnData(state)) {
     const bs = bankOnly(state);
     const fb = forecast(bs);
     aux = { bank: { fc: fb, series: negativeSeries(fb), state: bs, needs: findNeeds(bs, fb) } };
     if (state.statementOffers !== true && isApi(state)) {
-      // без согласия «Учитывать выписки» кредитные лимиты — ровно те, что без выписки (правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; data-protection.md, раздел 5, DP-12): нехватки банка
+      // без согласия «Учитывать выписки» кредитные лимиты — ровно те, что без выписки: кредит считается только по данным
+      // банка (data-protection.md, раздел 5, DP-12); нехватки банка
       // с живым лимитом, посчитанные так же, как без выписки, — с её бесплатными вариантами и тем же правилом C-17
       const ob = offers(bs, fb);
       aux.bank.used = new Set();
@@ -1134,7 +1144,7 @@ export function acceptOffer(state, offer, opts = {}) {
   if (offer.type === 'savings_cancel') return cancelOffer(state, offer.savingsId);
   const p = freeze(offer, opts);
   let st = state;
-  // рассрочка, копилка и оплата частями на один платёж взаимоисключают друг друга: новая заменяет прежнюю (C-34)
+  // кредит на платёж, копилка и оплата частями на один платёж взаимоисключают друг друга: новая заменяет прежнюю (C-34)
   if (BILL_PLANS.has(p.type)) {
     for (const x of state.products || []) {
       if (x.id !== p.id && x.billId === p.billId && x.date === p.date && BILL_PLANS.has(x.type)) st = cancelOffer(st, x.id);
@@ -1182,7 +1192,7 @@ export function monthSlots(needs, month, state) {
   const pool = month === cur ? all : all.filter((e) => monthKey(e.date) === month);
   const entries = pool.slice(0, 2);
   const moreNeeds = pool.slice(2).filter((e) => e.need).map((e) => e.need);
-  // крупный платёж, на который своих денег хватает (ownLow), кредитного места на главном не занимает: рассрочка и копилка
+  // крупный платёж, на который своих денег хватает (ownLow), кредитного места на главном не занимает: кредит на платёж и копилка
   // к нему — только в «Предложениях», на главном — строка «Своих денег хватит…»
   const cands = entries.filter((e) => e.need && e.need.creditOfferId && !e.need.ownLow && !e.products.some((p) => p.kind === 'credit'));
   let slot = cands.length ? cands[0].id : null;
@@ -1279,7 +1289,7 @@ export function auditCareful(events, opts = {}) {
       if (e.name === 'offer_shown' && (e.kind === 'credit' || e.kind === 'partner') && !consent) problems.push([e.offer_id, 'предложение банка без согласия']);
     }
   }
-  // Правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; data-protection.md, раздел 5 (metrics.md, H10): кредитный показ, посчитанный с выпиской (basis = bank_statement), — только при согласии
+  // Правило data-protection.md, раздел 5 (metrics.md, H10): кредитный показ, посчитанный с выпиской (basis = bank_statement), — только при согласии
   // «Учитывать выписки в предложениях банка»; без него кредит считается по данным банка и пишется с basis = bank
   let stOffers = false;
   for (const e of events) {
@@ -1534,8 +1544,12 @@ export function accountBalanceAt(state, acc, date) {
   return { value: Math.round(v * 100) / 100, estimated: true };
 }
 
-/** Состояние «только данные банка» — для правила «выписка может только уменьшить кредит» (5.2, И-4). */
-export const bankOnly = (state) => ({ ...state, accounts: [], stOps: [], stRec: [] });
+/** Состояние «только данные банка»: без согласия на учёт выписок кредит считается по нему (5.2, И-4). */
+export const bankOnly = (state) => ({ ...state, accounts: [], stOps: [], stRec: [], walletUse: 0, limitCut: 0 });
+/** Сумма записей «Моих денег» с «Учитывать в прогнозе» (state.walletUse): прибавляется к остатку в начале прогноза клиента. */
+export const walletIn = (state) => { const v = Number(state && state.walletUse); return Number.isFinite(v) && v > 0 ? Math.round(v) : 0; };
+/** В прогнозе клиента есть данные вне банка — выписки или «Мои деньги»: кредит без согласия считается только по данным банка. */
+export const hasOwnData = (state) => (state.accounts || []).length > 0 || walletIn(state) > 0 || Number(state.limitCut) > 0;
 
 /** Средний день трат для лимита трат и листа дня (C-30): карта банка — за 90 дней; «Мои выписки» — по выпискам. */
 export function avgDaily(state) {

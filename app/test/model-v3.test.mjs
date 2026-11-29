@@ -652,3 +652,32 @@ test('«Что банк узнаёт» от выписок не зависит: 
   assert.deepEqual(M.scoringSignals(s2), sig0, 'после подтверждения регулярного платежа из выписки');
   assert.deepEqual(M.scoringSignals({ ...s2, statementOffers: true }), sig0, 'с согласием «Учитывать выписки в предложениях банка»');
 });
+
+test('«Мои деньги» с «Учитывать в прогнозе»: прибавляются к началу прогноза клиента; кредит без согласия — по данным банка', () => {
+  const base = demo();
+  const fc0 = M.forecast(base);
+  const st = { ...base, walletUse: 15000 };
+  const fc1 = M.forecast(st);
+  // «На карте сейчас» не меняется, начало прогноза — на сумму записей больше
+  assert.equal(fc1.now, fc0.now);
+  assert.equal(fc1.opening, fc0.opening + 15000);
+  assert.equal(fc1.wallet, 15000);
+  assert.equal(M.walletIn({ walletUse: -5 }), 0);
+  assert.equal(M.walletIn({ walletUse: 'x' }), 0);
+  // прогноз только по данным банка эти записи не видит
+  const fb = M.forecast(M.bankOnly(st));
+  assert.equal(fb.opening, fc0.opening);
+  assert.ok(M.hasOwnData(st) && !M.hasOwnData(base));
+  // без согласия «Учитывать выписки и мои планы» кредитный лимит — тот же, что без записей (сумма и стоимость)
+  const lim = (o) => o.groups.flatMap((g) => g.offers).filter((x) => x.type === 'limit').map((x) => [x.limit, x.cost]);
+  assert.deepEqual(lim(M.offers(st)), lim(M.offers(base)));
+});
+
+test('Лимит категории в прогнозе: траты сверх лимита в прогнозе не повторяются, данные банка — без него', () => {
+  const base = demo();
+  const st = { ...base, limitCut: 100 };
+  const d = M.forecast(base).days[3].date;
+  assert.equal(M.spendFor(st, d), Math.max(0, M.spendFor(base, d) - 100));
+  assert.ok(M.forecast(st).days.at(-1).balance > M.forecast(base).days.at(-1).balance);
+  assert.equal(M.forecast(M.bankOnly(st)).days.at(-1).balance, M.forecast(base).days.at(-1).balance);
+});

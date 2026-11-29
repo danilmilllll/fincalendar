@@ -128,6 +128,22 @@ def derive(v):
                    else (1.0 if v["pay_new"] >= d["pay_be_new"] else 0.0))
     d["review1_month"] = v["m_scale"] + v["review1"]
     d["review2_month"] = v["m_scale"] + v["holdout_months"]
+    # Сценарий «С нуля» (С24–С36): то же расписание, сдвинутое на С26 месяцев.
+    if "mvp_months" in v and "mvp_months_scratch" in v:
+        sh = v["mvp_months_scratch"] - v["mvp_months"]
+        d["mvp_shift"] = sh
+        d["m_pilot_0"] = v["m_pilot"] + sh
+        d["gate_month_0"] = d["m_pilot_0"] + 3
+        d["m_scale_0"] = v["m_scale"] + sh
+        d["m_partner_0"] = max(d["m_scale_0"], d["m_pilot_0"] + 9)
+        for k in ("m_monet", "m_monet_inst", "m_monet_card"):
+            d[k + "_0"] = v[k] if v[k] > 60 else min(61, v[k] + sh)
+        d["dec_end_0"] = min(N, d["m_scale_0"] + v["dec_months"] - 1)
+        d["review1_month_0"] = d["m_scale_0"] + v["review1"]
+        d["review2_month_0"] = d["m_scale_0"] + v["holdout_months"]
+        # ИТ банка в фазе MVP при старте с MVP v3 (З30, З31): тот же объём работ, что при старте с нуля, за С24 месяцев.
+        d["it_mvp_v3"] = v["it_mvp"] * v["mvp_months_scratch"] / v["mvp_months"]
+        d["it_scen_v3"] = v["it_scen"] * v["mvp_months_scratch"] / v["mvp_months"]
     # Доля удержания от сценариев (Д35), которая приходится на сценарий выплаты (Д40): по касаниям в ячейке пилота.
     # Служебный ключ ret_pay_split=False — версия до уточнения (удержание от сценариев у всех, кто видит сценарии).
     d["ret_pay_share"] = (v["payouts_pm"] * v["pay_cover"] / (v["payouts_pm"] * v["pay_cover"] + v["p_purch"] / 12)
@@ -353,14 +369,17 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
             rtot += val
         s["Rtot"][i] = rtot
 
-        if m < ms:
+        if m < mp and d.get("fte_mvp") is not None:
+            fte = d["fte_mvp"]
+        elif m < ms:
             fte = d["fte_build"]
         elif m < ms + ramp:
             fte = d["fte_scale"]
         else:
             fte = d["fte_steady"]
+        v3 = d.get("fte_mvp") is not None and "it_mvp_v3" in d
         if m < mp:
-            it = d["it_mvp"]
+            it = d["it_mvp_v3"] if v3 else d["it_mvp"]
         elif m < ms:
             it = d["it_pilot"]
         elif m < ms + ramp:
@@ -377,7 +396,7 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
         else:
             mk = d["mkt_steady"]
         sup = d["fte_support"] if m >= mp else 0.0
-        fte_scen = (d["it_scen"] * it_mult if m < mp else d["fte_scen"]) if scen else 0.0
+        fte_scen = ((d["it_scen_v3"] if v3 else d["it_scen"]) * it_mult if m < mp else d["fte_scen"]) if scen else 0.0
         legal_scen = d["legal_scen"] / (mp - 1) if (scen and m < mp) else 0.0
         v1 = conn * d["infra_var"] / 12
         v2 = act * (d["calls_new"] + d["imp_share"] * d["imp_calls"]) / 12 * d["call_cost"]
@@ -388,7 +407,7 @@ def run(v, salary_mau_override=None, rev_mult=1.0, scen=True, legacy=False, lead
             "C2": it * d["fte_cost"],
             "C3": (d["infra_pilot"] if m < ms else d["infra_scale"]) / 12 * infra_mult + v1,
             "C4": sup * d["fte_cost"] + v2,
-            "C5": ((d["legal_once"] / (mp - 1) if m < mp else 0.0)
+            "C5": (((d["legal_once"] + (d.get("rights_cost", 0.0) if v3 else 0.0)) / (mp - 1) if m < mp else 0.0)
                    + (d["legal_year"] / 12 if m > 12 else 0.0)),
             "C6": mk + v3,
             "C7": fte_scen * d["fte_cost"] + legal_scen + v4,
@@ -831,6 +850,8 @@ TORNADO = [
     ("scoring_red", _name("Скоринг по признакам календаря", "scoring_red"), ["scoring_red"]),
     ("mau", "MAU мобильного приложения: доля в MAU онлайн-банка (%s × %s, проверка только вниз)" % (
         P.BY_KEY["mau"]["code"], P.BY_KEY["app_share_lo"]["code"]), ["mau"]),
+    ("mvp_months", "Фаза MVP на данных банка при старте с MVP v3, мес. (%s; со сдвигом расписания, ИТ банка — тот же "
+                   "объём работ)" % P.BY_KEY["mvp_months"]["code"], ["mvp_months"]),
     ("disc_rate", "Ставка дисконтирования (%s: %s и %s)" % (P.BY_KEY["disc_rate"]["code"],
                                                           P.BY_KEY["sens_disc_hi"]["code"],
                                                           P.BY_KEY["sens_disc_lo"]["code"]), ["disc_rate"]),
@@ -841,7 +862,7 @@ TORNADO_CUSTOM = {
     "disc_rate": lambda vb: (vb["sens_disc_hi"], vb["sens_disc_lo"]),
 }
 # Строки торнадо, где NPV не линеен по величине: на листе — значения полного пересчёта.
-TORNADO_VALUES = ("mau", "disc_rate")
+TORNADO_VALUES = ("mau", "disc_rate", "mvp_months")
 
 
 def sensitivity(vb, vp, vo):
@@ -861,8 +882,13 @@ def sensitivity(vb, vp, vo):
                 vals = tuple(x["uplift_cal"] + x["uplift_mcc"] for x in (vp, vb, vo))
             else:
                 vals = (vp[keys[0]], vb[keys[0]], vo[keys[0]])
-        rlo = summarize(with_(vb, **plo))
-        rhi = summarize(with_(vb, **phi))
+        if key == "mvp_months":
+            # Срок фазы MVP сдвигает всё расписание (С1, С3, гейты 2 в горизонте), как в сценарии «С нуля».
+            rlo = summarize(mvp_phase_inputs(vb, vp[key]))
+            rhi = summarize(mvp_phase_inputs(vb, vo[key]))
+        else:
+            rlo = summarize(with_(vb, **plo))
+            rhi = summarize(with_(vb, **phi))
         lo, hi = rlo["npv"], rhi["npv"]
         rows.append(dict(key=key, name=name, pess=vals[0], base=vals[1], opt=vals[2],
                          npv_pess=lo, npv_opt=hi, npv_base=base,
@@ -1139,7 +1165,7 @@ V24 = {
     "opt": dict(m_pilot=5, m_scale=10, m_monet=14, m_monet_inst=14, m_monet_card=14, fte_steady=5.0),
 }
 V24_COMMON = dict(dep_rate=0.13305, credit_share=0.0, holdout=0.0, ftp_liab_disc=0.0, rw=0.0, card_int_share=1.0,
-                  fte_build=8.5, fte_scale=8.5, npv_after_tax=False, scen_credit_cell_only=True,
+                  fte_build=8.5, fte_scale=8.5, fte_mvp=None, npv_after_tax=False, scen_credit_cell_only=True,
                   scen_share_roll=1.0, pay_force=1.0, imp_partner=True, ret_pay_split=False)
 
 
@@ -1189,6 +1215,74 @@ STEPS = [
 ]
 # Шаги, которые меняют базу сравнения, а не экономику: в сумму эффектов не входят.
 BASE_CHANGE_STEPS = ("after_tax",)
+# Последний шаг — смена точки старта: банк начинает с готового MVP v3 (решение владельца 29.11.2026). Это не уточнение
+# допущений прошлой версии, поэтому в сумму эффектов уточнений он не входит; NPV — после налога.
+STEP_MVP = ("mvp_v3", "Старт с MVP v3: фаза MVP на данных банка — 3 месяца вместо 4 (гипотеза), команда в ней — 8,5 FTE "
+                      "вместо 9,5, ИТ банка — тот же объём работ за 3 месяца; всё расписание — на месяц раньше "
+                      "(С1, С3, С10, С18, С24, З29–З31)",
+            ["m_pilot", "m_scale", "m_monet", "m_monet_inst", "m_monet_card", "fte_mvp"])
+
+
+def scratch_inputs(v):
+    """Сравнительный сценарий «С нуля» — прежняя версия модели: те же входы, фаза MVP С25 месяцев вместо С24,
+    команда в ней — З8 (fte_mvp=None), всё последующее расписание — на С26 месяцев позже; месяцы гейта 2 за
+    горизонтом (61) не сдвигаются."""
+    sh = v["mvp_months_scratch"] - v["mvp_months"]
+
+    def g(m):
+        return m if m > N else min(N + 1, m + sh)
+    return with_(v, m_pilot=v["m_pilot"] + sh, m_scale=v["m_scale"] + sh, m_monet=g(v["m_monet"]),
+                 m_monet_inst=g(v["m_monet_inst"]), m_monet_card=g(v["m_monet_card"]), fte_mvp=None)
+
+
+def mvp_phase_inputs(v, months):
+    """Фаза MVP при старте с MVP v3 — months месяцев вместо С24: всё последующее расписание (пилот, раскатка, гейты 2
+    в горизонте) сдвигается на разницу, команда в фазе — З29, ИТ банка — тот же объём работ (З30, З31)."""
+    sh = months - v["mvp_months"]
+    if sh == 0:
+        return dict(v)
+
+    def g(m):
+        return m if m > N else min(N + 1, m + sh)
+    return with_(v, mvp_months=months, m_pilot=v["m_pilot"] + sh, m_scale=v["m_scale"] + sh,
+                 m_monet=g(v["m_monet"]), m_monet_inst=g(v["m_monet_inst"]), m_monet_card=g(v["m_monet_card"]))
+
+
+def slow_inputs(v):
+    """Проверка гипотезы С24: фаза MVP не сокращается (С24 = С25), команда в ней — З29."""
+    return mvp_phase_inputs(v, v["mvp_months_scratch"])
+
+
+def window_month(v):
+    """Месяц раскатки, который при раннем старте попадает в окно NPV 2027–2029: месяц 37 сценария «С нуля»
+    (поток после налога, дисконт месяца 36), если расписание сдвинуто; иначе 0."""
+    sh = v["mvp_months_scratch"] - v["mvp_months"]
+    if sh <= 0:
+        return 0.0
+    r = summarize(scratch_inputs(v))
+    s, at = r["s"], r["at"]
+    return sum(at * s["profit"][H + k] * s["df"][H - sh + k] for k in range(sh))
+
+
+def work_value(v):
+    """Ценность сделанной работы: старт с MVP v3 против «С нуля» (полный пересчёт). Работа команды банку не
+    оплачивается и затратой не считается: ценность — разница затрат и результата при тех же входах."""
+    now, zero = summarize(v), summarize(scratch_inputs(v))
+
+    def pick(r):
+        d, s = r["d"], r["s"]
+        mp = int(d["m_pilot"])
+        pre = [1.0 if t < mp else 0.0 for t in range(1, N + 1)]
+        return {"npv": r["npv"], "npv_5y": r["npv_5y"], "payback": r["payback"], "disc_payback": r["disc_payback"],
+                "loss_stop_gate": r["pilot"]["loss_stop_gate"], "m_pilot": mp, "gate_month": int(d["gate_month"]),
+                "m_scale": int(d["m_scale"]), "roi": r["roi"], "profit_3y": r["profit_3y"],
+                "team_fte_months": sum(a * b for a, b in zip(s["fte_team"], pre)),
+                "bank_it_fte_months": sum((a + b) * c for a, b, c in zip(s["fte_it"], s["fte_scen_t"], pre)),
+                "cost_mvp": sum(a * b for a, b in zip(s["Ctot"], pre)),
+                "staff_mvp": sum(a * b for a, b in zip(s["staff"], pre)),
+                "cost_to_gate": r["pilot"]["cost_to_gate"]}
+    slow = summarize(slow_inputs(v))
+    return {"now": pick(now), "zero": pick(zero), "slow": pick(slow), "window": window_month(v)}
 
 
 def v24_inputs(v, sc):
@@ -1207,7 +1301,10 @@ def _point(v, scen=True, legacy=False):
 
 def cascade(v, sc="base"):
     """Было → стало: версия 22.11.2026, уточнение импорта выписок, сценарный канал (= версия 24.11.2026)
-    и уточнения после неё по одному, в порядке STEPS."""
+    и уточнения после неё по одному, в порядке STEPS; история версий — от сценария «С нуля» (все прошлые версии
+    стартовали с нуля), последний шаг — старт с MVP v3 (STEP_MVP)."""
+    v_now = v
+    v = scratch_inputs(v)
     old = v24_inputs(v, sc)
     rows = []
     if sc == "base":
@@ -1224,12 +1321,16 @@ def cascade(v, sc="base"):
         if extra is not None:
             cur.update(extra(v))
         rows.append(dict(key=key, **_point(cur)))
+    cur = dict(cur)
+    for k in STEP_MVP[2]:
+        cur[k] = v_now[k]
+    rows.append(dict(key=STEP_MVP[0], **_point(cur)))
     return rows
 
 
 def previous_after_tax(v, sc="base"):
     """Версия 24.11.2026 в базе этой версии: тот же поток, но после налога (Ф12)."""
-    return _point(with_(v24_inputs(v, sc), npv_after_tax=True))
+    return _point(with_(v24_inputs(scratch_inputs(v), sc), npv_after_tax=True))
 
 
 def history(vb, vp, vo):
@@ -1244,9 +1345,10 @@ def history(vb, vp, vo):
                    "loss_stop_gate": new["pilot"]["loss_stop_gate"]}
     # Пессимистичный сценарий без сдвига старта пилота (остальные уточнения — на месте):
     # пилот с месяца 5, гейт 1 — 8, раскатка по правилу пессимистичного сценария — гейт 1 + 6 = 14.
-    nf20 = summarize(with_(vp, m_pilot=5))
+    mp0 = vb["m_pilot"]
+    nf20 = summarize(with_(vp, m_pilot=mp0))
     out["pess"]["loss_stop_gate_no_shift"] = nf20["pilot"]["loss_stop_gate"]
-    nf20_full = summarize(with_(vp, m_pilot=5, m_scale=5 + 3 + 6))
+    nf20_full = summarize(with_(vp, m_pilot=mp0, m_scale=mp0 + 3 + 6))
     out["pess"]["npv_no_shift"] = nf20_full["npv"]
     out["pess"]["npv_5y_no_shift"] = nf20_full["npv_5y"]
     out["pess"]["payback_no_shift"] = nf20_full["payback"]
@@ -1281,7 +1383,7 @@ def levers(vb, vp, vo):
     out["base"].update({k: vb[k] for k in GATE2_KEYS})
     out["sav_rate_high"] = point(with_(vb, sav_rate=vp["sav_rate"]))
     out["ftp_no_disc"] = point(with_(vb, ftp_liab_disc=vo["ftp_liab_disc"]))
-    out["wait_credit"] = point(with_(vb, m_scale=14))
+    out["wait_credit"] = point(with_(vb, m_scale=vb["m_pilot"] + 9))
     out["ramp6"] = point(with_(vb, ramp=6))
     out["holdout20"] = point(with_(vb, holdout=0.2))
     out["credit_share40"] = point(with_(vb, credit_share=0.4))

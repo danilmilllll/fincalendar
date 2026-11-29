@@ -30,7 +30,8 @@ from openpyxl import load_workbook  # noqa: E402
 from openpyxl.utils import column_index_from_string  # noqa: E402
 
 import build_finmodel as B  # noqa: E402
-import model as M  # noqa: E402
+import model as M
+import new_data  # noqa: E402
 import params as P  # noqa: E402
 import report_md  # noqa: E402
 import xlsx_eval  # noqa: E402
@@ -46,6 +47,16 @@ REF_V24 = {
     "opt": {"npv": 412.02999089975333, "npv_5y": 1040.512515210176, "payback": 18},
 }
 REF_V24_LEADER = 42.90347924867566
+# Версия 28.11.2026 (старт с нуля): сценарий «С нуля» обязан её воспроизводить — NPV за 3 и 5 лет (млн ₽),
+# простая окупаемость, цена пилота (млн ₽).
+REF_V28 = {
+    "pess": {"npv": -142.60792203963032, "npv_5y": -181.34305816899783, "payback": None,
+             "loss_stop_gate": 76.53486810553008},
+    "base": {"npv": -47.7731010102264, "npv_5y": 15.625003307088063, "payback": 45,
+             "loss_stop_gate": 52.639013516899524},
+    "opt": {"npv": 285.44913711964693, "npv_5y": 769.4320883442831, "payback": 18,
+            "loss_stop_gate": 47.40970333461369},
+}
 # Версия 22.11.2026 (базовый сценарий).
 REF_V1 = {"npv": -77.2238, "roi": -0.39512, "payback": 50, "npv_5y": -5.5537, "loss_stop_gate": 46.355,
           "unit_profit": 54.408}
@@ -94,14 +105,17 @@ def main():
                 book_inputs[sc][key] = v
     diffs = []
     for sc in P.SCEN:
-        ref = P.inputs(sc)
+        ref = P.raw_inputs(sc)
         if set(ref) != set(book_inputs[sc]):
             diffs.append((sc, "набор ключей", sorted(set(ref) ^ set(book_inputs[sc]))))
         for k, v in ref.items():
             if k in book_inputs[sc] and not close(book_inputs[sc][k], v, 0, 0):
                 diffs.append((sc, k, book_inputs[sc][k], v))
     rep.check("входные величины книги совпадают с params.py", not diffs,
-              "%d величин × 3 сценария" % len(P.inputs("base")) if not diffs else repr(diffs[:5]))
+              "%d величин × 3 сценария" % len(P.raw_inputs("base")) if not diffs else repr(diffs[:5]))
+    # С1 и С3 в книге — формулы от С24, С37 и С38; модель получает их тем же расчётом (params.schedule).
+    for sc in P.SCEN:
+        book_inputs[sc] = P.schedule(book_inputs[sc])
 
     vb, vp, vo = book_inputs["base"], book_inputs["pess"], book_inputs["opt"]
     res = {sc: M.summarize(book_inputs[sc]) for sc in P.SCEN}
@@ -471,6 +485,139 @@ def main():
     gate2p = [(sc, k, book_inputs[sc][k], M.gate2_months(book_inputs[sc])[k]) for sc in P.SCEN for k in M.GATE2_KEYS]
     rep.check("гейт 2 по каждому продукту: С10, С18, С20 во входах = расчёт по когортам «мостика», рассрочки и карт",
               all(a == b_ for _, _, a, b_ in gate2p), repr([x for x in gate2p if x[2] != x[3]]))
+
+    # 4а. Сценарий «С нуля» и ценность сделанной работы.
+    reg = []
+    for sc, ref in REF_V28.items():
+        z = M.summarize(M.scratch_inputs(book_inputs[sc]))
+        for k in ("npv", "npv_5y"):
+            if not close(z[k] / 1e6, ref[k], 1e-9, 1e-7):
+                reg.append((sc, k, z[k] / 1e6, ref[k]))
+        if z["payback"] != ref["payback"]:
+            reg.append((sc, "payback", z["payback"], ref["payback"]))
+        if not close(z["pilot"]["loss_stop_gate"] / 1e6, ref["loss_stop_gate"], 1e-9, 1e-7):
+            reg.append((sc, "loss_stop_gate", z["pilot"]["loss_stop_gate"] / 1e6, ref["loss_stop_gate"]))
+    rep.check("сценарий «С нуля» = прежняя версия модели (28.11.2026): NPV за 3 и 5 лет, окупаемость, цена пилота — "
+              "три сценария", not reg, repr(reg) if reg else "база %.4f млн ₽" % REF_V28["base"]["npv"])
+    g0 = []
+    for sc in P.SCEN:
+        zi = M.scratch_inputs(book_inputs[sc])
+        calc = M.gate2_months(zi)
+        dd = M.derive(book_inputs[sc])
+        for k in M.GATE2_KEYS:
+            if calc[k] != zi[k] or calc[k] != dd[k + "_0"]:
+                g0.append((sc, k, calc[k], zi[k], dd[k + "_0"]))
+    rep.check("«С нуля»: месяцы гейта 2 (С31–С33) = расчёт по когортам при сдвинутом расписании", not g0, repr(g0))
+    zd, zs = M.run(M.scratch_inputs(vb))
+    bad = []
+    n_cells = 0
+    sheet = B.CALC["scratch"]
+    for key, code, name, unit, kind in B.CALC_ROWS:
+        if kind == "head":
+            continue
+        for t in range(1, M.N + 1):
+            v = values.get((sheet, 7 + t, B.CROW[key]))
+            n_cells += 1
+            if not close(v, zs[key][t - 1]):
+                bad.append((sheet, key, t, v, zs[key][t - 1]))
+    rep.check("лист «Расчёт — с нуля» = код модели (сценарий «С нуля», ячейка в ячейку)", not bad,
+              "%d ячеек" % n_cells if not bad else repr(bad[:5]))
+    bad = []
+    for sc in P.SCEN:
+        wv = M.work_value(book_inputs[sc])
+        e = data["work_value"]["by_scenario"][sc]
+        for side, x in (("mvp_v3", wv["now"]), ("from_scratch", wv["zero"])):
+            j = e[side]
+            for jk, mk, sc_ in (("npv_3y_mln_rub", "npv", 1e6), ("npv_5y_mln_rub", "npv_5y", 1e6),
+                                ("pilot_price_mln_rub", "loss_stop_gate", 1e6), ("cost_mvp_phase_mln_rub", "cost_mvp", 1e6),
+                                ("team_fte_months_mvp", "team_fte_months", 1), ("bank_it_fte_months_mvp",
+                                                                                  "bank_it_fte_months", 1)):
+                if not close(j[jk], x[mk] / sc_):
+                    bad.append((sc, side, jk, j[jk], x[mk] / sc_))
+            for jk, mk in (("payback_month", "payback"), ("discounted_payback_month", "disc_payback"),
+                           ("start_month", "m_pilot"), ("gate_month", "gate_month"), ("scale_start_month", "m_scale")):
+                if j[jk] != x[mk]:
+                    bad.append((sc, side, jk, j[jk], x[mk]))
+    wb_ = data["work_value"]["base"]
+    if not (close(wb_["mvp_v3"]["npv_3y_mln_rub"], data["scenarios"]["base"]["npv_3y_mln_rub"])
+            and wb_["mvp_v3"]["payback_month"] == data["scenarios"]["base"]["payback_month"]):
+        bad.append(("base", "mvp_v3 = базовый сценарий"))
+    pt = data["work_value"]["packages_total"]
+    vb_ = book_inputs["base"]
+    db_ = M.derive(vb_)
+    exp = {"team_fte_months_mvp_v3": vb_["fte_mvp"] * vb_["mvp_months"],
+           "bank_it_fte_months_mvp_v3": (db_["it_mvp_v3"] + db_["it_scen_v3"]) * vb_["mvp_months"],
+           "team_fte_months_from_scratch": vb_["fte_build"] * vb_["mvp_months_scratch"],
+           "bank_it_fte_months_from_scratch": (vb_["it_mvp"] + vb_["it_scen"]) * vb_["mvp_months_scratch"]}
+    for k, v in exp.items():
+        if not close(pt[k], v):
+            bad.append(("packages", k, pt[k], v))
+    if not (close(pt["team_fte_months_mvp_v3"], wb_["mvp_v3"]["team_fte_months_mvp"])
+            and close(pt["team_fte_months_from_scratch"], wb_["from_scratch"]["team_fte_months_mvp"])):
+        bad.append(("packages", "FTE-месяцы команды = помесячный расчёт"))
+    rep.check("ценность сделанной работы: JSON = полный пересчёт (три сценария); пакеты работ = З29 × С24 и З8 × С25",
+              not bad, repr(bad[:5]))
+    # С1 = С24 + С37 + 1 и С3 = С2 + С38: формулы книги и расчёт модели, три сценария; ИТ банка в фазе MVP
+    # при старте с MVP v3 — тот же объём работ, что «С нуля» (З30 × С24 = З11 × С25).
+    bad = []
+    for sc in P.SCEN:
+        row_ = {}
+        wsa = wb[B.SH_ASSUME]
+        for row in range(5, wsa.max_row + 1):
+            k_ = wsa.cell(row=row, column=11).value
+            if k_ in ("m_pilot", "m_scale", "it_mvp_v3", "it_scen_v3"):
+                row_[k_] = values.get((B.SH_ASSUME, 4 + P.SCEN.index(sc), row))
+        bi = book_inputs[sc]
+        if not (row_.get("m_pilot") == bi["mvp_months"] + bi["access_delay"] + 1 == bi["m_pilot"]):
+            bad.append((sc, "С1", row_.get("m_pilot"), bi["m_pilot"]))
+        if not (row_.get("m_scale") == bi["m_pilot"] + 3 + bi["scale_lag"] == bi["m_scale"]):
+            bad.append((sc, "С3", row_.get("m_scale"), bi["m_scale"]))
+        if not close(row_.get("it_mvp_v3", 0) * bi["mvp_months"], bi["it_mvp"] * bi["mvp_months_scratch"]):
+            bad.append((sc, "З30", row_.get("it_mvp_v3")))
+        if not close(row_.get("it_scen_v3", 0) * bi["mvp_months"], bi["it_scen"] * bi["mvp_months_scratch"]):
+            bad.append((sc, "З31", row_.get("it_scen_v3")))
+    rep.check("С1 = С24 + С37 + 1 и С3 = С2 + С38 (книга = модель); ИТ банка в фазе MVP — тот же объём, что «С нуля»",
+              not bad, repr(bad))
+    # Пессимистичный сценарий: MVP v3 срок не сокращает (С26 = 0), «С нуля» — то же расписание.
+    zp = M.scratch_inputs(book_inputs["pess"])
+    rep.check("пессимистичный сценарий: С24 = С25, расписание «С нуля» = MVP v3 (выигрыш только в составе команды)",
+              zp["m_pilot"] == book_inputs["pess"]["m_pilot"] and zp["m_scale"] == book_inputs["pess"]["m_scale"],
+              "пилот — месяц %d, раскатка — %d" % (book_inputs["pess"]["m_pilot"], book_inputs["pess"]["m_scale"]))
+    # Нижняя граница ценности: фаза MVP не сократилась — полный пересчёт = JSON.
+    sl = M.summarize(M.slow_inputs(book_inputs["base"]))
+    js = data["work_value"]["if_phase_not_shortened"]["mvp_v3"]
+    ok_ = (close(js["npv_3y_mln_rub"], sl["npv"] / 1e6) and close(js["npv_5y_mln_rub"], sl["npv_5y"] / 1e6)
+           and close(js["pilot_price_mln_rub"], sl["pilot"]["loss_stop_gate"] / 1e6) and js["payback_month"] == sl["payback"])
+    rep.check("«Если фаза MVP не сократится»: JSON = полный пересчёт модели", ok_,
+              "NPV за 3 года %.2f млн ₽, цена пилота %.2f млн ₽" % (sl["npv"] / 1e6, sl["pilot"]["loss_stop_gate"] / 1e6))
+    tl = data["metrics_handoff"]["timeline_base"]
+    rp_ = res["base"]["pilot"]
+    rep.check("расписание для плана и презентации (metrics_handoff.timeline_base) = базовый сценарий модели",
+              tl["start_month"] == rp_["m_pilot"] and tl["gate_month"] == rp_["gate_month"]
+              and tl["scale_start_month"] == rp_["m_scale"], repr({k: tl[k] for k in ("start_month", "gate_month",
+                                                                                         "scale_start_month")}))
+    # Потенциал новых данных: независимый пересчёт листа кодом.
+    nd = data["new_data_potential"]
+    rb_ = res["base"]
+    dB = rb_["d"]
+    x = new_data.recompute(
+        nd, ue_r6=rb_["ue"]["R6"], act_k=[a / 1000 for a in rb_["act_avg_year"][:3]], tax=dB["tax"],
+        disc=dB["disc_rate"], legal=nd["inputs"]["НД25"]["value"], p_big=dB["p_big"], pre_inst=dB["p_pre_inst"],
+        c_inst=dB["c_inst"], inst_margin=dB["inst_margin"], cannib=dB["cannib"], credit_share=dB["credit_share"],
+        ic_net=dB["ic_net"], inst_amt=dB["inst_amt"], call_cost=dB["call_cost"], ftp_liab=dB["ftp_liab"],
+        sav_rate=dB["sav_rate"], imp_share=dB["imp_share"], m_partner=dB["m_partner"],
+        base_profit_3y=rb_["profit_3y"] / 1e6, base_npv_3y=rb_["npv"] / 1e6)
+    chk = [("margin", nd["unit_rub_per_covered_client_year"]["margin"], x["margin"]),
+           ("profit_3y", nd["profit_before_tax_uplift_mln_rub"]["total_3y"], x["profit_3y"]),
+           ("npv_3y", nd["npv_3y_uplift_mln_rub"], x["npv_3y"]),
+           ("share_2028", nd["inputs"]["НД28"]["value"], x["share_2028"]),
+           ("with_profit", nd["with_uplift_profit_before_tax_3y_mln_rub"], x["with_uplift_profit"]),
+           ("with_npv", nd["with_uplift_npv_3y_mln_rub"], x["with_uplift_npv"]),
+           ("legal", nd["inputs"]["НД25"]["value"], dB["legal_scen"]),
+           ("month", nd["partner_offers_month"], dB["m_partner"])]
+    badn = [c for c in chk if not close(c[1], c[2])]
+    rep.check("потенциал новых данных: лист книги = независимый пересчёт кодом (маржа, надбавка к прибыли и NPV)",
+              not badn, repr(badn))
 
     # 5. Сводные листы = JSON; записанные значения = вычисленные.
     bad = []

@@ -4,7 +4,7 @@
 //   · День выплаты (payday): сколько нужно до следующей выплаты и сколько из выплаты можно отложить
 //     на накопительный счёт. Доля — из прогноза клиента, а не фиксированная.
 //   · «Планирую покупку» (purchase): свои деньги — к желаемой дате или с даты, когда их хватит, копить к дате,
-//     пока не решать, рассрочка, кредитная карта — и как каждый вариант меняет остаток и свободные деньги
+//     пока не решать, кредит на покупку, кредитная карта — и как каждый вариант меняет остаток и свободные деньги
 //     в следующие месяцы.
 //   · Частота показа и решения клиента; события для метрик — коды и корзины, без точных сумм и дат.
 // Сценарий — расчёт, а не совет и не реклама: не меньше двух вариантов, один из них ничего не меняет (keep);
@@ -14,7 +14,7 @@
 // docs/security/scenarios-compliance.md; тексты строк — docs/analytics/data-protection.md, 9.4–9.5;
 // тесты — app/test/scenarios.test.mjs.
 // =====================================================================
-import { RULES, addDays, diffDays, addMonths, monthKey, shiftMonth, daysInMonth, forecast, payouts, settingsOf, installmentTerms, basisOf, bankOnly, savingsBalance } from './model.js';
+import { RULES, addDays, diffDays, addMonths, monthKey, shiftMonth, daysInMonth, forecast, payouts, settingsOf, installmentTerms, basisOf, bankOnly, savingsBalance, walletIn } from './model.js';
 
 /**
  * Пороги сценариев (все условные, банк задаёт свои на пилоте — docs/tech/scenarios.md, раздел 8).
@@ -85,7 +85,7 @@ export const SCENARIO_TYPES = Object.freeze(['payday', 'purchase']);
 /**
  * Закрытый каталог вариантов (СЦ-10): keep — оставить как есть, пока не решать; own — свои деньги; move — перенести
  * покупку на дату, когда своих денег хватит; save — отложить или копить (на свой или новый накопительный счёт, без
- * продукта банка — на карте); installment — рассрочка банка; credit_card — кредитная карта банка.
+ * продукта банка — на карте); installment — кредит банка на покупку с переплатой (код продукта; в текстах — «кредит»); credit_card — кредитная карта банка.
  */
 export const SCENARIO_VARIANTS = Object.freeze(['keep', 'own', 'move', 'save', 'installment', 'credit_card']);
 const VARIANT_KIND = Object.freeze({ keep: 'free', own: 'free', move: 'free', save: 'savings', installment: 'credit', credit_card: 'credit' });
@@ -115,7 +115,7 @@ export const SCENARIO_REASONS = Object.freeze([
  */
 const EXCLUSIVE_REASONS = Object.freeze(['not_bank_data', 'statement_basis', 'no_bank_forecast', 'no_offers_consent']);
 
-/** Причина, по которой рассрочки или карты в расчёте нет → ключ текста {reason} строки scenario.credit.none. */
+/** Причина, по которой кредита на покупку или карты в расчёте нет → ключ текста {reason} строки scenario.credit.none. */
 export const CREDIT_NONE_LINES = Object.freeze({
   not_bank_data: 'scenario.credit.none.bank_data',
   statement_basis: 'scenario.credit.none.statement',
@@ -146,7 +146,7 @@ export const SCENARIO_DESIGN_LINES = Object.freeze([
 /** Все ключи строк, которые может вернуть модуль (lines у сценария и вариантов, none у скрытых вариантов). */
 export const SCENARIO_LINE_KEYS = Object.freeze([
   'scenario.note.calc', 'scenario.keep', 'scenario.keep.effect', 'scenario.later', 'scenario.optout',
-  'scenario.why.title', 'scenario.why.payday', 'scenario.why.purchase', 'scenario.why.statement',
+  'scenario.why.title', 'scenario.why.payday', 'scenario.why.purchase', 'scenario.why.statement', 'scenario.why.statement_on',
   'scenario.save.share', 'scenario.save.rate', 'scenario.save.accrual.daily', 'scenario.save.accrual.min',
   'scenario.save.withdraw', 'scenario.save.upcoming', 'scenario.save.action', 'scenario.save.terms', 'purchase.privacy',
   'scenario.credit.psk', 'scenario.credit.rate', 'scenario.credit.study', 'scenario.credit.risk',
@@ -570,14 +570,16 @@ export function payoutSavingsScenario(input) {
     if (!el.ok) return stop(el.reasons, { payout });
   }
   if (mode !== 'bank') return stop(['not_bank_data'], { payout });
-  if (basis === 'bank_statement' && !Array.isArray(inp.bankDays)) return stop(['no_bank_forecast'], { payout });
+  // выписка или «Мои деньги» в прогнозе: суммы — меньшие из двух прогнозов, второй — только по данным банка
+  const extra = basis === 'bank_statement' || inp.ownExtra === true;
+  if (extra && !Array.isArray(inp.bankDays)) return stop(['no_bank_forecast'], { payout });
   const sav = savingsOf(inp.savings);
   // свой накопительный счёт — без согласия (деньги клиента по его договору); новый — только с согласием версии 2
   const product = sav.has ? productOf('savings_account', { opens: false, rate: sav.rate, conditional: sav.conditional })
     : consentOffers && sav.rate > 0 ? productOf('savings_account', { opens: true, rate: sav.rate, conditional: sav.conditional }) : null;
 
   const main = payoutCore(inp, R, inp.balance, inp.days);
-  const bank = basis === 'bank_statement' ? payoutCore(inp, R, inp.bankBalance != null ? inp.bankBalance : inp.balance, inp.bankDays) : null;
+  const bank = extra ? payoutCore(inp, R, inp.bankBalance != null ? inp.bankBalance : inp.balance, inp.bankDays) : null;
   let canSave = main.canSave, limitedBy = main.limitedBy, binding = main;
   if (bank && bank.canSave < canSave) { canSave = bank.canSave; limitedBy = 'bank_only'; binding = bank; }
   const suggested = Math.min(canSave, main.suggested, bank ? bank.suggested : Infinity);
@@ -707,7 +709,7 @@ function savePlan(series, pays, iTarget, goal, buffer, R, sav, restart) {
   return { ok: false, per: 0, payouts: 0, dates: [], total: 0, perMonth: 0, interest: 0, from: null, firstShort: firstFail };
 }
 
-/** Рассрочка по каждому сроку: платёж, переплата, ПСК, остаток после платежей и оценка нагрузки. */
+/** Кредит на покупку по каждому сроку: платёж, переплата, ПСК, остаток после платежей и оценка нагрузки. */
 function installmentEval(series, iT, T, amount, inst, buffer, R, risk) {
   const rate = Math.max(0, num(inst.rateApr));
   const last = series[series.length - 1].date;
@@ -721,7 +723,7 @@ function installmentEval(series, iT, T, amount, inst, buffer, R, risk) {
     let k = 0, paid = 0, minAfter = null;
     for (let i = iT; i < series.length && series[i].date <= end; i++) {
       while (k < pay.length && pay[k] <= series[i].date) { paid += t.monthly; k++; }
-      if (!paid) continue; // до первого платежа рассрочка остаток карты не меняет
+      if (!paid) continue; // до первого платежа кредит остаток карты не меняет
       const v = series[i].balance - paid;
       if (!minAfter || v < minAfter.balance) minAfter = { date: series[i].date, balance: Math.round(v) };
     }
@@ -832,7 +834,7 @@ function cardEval(series, pays, iT, T, amount, card, buffer, R, risk) {
   };
 }
 
-/** Кредитные расчёты на одном ряду прогноза: нехватка, обычные свободные деньги, рассрочка и карта. */
+/** Кредитные расчёты на одном ряду прогноза: нехватка, обычные свободные деньги, кредит на покупку и карта. */
 function creditView(series, T, amount, products, R, buffer, risk, today) {
   const iT = indexFrom(series, T);
   const pays = payoutIndexes(series);
@@ -845,7 +847,7 @@ function creditView(series, T, amount, products, R, buffer, risk, today) {
   };
 }
 
-/** Помесячно для рассрочки: свободные деньги без неё, платёж и что остаётся. */
+/** Помесячно для кредита на покупку: свободные деньги без него, платёж и что остаётся. */
 function monthlyWith(months, T, o) {
   const first = monthKey(o.firstDate), last = monthKey(o.lastDate);
   return months.filter((m) => m.month >= monthKey(T) && m.month <= last).map((m) => {
@@ -868,7 +870,7 @@ function hiddenVariant(id, reasons, R) {
   };
 }
 
-/** Рассрочка: сроки списком, ничего не выбрано заранее; у каждого — платёж, переплата, ПСК и свободные деньги по месяцам. */
+/** Кредит на покупку: сроки списком, ничего не выбрано заранее; у каждого — платёж, переплата, ПСК и свободные деньги по месяцам. */
 function installmentVariant(view, views, T, amount, inst, gate, R) {
   const reasons = [...gate];
   const evals = inst && view.installment && view.installment.length ? view.installment : null;
@@ -951,7 +953,7 @@ function cardVariant(view, views, amount, card, gate, R, typicalFree) {
 /**
  * Сценарий «Планирую покупку»: клиент сам вводит сумму и желаемую дату; что он покупает, не спрашиваем.
  * Варианты (СЦ-26) — только те, что показываем, в порядке СЦ-3: сначала без долга — own или move, save, keep, —
- * затем кредитные по возрастанию переплаты в рублях (при равной — рассрочка раньше карты):
+ * затем кредитные по возрастанию переплаты в рублях (при равной — кредит на покупку раньше карты):
  *   own — свои деньги к желаемой дате: покупка по прогнозу не уводит остаток ниже запаса до конца горизонта;
  *     остаток в самый низкий день после покупки; сколько взять с накопительного счёта, если клиент его учитывает;
  *   move — вместо own, если к дате своих денег не хватает: сколько не хватает, с какой даты хватит (в пределах
@@ -960,7 +962,7 @@ function cardVariant(view, views, amount, card, gate, R, typicalFree) {
  *     варианта нет: к выплате после даты план выходит, только когда хватает и своих денег, — он повторял бы move;
  *     свой счёт — без согласия, новый — с согласием, без продукта банка — «откладывать» на карте (scenario.save.reserve);
  *   keep — пока не решать: самый низкий остаток с желаемой даты до конца прогноза — на том же отрезке, что own и move;
- *   installment — рассрочка: сроки списком, ничего не выбрано заранее; credit_card — кредитная карта: до какой даты
+ *   installment — кредит на покупку: сроки списком, ничего не выбрано заранее; credit_card — кредитная карта: до какой даты
  *     вернуть без переплаты, переплата, если не вернуть, как изменятся свободные деньги по месяцам.
  * Кредитный вариант показываем только при всех условиях СЦ-27; иначе он в hidden — с причинами в порядке показа.
  * Без данных банка, без прогноза только по данным банка и без согласия версии 2 причина одна, кредитные условия не
@@ -993,7 +995,7 @@ export function purchaseScenario(input) {
 
   // своими деньгами — в пределах прогноза календаря (horizonEnd: 31 декабря в демо, 60 дней в «Мои выписки»): дату
   // переноса, самый низкий день и минус без покупки называем только в этих днях — запланировать покупку позже
-  // календаря было бы некуда. Длинный ряд остаётся для проверки «после покупки не ниже запаса» и для сроков рассрочки
+  // календаря было бы некуда. Длинный ряд остаётся для проверки «после покупки не ниже запаса» и для сроков кредита
   // и кредитной карты. Желаемую дату позже календаря клиент выбрал сам — тогда отрезок до конца ряда
   const H = isDate(inp.horizonEnd) && T <= inp.horizonEnd && inp.horizonEnd < lastDay ? inp.horizonEnd : lastDay;
   const inCal = H === lastDay ? series : series.filter((d) => d.date <= H);
@@ -1060,18 +1062,34 @@ export function purchaseScenario(input) {
   const months = monthlyFree(series);
   const typicalFree = typicalFreeOf(months, R);
   // прогноз с выпиской другого банка: с согласием «Учитывать выписки и мои планы» кредит под покупку считается по прогнозу
-  // с выписками — расчёт предварительный, условия после проверки дохода банком; без этого согласия
-  // кредитных вариантов с выпиской нет — свои деньги и «копить» остаются
-  const stUse = basis === 'bank_statement' && inp.statementOffers === true;
-  const exclusive = mode !== 'bank' ? 'not_bank_data' : basis === 'bank_statement' && !stUse ? 'statement_basis' : !consentOffers ? 'no_offers_consent' : null;
+  // с выписками — расчёт предварительный, условия после проверки дохода банком. Без этого согласия кредит считается
+  // только по данным банка — по прогнозу без выписок (bankDays); если по нему своих денег к дате хватает, кредита нет
+  // (statement_basis). Свои деньги, перенос и «копить» — по прогнозу клиента со всеми данными
+  // «Мои деньги» с «Учитывать в прогнозе» — те же правила, что у выписки: без согласия кредит — по данным банка
+  const extra = basis === 'bank_statement' || inp.ownExtra === true;
+  const stUse = extra && inp.statementOffers === true;
+  const bankCredit = extra && !stUse;
+  const bankSeries = bankCredit && Array.isArray(inp.bankDays) && inp.bankDays.length
+    ? seriesOf(today, inp.bankBalance != null ? inp.bankBalance : inp.balance, inp.bankDays) : null;
+  let bankEnough = false;
+  if (bankSeries && T <= bankSeries[bankSeries.length - 1].date) {
+    const smB = suffixMins(bankSeries, S);
+    const iTB = indexFrom(bankSeries, T);
+    for (let i = 0; i <= iTB; i++) if (smB[i].value - amount >= buffer) { bankEnough = true; break; }
+  }
+  const exclusive = mode !== 'bank' ? 'not_bank_data'
+    : bankCredit && !bankSeries ? 'no_bank_forecast'
+      : bankCredit && bankEnough ? 'statement_basis'
+        : !consentOffers ? 'no_offers_consent' : null;
   let credits, gate = [], chronic = null;
   if (exclusive) {
     credits = [{ hidden: hiddenVariant('installment', [exclusive], R) }, { hidden: hiddenVariant('credit_card', [exclusive], R) }];
   } else {
     const r0 = inp.risk || {};
     const risk = { overdue: !!(r0.overdue12m || r0.overdue), debtPayments: Math.max(0, num(r0.debtPayments)), income: Math.max(0, num(r0.income)) };
-    // сюда расчёт доходит на данных банка или, с согласием на учёт выписок, на прогнозе с выписками (предварительно)
-    const view = creditView(series, T, amount, products, R, buffer, risk, today);
+    // сюда расчёт доходит на данных банка: без выписки — по прогнозу календаря, с выпиской без согласия на её учёт —
+    // по прогнозу без выписок; с согласием — по прогнозу с выписками (предварительно)
+    const view = creditView(bankSeries || series, T, amount, products, R, buffer, risk, today);
     const views = [view];
     const history = (inp.history || []).filter(Boolean).slice(-R.chronicMonths);
     const netShort = history.filter((m) => m.net != null && num(m.net) < 0).length;
@@ -1084,7 +1102,7 @@ export function purchaseScenario(input) {
     if (chronic.flag) gate.push('chronic_shortfall');
     if (risk.overdue) gate.push('overdue');
     gate = sortReasons(gate);
-    credits = [installmentVariant(view, views, T, amount, products.installment, gate, R), cardVariant(view, views, amount, products.card, gate, R, typicalFree)];
+    credits = [installmentVariant(view, views, T, amount, products.installment, gate, R), cardVariant(view, views, amount, products.card, gate, R, bankSeries ? view.typicalFree : typicalFree)];
   }
   const shownCredit = credits.filter((x) => x.variant).map((x) => x.variant).sort(byOverpay);
   const hidden = credits.filter((x) => x.hidden).map((x) => x.hidden);
@@ -1095,11 +1113,14 @@ export function purchaseScenario(input) {
     gate: exclusive ? [exclusive] : gate,
     statementsChecked: false,
     preliminary: stUse && shownCredit.length > 0,
+    // кредит посчитан только по данным банка, хотя в календаре есть выписка: под ним — пометка и ссылка в «Мои данные»
+    bankOnly: !!bankSeries && shownCredit.length > 0,
     hint: exclusive === 'no_offers_consent' ? consentHintOf(inp.consent, R) : null,
   };
   const lines = [
     'scenario.note.calc', 'scenario.why.title',
-    ...(mode === 'bank' ? ['scenario.why.purchase', ...(basis === 'bank_statement' ? ['scenario.why.statement'] : [])] : ['scenario.why.purchase.statements']),
+    // с выпиской: без согласия на её учёт — «кредит посчитан только по данным банка», с согласием — расчёт предварительный
+    ...(mode === 'bank' ? ['scenario.why.purchase', ...(basis === 'bank_statement' ? [stUse ? 'scenario.why.statement_on' : 'scenario.why.statement'] : [])] : ['scenario.why.purchase.statements']),
     'purchase.privacy',
     ...(credit.hint === 'consent.offers.update' ? ['consent.offers.update', 'consent.offers.update_btn'] : credit.hint ? [credit.hint] : hidden.length ? ['scenario.credit.none'] : []),
   ];
@@ -1122,7 +1143,7 @@ export function purchaseScenario(input) {
 // ---------------------------------------------------------------------
 // Проверка карточки и ссылка на продукт
 // ---------------------------------------------------------------------
-/** Порядок кредитных вариантов: по возрастанию переплаты в рублях, при равной — рассрочка раньше карты (СЦ-3). */
+/** Порядок кредитных вариантов: по возрастанию переплаты в рублях, при равной — кредит на покупку раньше карты (СЦ-3). */
 const byOverpay = (a, b) => num(a.overpay) - num(b.overpay) || CREDIT_IDS.indexOf(a.id) - CREDIT_IDS.indexOf(b.id);
 const ALLOWED_HIDDEN = Object.freeze(['id', 'kind', 'reasons', 'none']);
 
@@ -1503,7 +1524,7 @@ export function scenarioShownEvents(sc) {
 
 /**
  * Действие клиента → события журнала и действие для частоты. Решение (перевод, план, «Оставить как есть») пишет
- * и выбор варианта; choose — выбор без действия (раскрыл вариант, посмотрел сроки рассрочки).
+ * и выбор варианта; choose — выбор без действия (раскрыл вариант, посмотрел сроки кредита).
  */
 const ACTIONS = Object.freeze({
   choose: { events: ['variant'], guard: null },
@@ -1574,7 +1595,7 @@ export function auditScenarioEvents(events) {
     if (!e || typeof e.name !== 'string' || !(e.name.startsWith('scenario_') || e.name.startsWith('purchase_'))) continue;
     const keys = EVENT_PARAMS[e.name];
     if (!keys) { problems.push([e.name, null, 'unknown_event']); continue; }
-    const p = e.params && typeof e.params === 'object' ? e.params : Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'name' && k !== 'ts'));
+    const p = e.params && typeof e.params === 'object' ? e.params : Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'name' && k !== 'ts' && k !== 'stream'));
     for (const [k, v] of Object.entries(p)) {
       if (!keys.includes(k)) { problems.push([e.name, k, 'unknown_param']); continue; }
       if (v == null) continue;
@@ -1669,7 +1690,7 @@ function bankPayouts(state, from, to) {
   return list.sort(byDate);
 }
 
-/** Долги клиента в банке на дату date: использованный кредитный лимит до выплаты, рассрочка до последнего платежа. */
+/** Долги клиента в банке на дату date: использованный кредитный лимит до выплаты, кредит на покупку до последнего платежа. */
 function activeDebts(state, date) {
   const out = [];
   for (const p of state.products || []) {
@@ -1738,7 +1759,8 @@ export function payoutScenarioInput(state, opts = {}) {
   const payout = list.filter((p) => kinds.includes(p.kind) && p.date <= date && diffDays(p.date, date) <= R.payoutWindowDays).pop();
   if (!payout) return null;
   const basis = basisCode(opts.basis || basisOf(state));
-  const bankState = basis === 'bank_statement' ? opts.bankState || bankOnly(state) : null;
+  const ownExtra = walletIn(state) > 0 || Number(state.limitCut) > 0;
+  const bankState = basis === 'bank_statement' || ownExtra ? opts.bankState || bankOnly(state) : null;
   const main = seriesFrom(scenarioProjection(state, until), date, ctx.asOf);
   // прогноза только по данным банка нет — расчёт вернёт no_bank_forecast (СЦ-30)
   const bank = bankState ? seriesFrom(scenarioProjection(bankState, until), date, ctx.asOf) : null;
@@ -1749,7 +1771,7 @@ export function payoutScenarioInput(state, opts = {}) {
     date, payout: { date: payout.date, kind: payout.kind, amount: payout.amount },
     nextPayout: next ? { date: next.date, kind: next.kind, amount: next.amount } : null,
     nextSame: nextSame ? { date: nextSame.date, kind: nextSame.kind } : null,
-    balance: main.balance, days: main.days,
+    balance: main.balance, days: main.days, ownExtra,
     bankBalance: bank ? bank.balance : null, bankDays: bank ? bank.days : null,
     spendHistory: ctx.history ? ctx.history.days.map((d) => d.amount) : [],
     savings: stateSavings(state, opts.savings),
@@ -1762,8 +1784,8 @@ export function payoutScenarioInput(state, opts = {}) {
 }
 
 /**
- * PurchaseInput из состояния модели: прогноз на год вперёд (и на срок рассрочки или плана по карте после даты покупки
- * плюс месяц), накопительный счёт, предодобренные рассрочка и кредитная карта, доход и платежи по кредитам банка,
+ * PurchaseInput из состояния модели: прогноз на год вперёд (и на срок кредита на покупку или плана по карте после даты покупки
+ * плюс месяц), накопительный счёт, предодобренные кредит на покупку и кредитная карта, доход и платежи по кредитам банка,
  * поступления и списания по месяцам. «Сегодня» — as_of контекста (в «Мои выписки» — дата устройства).
  * opts: { amount, date, purpose, consent, basis, bankState, useSavings, savings, risk, rules }.
  */
@@ -1782,7 +1804,8 @@ export function purchaseScenarioInput(state, opts = {}) {
   const until = [addDays(today, R.projectionDays), addDays(addMonths(date > today ? date : today, term), R.tailDays + 1)].sort().pop();
   const proj = scenarioProjection(state, until);
   const basis = basisCode(opts.basis || basisOf(state));
-  const bank = bankData && basis === 'bank_statement' ? scenarioProjection(opts.bankState || bankOnly(state), until) : null;
+  const ownExtra = bankData && (walletIn(state) > 0 || Number(state.limitCut) > 0);
+  const bank = bankData && (basis === 'bank_statement' || ownExtra) ? scenarioProjection(opts.bankState || bankOnly(state), until) : null;
   const s = settingsOf(state);
   const income = bankData ? Math.round(num(s.gross) * (1 - num(ctx.ndfl, 0.13))) : 0;
   const debtPayments = bankData ? (state.products || []).reduce((sum, p) => {
@@ -1790,11 +1813,11 @@ export function purchaseScenarioInput(state, opts = {}) {
     if (p.type === 'limit' && p.date <= today && today < p.payday) return sum + num(p.limit) + num(p.cost);
     return sum;
   }, 0) : 0;
-  // ставка рассрочки — из её условий; в демо её нет — ставка предодобренного лимита (условно)
+  // ставка кредита на покупку — из его условий; в демо её нет — ставка предодобренного лимита (условно)
   const instRate = ins ? (ins.rate_apr != null ? ins.rate_apr : cl ? cl.rate_apr : null) : null;
   return {
     today, amount: opts.amount, date, purpose: opts.purpose || 'purchase',
-    balance: proj.opening, days: proj.days, horizonEnd: ctx.horizonEnd,
+    balance: proj.opening, days: proj.days, horizonEnd: ctx.horizonEnd, ownExtra,
     bankBalance: bank ? bank.opening : null, bankDays: bank ? bank.days : null,
     spendHistory: ctx.history ? ctx.history.days.map((d) => d.amount) : [],
     savings: stateSavings(state, opts.savings),

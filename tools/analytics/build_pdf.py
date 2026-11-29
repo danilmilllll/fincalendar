@@ -13,6 +13,16 @@
   python -X utf8 tools/analytics/build_pdf.py --html-only
   python -X utf8 tools/analytics/build_pdf.py --check    # только проверки готового PDF
 
+Проверки при сборке и в режиме --check:
+  - числа финансовой модели: фрагменты исходника сверяются со значениями
+    docs/analytics/finmodel-data.json (NPV, окупаемость, цена пилота, гейт 1,
+    юнит-экономика, торнадо, рычаги, ценность сделанной работы, расписание),
+    плюс список устаревших значений прошлых версий;
+  - в PDF только интернет-ссылки, нет локальных путей и заглушек,
+    метаданные, оглавление, число страниц.
+Содержание — с номерами страниц: второй проход рендера подставляет номера,
+найденные в первом, и повторяет, пока они не сойдутся.
+
 Сторонние пакеты: playwright (Python, системный Chrome) и pymupdf — уже
 используются в репозитории. Конвертер Markdown — свой, минимальный:
 заголовки, абзацы, списки, таблицы, жирный, курсив, код, ссылки, картинки,
@@ -293,6 +303,7 @@ tbody tr:nth-child(even) td { background: #F6F9FE; }
 table.img-row td, table.img-row th { text-align:center; background:#fff; border:0; vertical-align: top; }
 table.img-row th { background:#fff; color: var(--muted); font-weight:700; }
 table.img-row.cols3 img { max-height: 98mm !important; }
+table.img-row.cols2 img { max-height: 100mm !important; }
 table.img-row img { max-height: 112mm; max-width: 100%; border-radius: 3mm; border: 0.3mm solid var(--line); }
 figure { margin: 2mm 0 3mm; text-align:center; }
 figure img { max-width: 100%; max-height: 120mm; border-radius: 3mm; border: 0.3mm solid var(--line); }
@@ -301,9 +312,11 @@ figure img { max-width: 100%; max-height: 120mm; border-radius: 3mm; border: 0.3
 .toc { page-break-after: always; }
 .toc h2 { page-break-before: auto; break-before: auto; }
 .toc ol { list-style: none; padding: 0; margin: 0; }
-.toc li { display:flex; gap: 3mm; padding: 0.7mm 0; font-size: 9.6pt; border-bottom: 0.3mm dotted var(--line); }
-.toc li.l3 { padding-left: 7mm; font-size: 8.8pt; color: var(--muted); }
-.toc a { color: inherit; word-break: normal; }
+.toc li { display:flex; gap: 3mm; padding: 0.25mm 0; font-size: 9.2pt; line-height: 1.38; border-bottom: 0.3mm dotted var(--line); }
+.toc li.l2 { font-weight: 700; margin-top: 0.6mm; }
+.toc li.l3 { padding-left: 7mm; font-size: 8.5pt; color: var(--muted); }
+.toc a { color: inherit; word-break: normal; flex: 1; }
+.toc .pg { margin-left: auto; min-width: 8mm; text-align: right; font-variant-numeric: tabular-nums; }
 .pb { page-break-after: always; break-after: page; }
 """
 
@@ -320,7 +333,7 @@ def font_css() -> str:
     return "\n".join(parts)
 
 
-def build_html() -> tuple[str, Converter]:
+def build_html(pages: list[int] | None = None) -> tuple[str, Converter]:
     md = SRC.read_text(encoding="utf-8")
     # Обложка: всё до первого «## » — титульная страница.
     m = re.search(r"^## ", md, re.M)
@@ -341,9 +354,10 @@ def build_html() -> tuple[str, Converter]:
 
     body = conv.convert(body_md)
     body = body.replace("<h2 ", '<h2 class="first" ', 1)
+    pg = (lambda i: f'<span class="pg">{pages[i]}</span>') if pages else (lambda i: '<span class="pg">00</span>')
     toc_items = "".join(
-        f'<li class="l{lvl}"><a href="#{hid}">{esc(t) if "&" not in t else t}</a></li>'
-        for lvl, t, hid in conv.toc)
+        f'<li class="l{lvl}"><a href="#{hid}">{esc(t) if "&" not in t else t}</a>{pg(i)}</li>'
+        for i, (lvl, t, hid) in enumerate(conv.toc))
     note = f'<div class="note" style="margin-top:6mm">{conv.inline(note_md)}</div>' if note_md else ""
     toc = f'<section class="toc"><h2 id="soderzhanie">Содержание</h2><ol>{toc_items}</ol>{note}</section>'
 
@@ -384,6 +398,23 @@ def render_pdf(html_path: Path, pdf_path: Path) -> None:
         raise BuildError(f"HTML сделал сетевые запросы: {external[:3]}")
 
 
+def locate_headings(pdf_path: Path, toc: list[tuple[int, str, str]]) -> list[int]:
+    """Номера страниц (с 1) для заголовков оглавления."""
+    import pymupdf
+
+    doc = pymupdf.open(str(pdf_path))
+    pages, start = [], 2  # обложка и содержание
+    for lvl, text, _ in toc:
+        plain = html.unescape(re.sub(r"<[^>]+>", "", text)).replace(" ", " ")
+        found = next((pno for pno in range(start, doc.page_count) if doc[pno].search_for(plain[:40])), None)
+        if found is None:
+            raise BuildError(f"заголовок не найден в PDF: {plain}")
+        start = found
+        pages.append(found + 1)
+    doc.close()
+    return pages
+
+
 def finish_pdf(pdf_path: Path, toc: list[tuple[int, str, str]]) -> None:
     import pymupdf
 
@@ -410,6 +441,169 @@ def finish_pdf(pdf_path: Path, toc: list[tuple[int, str, str]]) -> None:
     doc.save(str(tmp), garbage=3, deflate=True)
     doc.close()
     tmp.replace(pdf_path)
+
+
+# ---------------------------------------------------------------- числа финмодели
+
+FINMODEL = ROOT / "docs" / "analytics" / "finmodel-data.json"
+NB = "&nbsp;"
+MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август",
+          "сентябрь", "октябрь", "ноябрь", "декабрь"]
+
+
+def _num(x: float, nd: int = 1, sign: bool = False) -> str:
+    s = f"{abs(x):.{nd}f}".replace(".", ",")
+    if sign:
+        return ("−" if x < 0 else "+") + s
+    return ("−" + s) if x < 0 else s
+
+
+def _pct(x: float, nd: int = 1) -> str:
+    return _num(x * 100, nd)
+
+
+def _mln(x: float, sign: bool = True) -> str:
+    return f"{_num(x, 1, sign)}{NB}млн{NB}₽"
+
+
+def _month(n: int) -> str:
+    """Месяц модели → «июль 2027» (месяц 1 — январь 2027)."""
+    return f"{MONTHS[(n - 1) % 12]} {2027 + (n - 1) // 12}"
+
+
+def _thousands(x: float) -> str:
+    s = f"{round(x):,}".replace(",", NB)
+    return s
+
+
+def number_checks(d: dict) -> list[tuple[str, str]]:
+    """Пары (что проверяем, фрагмент, который обязан быть в исходнике PDF)."""
+    s, g, sl, wv = d["summary"], d["gate"], d["slide"], d["work_value"]
+    tl = d["metrics_handoff"]["timeline_base"]
+    sc = d["scenarios"]
+    ue = sl["unit_economics_2029"]
+    out: list[tuple[str, str]] = []
+    add = lambda what, frag: out.append((what, frag))
+
+    # календарь модели совпадает с подписями в данных
+    for key, label in tl["calendar"].items():
+        n = tl.get(key)
+        if isinstance(n, int) and n <= 60 and label != _month(n):
+            raise BuildError(f"месяц {key}: в данных «{label}», по счёту {_month(n)}")
+
+    add("NPV за 3 и 5 лет", f"за 3{NB}года (2027–2029) {_mln(s['npv_3y_mln_rub'])}; за 5{NB}лет {_mln(s['npv_5y_mln_rub'])}")
+    tail = lambda label: label.split("— ", 1)[-1]
+    add("простая окупаемость", tail(s["payback_label"]))
+    add("дисконтированная окупаемость", tail(s["discounted_payback_label"]))
+    add("ROI за 3 года", f"— {_pct(s['roi_3y'])}{NB}%")
+    add("пиковое финансирование", _mln(sc["base"]["peak_funding_mln_rub"], False))
+    c = sc["base"]["costs_total_by_year_mln_rub"]
+    add("затраты 2027 и 2028", f"{_num(c[0])} и {_num(c[1])}{NB}млн{NB}₽")
+    add("юнит-экономика: доход", f"{_num(ue['revenue_rub'])}{NB}₽")
+    add("юнит-экономика: маржинальный доход", f"{_num(ue['contribution_rub'])}{NB}₽")
+    add("юнит-экономика: прибыль", f"прибыль {_num(ue['profit_rub'])}{NB}₽")
+    add("безубыточность: активные", f"{_thousands(ue['break_even_active_users'])} активных пользователей — подключение {_pct(ue['break_even_connection_share'])}{NB}%")
+    add("ценность для клиента", f"{round(s['client_net_benefit_rub_per_active_user_year'])}{NB}₽ в год")
+    add("цена пилота", f"{_mln(g['pilot_price_mln_rub'], False)} до налога")
+    pp, po = g["pilot_price_pess_opt_mln_rub"]
+    add("цена пилота, пессимистичный и оптимистичный", f"в пессимистичном сценарии — {_mln(pp, False)}, в оптимистичном — {_mln(po, False)}")
+    add("порог гейта 1", f"не ниже {_pct(s['gate1_threshold_active_users_share_of_test_group'], 2)}{NB}%")
+    add("порог гейта 1 через активность", f"{_pct(s['gate1_threshold_active_users_share_via_r1'], 2)}{NB}%, когда ниже базы активность")
+    add("база гейта 1", f"в базе — {_pct(g['base_values']['active_users_share_of_test_group'], 2)}{NB}%")
+    add("порог u", f"| {_pct(s['gate1_threshold_u'])}{NB}% | 1,7 п.{NB}п. |")
+    add("безубыточность по подключению", f"| {_pct(s['break_even_connection_share_2029_annual'])}{NB}% |")
+    add("NPV 5 лет = 0", f"| {_pct(s['break_even_connection_share_5y'])}{NB}% |")
+    add("NPV 3 года = 0", f"| {_pct(s['break_even_connection_share_3y'])}{NB}% |")
+    add("NPV вперёд от гейта", f"в базовом сценарии — {_mln(s['forward_npv_decision_mln_rub'])}")
+    add("опцион", f"не ниже {_pct(s['option_break_even_probability_full_world'])}{NB}%, если бы гейт")
+    add("опцион, видимый гейту", f"не ниже {_pct(s['option_break_even_probability_gate_visible'])}{NB}% — для того")
+    add("худший случай", f"{_mln(s['weak_effects_max_loss_pre_tax_mln_rub'], False)} к месяцу {s['weak_effects_max_loss_month']}, NPV за 5{NB}лет {_mln(s['weak_effects_npv_5y_mln_rub'])}")
+    add("пересмотры", f"месяц {s['review1_month']} — проверка инвариантов и активности, месяц {s['review2_month']} — экономическое решение по NPV вперёд с месяца {s['review2_month'] + 1} до месяца 60")
+    for key in ("pess", "opt"):
+        x = sc[key]
+        add(f"NPV, {key}", f"| {_mln(x['npv_3y_mln_rub'])} | {_mln(x['npv_5y_mln_rub'])} |")
+    add("окупаемость оптимистичного", tail(sc["opt"]["payback_label"]))
+    add("доля кредита в доходе", f"{_pct(s['credit_share_of_revenue_npv_3y'])}{NB}% дохода за 3{NB}года")
+    add("рост конверсии кредита", f"в {_num(s['credit_conversion_multiplier_to_pay_back_alone'])} раза")
+    add("эффекты раскатки", f"{_pct(s['rollout_drivers_share_of_revenue_npv_3y'])}{NB}% дохода модели")
+    add("мощность удержания", f"около {_pct(s['power_retention_rollout'], 0)}{NB}% при группе 10{NB}% и {_pct(s['power_retention_holdout20'], 0)}{NB}% при 20{NB}%")
+    lead = sl["leader"]
+    add("банк-лидер", f"NPV за 3{NB}года — {_mln(lead['npv_3y_mln_rub'])}, за 5{NB}лет — {_mln(lead['npv_5y_mln_rub'])}, простая окупаемость — месяц {lead['payback_month']}")
+    add("запас банка-лидера", f"при росте всех затрат на {_pct(lead['cost_margin_3y'], 0)}{NB}%")
+    for row in sl["tornado_top7"]:
+        add(f"торнадо: {row['name']}", f"| {_mln(row['npv_pess'])} | {_mln(row['npv_opt'])} |")
+    for row in sl["levers"]:
+        add(f"рычаг: {row['name'][:40]}", f"| {_mln(row['delta_npv_3y_mln_rub'])} | {_mln(row['delta_npv_5y_mln_rub'])} |")
+    shares = {r["driver"]: r["revenue_share_3y"] for r in sl["pilot_vs_rollout"]}
+    for drv, label in [("Удержание зарплатных клиентов", "Удержание зарплатных клиентов"),
+                       ("Потери по кредитным картам действующих держателей", "Снижение потерь по кредитным картам действующих держателей"),
+                       ("Траты по карте банка", "Траты по карте банка"),
+                       ("Партнёрские офферы", "Партнёрские предложения"),
+                       ("Обращения в контакт-центр", "Меньше обращений в контакт-центр"),
+                       ("Накопительные цели", "Накопительные цели"),
+                       ("Кредит в момент нехватки: конверсии и ранний риск", "Кредит в момент нехватки")]:
+        add(f"доля дохода: {label}", f"| {label} | {_pct(shares[drv])}{NB}% |")
+    add("доля дохода: раннее взыскание", f"Ещё {_pct(shares['Экономия на раннем взыскании'])}{NB}% — экономия на раннем взыскании")
+    add("доля дохода: сценарий выплаты", f"уменьшает доход на {_pct(-shares['Сценарий выплаты: остатки'])}{NB}%")
+    b, fs, nsh = wv["base"]["mvp_v3"], wv["base"]["from_scratch"], wv["if_phase_not_shortened"]["mvp_v3"]
+    add("ценность работы: команда", f"| {_num(b['team_fte_months_mvp'])} FTE-месяца | {_num(nsh['team_fte_months_mvp'])} FTE-месяца | {_num(fs['team_fte_months_mvp'])} FTE-месяца |")
+    add("ценность работы: ИТ банка", f"| {_num(b['bank_it_fte_months_mvp'])} FTE-месяца | {_num(nsh['bank_it_fte_months_mvp'])} FTE-месяца | {_num(fs['bank_it_fte_months_mvp'])} FTE-месяца |")
+    add("ценность работы: старт пилота", f"| месяц {b['start_month']} ({_month(b['start_month'])}) | месяц {nsh['start_month']} ({_month(nsh['start_month'])}) | месяц {fs['start_month']} ({_month(fs['start_month'])}) |")
+    add("ценность работы: цена пилота", f"| {_mln(b['pilot_price_mln_rub'], False)} | {_mln(nsh['pilot_price_mln_rub'], False)} | {_mln(fs['pilot_price_mln_rub'], False)} |")
+    add("ценность работы: NPV 3", f"| {_mln(b['npv_3y_mln_rub'])} | {_mln(nsh['npv_3y_mln_rub'])} | {_mln(fs['npv_3y_mln_rub'])} |")
+    add("ценность работы: NPV 5", f"| {_mln(b['npv_5y_mln_rub'])} | {_mln(nsh['npv_5y_mln_rub'])} | {_mln(fs['npv_5y_mln_rub'])} |")
+    add("ценность работы: окупаемость", f"| месяц {b['payback_month']} | месяц {nsh['payback_month']} | месяц {fs['payback_month']} |")
+    vr = wv["value_range_base"]
+    rng = lambda pair: f"{_num(pair[0])}–{_num(pair[1])}{NB}млн{NB}₽"
+    add("диапазон ценности", f"цена пилота ниже на {rng(vr['pilot_price_lower_mln_rub'])}, NPV за 3{NB}года выше на {rng(vr['npv_3y_higher_mln_rub'])}")
+    add("окупаемость раньше", f"раньше на {vr['payback_earlier_months'][0]}–{vr['payback_earlier_months'][1]} месяца")
+    add("месяц раскатки в окне", f"{_mln(vr['window_month_npv_3y_mln_rub'], False)} даёт лишний месяц раскатки")
+    rc = wv["rights_cost_break_even_mln_rub"]
+    add("цена прав", f"не выше {_mln(rc['phase_as_modelled'], False)} до налога ({_mln(rc['phase_not_shortened'], False)}, если фаза не сократится)")
+    pt = wv["packages_total"]
+    add("пакеты: команда", f"{_num(pt['team_fte_months_mvp_v3'])} FTE-месяца вместо {round(pt['team_fte_months_from_scratch'])}")
+    add("пакеты: ИТ банка", f"{round(pt['bank_it_fte_months_mvp_v3'])} FTE-месяцев в обоих случаях")
+    m0, m1 = tl["mvp_phase_months"]
+    p0, p1 = tl["pilot_months"]
+    add("фаза MVP", f"месяцы {m0}–{m1} ({MONTHS[m0 - 1]}–{_month(m1)})")
+    add("пилот", f"месяцы {p0}–{p1} ({MONTHS[p0 - 1]}–{_month(p1)})")
+    add("гейт 1", f"месяц {tl['gate_month']} ({_month(tl['gate_month'])})")
+    add("раскатка", f"с месяца {tl['scale_start_month']} ({_month(tl['scale_start_month'])})")
+    add("партнёрские предложения", f"с месяца {tl['partner_offers_month']} ({_month(tl['partner_offers_month'])})")
+    add("пересмотр 1", f"месяц {tl['review1_month']} ({_month(tl['review1_month'])})")
+    add("пересмотр 2", f"месяц {tl['review2_month']} ({_month(tl['review2_month'])})")
+    add("гейт 2: лимит до зарплаты", f"с месяца {tl['bridge_for_all_month']} ({_month(tl['bridge_for_all_month'])})")
+    add("гейт 2: кредит на крупный платёж", f"с месяца {tl['installment_for_all_month']} ({_month(tl['installment_for_all_month'])})")
+    pe = wv["by_scenario"]["pess"]["mvp_v3"]
+    add("пессимистичное расписание", f"пилот — с месяца {pe['start_month']} ({_month(pe['start_month'])}), гейт 1 — месяц {pe['gate_month']} ({_month(pe['gate_month'])}), раскатка — с месяца {pe['scale_start_month']} ({_month(pe['scale_start_month'])})")
+    nd = d["new_data_potential"]
+    add("потенциал новых данных", f"+{_num(nd['profit_before_tax_uplift_mln_rub']['total_3y'], 2)}{NB}млн{NB}₽, NPV {_num(nd['npv_3y_uplift_mln_rub'], 2)}{NB}млн{NB}₽")
+    conn = next(r for r in d["sensitivity"]["tornado"] if r.get("parameter") == "conn_share")
+    add("цена ошибки подключения", f"при подключении {_pct(conn['values']['pess'], 0)}{NB}% NPV за 5{NB}лет {_mln(conn['npv_5y_mln_rub']['pess'])}, при {_pct(conn['values']['opt'], 0)}{NB}% — {_mln(conn['npv_5y_mln_rub']['opt'])}")
+    return out
+
+
+# Числа прошлых версий: их не должно остаться в исходнике.
+STALE = ["6,06&nbsp;%", "175,3", "161,7", "76,1&nbsp;₽", "455&nbsp;₽", "321&nbsp;329", "7,3&nbsp;%", "13,6&nbsp;%",
+         "42,4 раза", "−142,6", "−181,3", "+285,4", "+769,4", "−25,8&nbsp;%", "месяц 55", "+11,7&nbsp;млн",
+         "+73,8", "+335,5", "245 тестов", "788 из 788", "935&nbsp;251", "52,9", "76,5", "47,4&nbsp;млн", "«мостик»", "FTP"]
+
+
+def check_numbers(md: str) -> list[str]:
+    import json
+
+    d = json.loads(FINMODEL.read_text(encoding="utf-8"))
+    problems = []
+    checks = number_checks(d)
+    for what, frag in checks:
+        if frag not in md:
+            problems.append(f"число не совпадает с finmodel-data.json ({what}): нет «{frag}»")
+    for st in STALE:
+        if st in md:
+            problems.append(f"устаревшее число или термин: «{st}»")
+    print(f"Числа финмодели: проверено фрагментов {len(checks)}, расхождений {len([p for p in problems if p.startswith('число')])}; "
+          f"устаревших значений {len([p for p in problems if p.startswith('устаревшее')])}")
+    return problems
 
 
 # ---------------------------------------------------------------- проверки
@@ -489,15 +683,28 @@ def main() -> int:
             if args.html_only:
                 return 0
             render_pdf(OUT_HTML, OUT_PDF)
+            # второй проход: номера страниц в содержании
+            pages = locate_headings(OUT_PDF, conv.toc)
+            for _ in range(3):
+                doc, conv = build_html(pages)
+                OUT_HTML.write_text(doc, encoding="utf-8", newline="\n")
+                render_pdf(OUT_HTML, OUT_PDF)
+                again = locate_headings(OUT_PDF, conv.toc)
+                if again == pages:
+                    break
+                pages = again
+            else:
+                raise BuildError("номера страниц в содержании не сошлись за 3 прохода")
             finish_pdf(OUT_PDF, conv.toc)
-        problems = check_pdf(OUT_PDF)
+        problems = check_numbers(SRC.read_text(encoding="utf-8"))
+        problems += check_pdf(OUT_PDF)
         print(summary(OUT_PDF))
         if problems:
             print("Проверки не пройдены:")
             for p in problems:
                 print("  -", p)
             return 1
-        print("Проверки пройдены: метаданные, число страниц, оглавление, только интернет-ссылки, нет локальных путей")
+        print("Проверки пройдены: числа финмодели, метаданные, число страниц, оглавление, только интернет-ссылки, нет локальных путей")
         return 0
     except BuildError as e:
         print(f"Ошибка сборки: {e}", file=sys.stderr)

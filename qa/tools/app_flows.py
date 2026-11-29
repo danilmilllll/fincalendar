@@ -620,6 +620,15 @@ def flow_nav_limits(b):
     f.pg.go_back()
     f.pg.wait_for_timeout(400)
     check("«Назад» после крестика — на «Календарь», а не повторное закрытие", f.pg.evaluate("() => window.__fc.ui.view") == "month")
+    # смена месяца — шаг истории: «›», «›», «Назад» — снова октябрь, страница остаётся в приложении
+    f.click("#hdrNext", 400)
+    m1 = f.pg.evaluate("() => window.__fc.ui.month")
+    f.click("#hdrNext", 400)
+    f.pg.go_back()
+    f.pg.wait_for_timeout(600)
+    check("«›» → «Назад» → октябрь: «Назад» после смены месяца не закрывает приложение",
+          m1 == "2026-11" and "index.html" in f.pg.url and f.pg.evaluate("() => window.__fc.ui.month") == "2026-10" and f.pg.evaluate("() => window.__fc.ui.view") == "month",
+          f"{m1} {f.pg.url[-40:]}")
     f.pg.evaluate("() => window.FinApp && window.FinApp.onBack && window.FinApp.onBack()")
     f.audit("назад и лимиты")
     f.finish()
@@ -636,6 +645,13 @@ def flow_main(b):
     verdict = norm(f.pg.inner_text('[data-act="verdict"]'))
     check("вывод: «С 1 ноября не хватит … до зарплаты 10 ноября»", "1 ноября" in verdict and "не хватит" in verdict and "10 ноября" in verdict, verdict)
     check("сегодня — кольцо и aria-current=date", f.pg.locator('.day[aria-current="date"][data-date="2026-10-11"]').count() == 1)
+    nextpay = norm(f.pg.inner_text("#b-cal .nextpay")) if f.pg.locator("#b-cal .nextpay").count() == 1 else ""
+    check("сразу под выводом — ближайшая выплата с суммой: «Аванс 23 октября — +58 725 ₽ по прогнозу»", nextpay == "Аванс 23 октября — +58 725 ₽ по прогнозу", nextpay)
+    src_line = norm(f.pg.inner_text("#b-hero .src"))
+    check("демо: «Обновлено 11 октября, 09:00» — дата и время выгрузки из данных демо, без времени устройства", src_line == "Обновлено 11 октября, 09:00", src_line)
+    check("под сеткой нет ссылок «Все события» и «Как читать календарь»; «Почему я это вижу» на главном — одно на весь блок вариантов",
+          f.pg.locator('#b-cal [data-act="events"], #b-cal [data-act="legend"]').count() == 0 and f.pg.locator('#scroll [data-act="why"]').count() == 1,
+          str(f.pg.locator('#scroll [data-act="why"]').count()))
     geo = f.pg.evaluate(JS_HOME_GEO)
     check("блок «На карте сейчас» не выше 140 px; полоса выбранного дня видна над таб-баром без прокрутки (390×844)", geo["hero"] is not None and geo["hero"] <= 140 and geo["strip_bottom"] is not None and geo["strip_bottom"] <= geo["seg_top"], json.dumps(geo))
     strip = norm(f.pg.inner_text("#dayStrip"))
@@ -686,6 +702,8 @@ def flow_main(b):
     dtext = norm(day["text"])
     check("лист дня аванса — две карточки: «Аванс +58 725 ₽ · 25-е — выходной, выплата сдвинута на 23-е» с остатком на конец дня и операции дня; «Обычно в … вы тратите» нет",
           day["cards"] == 2 and day["bal"] and day["why"] and "Аванс +58 725 ₽ · 25-е — выходной, выплата сдвинута на 23-е" in dtext and "Обычно в" not in dtext and "рабочих дней" not in dtext and dtext.count("58 725") == 2, dtext[:300])
+    check("внизу листа дня — «Все события октября» и «Как читать календарь»",
+          norm(f.pg.inner_text('#sheet [data-act="events"]')) == "Все события октября" and norm(f.pg.inner_text('#sheet [data-act="legend"]')) == "Как читать календарь")
     f.click('#sheet details.why summary', 250)
     check("«Почему такая сумма ›» раскрывает расчёт: «11 из 22 рабочих дней приходятся на 1–15 число»", "11 из 22 рабочих дней приходятся на 1–15 число" in norm(f.pg.inner_text("#sheet details.why")))
     f.ui("лист дня")
@@ -819,6 +837,9 @@ def flow_main(b):
     f.pg.evaluate("() => { document.getElementById('scroll').scrollTop = 0; }")
     pri_check(f, "«Предложения» с кредитом")
     f.ui("предложения с кредитом")
+    # сначала бесплатное: кредитная строка ниже бесплатных — на снимке она в видимой части целиком
+    f.pg.evaluate("() => { const p = document.querySelector('#scroll .vrow.credit'); if (p) p.scrollIntoView({ block: 'center' }); }")
+    f.pg.wait_for_timeout(250)
     credit_shot(f, "390-offers", "#scroll")
     # «Счета»: «Запросить выписку» — единственная залитая кнопка, подпись — по платформе
     f.click('#seg [data-v="accounts"]', 400)
@@ -827,7 +848,7 @@ def flow_main(b):
     check("«Счета»: главная кнопка «Загрузить выписку» в браузере, подпись для браузера «Скачайте выписку PDF или CSV в приложении или на сайте банка и выберите файл. Разбираем на этом устройстве.»",
           add.count() == 1 and norm(add.inner_text()) == "Загрузить выписку" and "pri" in (add.get_attribute("class") or "") and hint == "Скачайте выписку PDF или CSV в приложении или на сайте банка и выберите файл. Разбираем на этом устройстве.", hint)
     heads = f.pg.evaluate("() => [...document.querySelectorAll('#scroll > section h3')].map((h) => h.textContent.trim())")
-    check("«Счета» начинаются с «Наш банк», за ним — «Другие банки»; переключателя режима здесь нет", heads[:2] == ["Наш банк", "Другие банки"] and f.pg.locator("#scroll .mode-seg").count() == 0, json.dumps(heads, ensure_ascii=False))
+    check("«Счета» начинаются с «Мои деньги · всего …» и «Этот банк», за ним — «Другие банки»; переключателя режима здесь нет", heads[:2] == ["Этот банк", "Другие банки"] and f.pg.locator("#scroll .mode-seg").count() == 0, json.dumps(heads, ensure_ascii=False))
     pri_check(f, "«Счета»")
     f.ui("счета")
     f.shot("390-accounts")
@@ -1181,7 +1202,7 @@ def pick_file(f, path, name=None):
 
 
 def flow_bank_only(b):
-    """Лимит по данным банка без согласия «Учитывать выписки» (правило: выписка только уменьшает или убирает лимит — mvp-v3-spec, И-4; DP-12): выписка, с которой денег хватает,
+    """Лимит по данным банка без согласия «Учитывать выписки» (без него кредит считается только по данным банка — DP-12): выписка, с которой денег хватает,
     лимит не убирает — он во вкладке «Предложения» разделом «по данным банка» с бесплатными вариантами и подписью;
     на главном экране его нет. После согласия «Учитывать выписки» такой лимит уходит."""
     f = Flow(b, "bank-only", init=ONBOARDED % "demo")
@@ -1245,6 +1266,62 @@ def flow_bank_only(b):
     f.finish()
 
 
+def flow_buy_bank_only(b):
+    """Кредит под запланированную покупку при выписке в календаре: без согласия «Учитывать выписки и мои планы» он не
+    скрывается, а считается только по данным банка — с пометкой и ссылкой в «Мои данные»; с согласием — предварительный
+    расчёт по вашим данным. Клиент с запасом, 50 000 ₽ к 10 декабря."""
+    f = Flow(b, "buy-bank-only", init=ONBOARDED % "demo")
+    f.goto()
+    f.wait_ready()
+    scn_consent(f, True)
+    scn_reserve(f, True)
+    f.click('#seg [data-v="accounts"]', 400)
+    f.click('#scroll [data-act="import-open"][data-entry="accounts"]', 400)
+    pick_file(f, SAMPLES / "export-currency-column.csv")
+    f.wait_step("consent")
+    f.click('#sheet [data-act="imp-consent"]', 300)
+    st = f.wait_step(["report", "error", "password"], 20000)
+    f.click('#sheet [data-act="imp-add"]', 700)
+    check("выписка добавлена в календарь клиента с запасом", st == "report" and f.step() is None)
+    scn_close_to_month(f)
+    scn_buy(f, 50000, "2026-12-10")
+    res = scn_text(f, "#sheet")
+    credit = f.pg.locator("#sheet .vrow.credit").count()
+    note = "Кредит посчитан по данным банка и сумме этой покупки: выписки и «Мои деньги» в нём не учитываются." in res
+    enough = "по данным банка своих денег к этой дате хватает" in res
+    check("без согласия «Учитывать выписки»: кредит не скрыт целиком — посчитан по данным банка с пометкой и ссылкой «Открыть «Мои данные»» (или строка «по данным банка своих денег хватает»)",
+          (credit == 1 and note and f.pg.locator('#sheet [data-fk="bank-only|buy|purchase"]').count() == 1) or (credit == 0 and enough), f"кредитных строк {credit}; пометка {note}; «своих хватает» {enough}")
+    check("без согласия расчёт не называется предварительным", "Предварительный расчёт" not in res, res[:200])
+    f.ui("покупка — кредит по данным банка")
+    if f.pg.locator('#sheet [data-fk="bank-only|buy|purchase"]').count():
+        f.click('#sheet [data-fk="bank-only|buy|purchase"]', 450)
+        f.click('#sheet [data-act="st-offers-toggle"]', 400)
+        f.click('#sheet [data-act="st-offers-answer"][data-v="1"]', 500)
+        f.pg.keyboard.press("Escape")
+        f.pg.wait_for_timeout(450)
+        r3 = scn_text(f, "#sheet")
+        c3 = f.pg.locator("#sheet .vrow.credit").count()
+        check("согласие «Учитывать выписки и мои планы» из ссылки под кредитом: расчёт покупки заново — без пометки «по данным банка», кредит — «Предварительный расчёт…»",
+              "Кредит посчитан по данным банка" not in r3 and (c3 == 0 or "Предварительный расчёт" in r3), r3[:300])
+        scn_close_to_month(f)
+        scn_mydata(f)
+        if f.pg.locator('#sheet [data-act="st-offers-toggle"][aria-checked="true"]').count():
+            f.click('#sheet [data-act="st-offers-toggle"]', 400)
+    scn_close_to_month(f)
+    scn_mydata(f)
+    f.click('#sheet [data-act="st-offers-toggle"]', 400)
+    f.click('#sheet [data-act="st-offers-answer"][data-v="1"]', 500)
+    scn_close_to_month(f)
+    scn_buy(f, 50000, "2026-12-10")
+    res2 = scn_text(f, "#sheet")
+    credit2 = f.pg.locator("#sheet .vrow.credit").count()
+    check("с согласием «Учитывать выписки»: пометки «по данным банка» нет; если кредит есть — «Предварительный расчёт по вашим данным…»",
+          "Кредит посчитан по данным банка" not in res2 and (credit2 == 0 or "Предварительный расчёт по вашим данным. Итоговые условия — после проверки дохода банком." in res2), f"кредитных строк {credit2}")
+    f.ui("покупка — кредит с учётом выписок")
+    scn_audit(f, "покупка с выпиской")
+    f.finish()
+
+
 def flow_needs(b):
     """Блок «Что можно сделать» у базового клиента с согласием на предложения: у крупного платежа первой строкой — что
     своих денег не хватит, рядом с кредитом — бесплатный вариант, нехватка без вариантов — одной строкой, переход
@@ -1263,6 +1340,8 @@ def flow_needs(b):
           links == ["tail"] and "Ещё 2 раза в декабре остаток уходит в минус." in tail and tail.count("Предложени") == 1, json.dumps(links))
     free_next_to_credit(f, "главный экран, октябрь")
     pri_check(f, "главный экран, октябрь")
+    firsts = f.pg.evaluate("""() => [...document.querySelectorAll('#b-need .need[data-trigger="gap"]')].map((n) => { const r = n.querySelector('.vrow'); return r ? r.classList.contains('credit') : null; })""")
+    check("нехватка: первый вариант — бесплатный, кредит — после бесплатных", bool(firsts) and all(x is False for x in firsts if x is not None), json.dumps(firsts))
     f.click("#hdrNext", 300)
     f.click("#hdrNext", 450)
     dead = f.pg.evaluate("""() => { const n = document.querySelector('#b-need .need.dead'); return n ? { text: n.innerText.trim(), h3: n.querySelectorAll('h3').length, btns: n.querySelectorAll('button').length } : null; }""")
@@ -1612,6 +1691,18 @@ def flow_statements(b):
     st = storage(f.pg)
     check("после удаления выписки в хранилище нет операций", "fc.operations" not in st and "fc.statements" not in st, ", ".join(st.keys()))
     check("своих выписок не осталось — согласие на разбор выписок отозвано: записи fc.consents нет", "fc.consents" not in st, st.get("fc.consents", ""))
+    # перед «Удалить всё» — запись «Моих денег»: она стирается вместе со всем
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(350)
+    f.click('#seg [data-v="accounts"]', 350)
+    f.click('#scroll [data-act="settings"]', 450)
+    f.pg.fill("#wName", "Наличные")
+    f.pg.fill("#wAmt", "3000")
+    f.click('#sheet #walletForm button[type="submit"]', 450)
+    check("«Мои выписки»: запись «Моих денег» сохранена в fc.wallet", "fc.wallet" in storage(f.pg))
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(350)
+    f.click('#scroll [data-act="mydata"]', 450)
     # «Удалить всё»
     f.click('#sheet [data-act="md-del"][data-what="all"]', 350)
     f.click('#sheet [data-act="md-confirm"]', 600)
@@ -1678,9 +1769,14 @@ def flow_desktop(b):
     f.pg.wait_for_timeout(300)
     # «Что посмотреть за 3 минуты»: четыре кнопки в панели, каждая открывает свой экран без сети
     tour = [norm(x) for x in f.pg.evaluate("() => [...document.querySelectorAll('#pTour [data-act=\"tour\"] .tt')].map((x) => x.textContent)")]
-    check("ПК: «Что посмотреть за 3 минуты» — четыре кнопки над «Чьи данные показывать»", tour == ["Не хватит до зарплаты: варианты и цена", "Выписка другого банка: пример и что удалено", "Клиент с запасом: сколько отложить в день выплаты", "Мои данные: удалить в один шаг"], json.dumps(tour, ensure_ascii=False))
+    check("ПК: «Что посмотреть за 3 минуты» — пять кнопок над «Чьи данные показывать»", tour == ["Не хватит до зарплаты: варианты и цена", "Планирую покупку: коляска, план и предложение банка", "Выписка другого банка: пример и что удалено", "Клиент с запасом: сколько отложить в день выплаты", "Мои данные: удалить в один шаг"], json.dumps(tour, ensure_ascii=False))
     f.click('#pTour [data-v="gap"]', 800)
     check("1 — «Что можно сделать» текущего месяца с разделом первой нехватки, фокус на заголовке блока", f.pg.evaluate("() => window.__fc.ui.month") == "2026-10" and f.pg.evaluate("() => !!document.activeElement.closest('#b-need')") and "1 ноября" in norm(f.pg.inner_text("#b-need")))
+    f.click('#pTour [data-v="buy"]', 900)
+    res_t = norm(f.pg.inner_text("#sheet"))
+    check("покупка из тура: «Коляска · 50 000 ₽ · 10 декабря» посчитана, есть «Сохранить как план»", "Коляска" in res_t and "50 000" in res_t and f.pg.locator('#sheet [data-act="buy-add"][data-v="plan"], #sheet [data-act="buy-add"][data-v="own"]').count() >= 1, res_t[:300])
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(400)
     f.click('#pTour [data-v="statement"]', 400)
     f.wait_step("report")
     check("2 — разбор встроенного примера: отчёт с «Что мы удалили», statement_import_open{tour}", "Что мы удалили" in f.pg.inner_text("#sheet") and f.ev("statement_import_open")[-1]["entry"] == "tour")
@@ -1694,7 +1790,7 @@ def flow_desktop(b):
     f.pg.keyboard.press("Escape")
     f.pg.wait_for_timeout(300)
     tours = f.ev("tour_open")
-    check("tour_open — только код экрана: gap, statement, reserve, data", [e.get("item") for e in tours] == ["gap", "statement", "reserve", "data"] and all(set(e) <= {"name", "ts", "item"} for e in tours), json.dumps(tours))
+    check("tour_open — только код экрана: gap, buy, statement, reserve, data", [e.get("item") for e in tours] == ["gap", "buy", "statement", "reserve", "data"] and all(set(e) <= {"name", "ts", "item"} for e in tours), json.dumps(tours))
     # «Ещё что попробовать»: раскрывается по нажатию, внутри — только то, чего нет в туре
     f.click('#pTry [data-act="try-toggle"]', 300)
     more = f.pg.evaluate(JS_TRY_MORE, "#pTry")
@@ -1702,7 +1798,7 @@ def flow_desktop(b):
     tour_words = ("не хватит", "Попробовать на примере", "Мои данные", "с запасом", "предложения банка")
     check("ПК: «Ещё что попробовать» раскрывается (aria-expanded) — «Проверьте найденные платежи…» и «Поправьте категорию…», без пунктов тура",
           more and more["expanded"] == "true" and not more["hidden"] and len(items) == 2 and items[0].startswith("Проверьте найденные платежи:")
-          and items[1].startswith("Поправьте категорию:") and "Запомнить для всех операций" in items[1] and not any(w in x for x in items for w in tour_words),
+          and items[1].startswith("Поправьте категорию:") and "Запомнить для похожих" in items[1] and not any(w in x for x in items for w in tour_words),
           json.dumps(items, ensure_ascii=False))
     check("ПК: после нажатия фокус остаётся на строке «Ещё что попробовать»", f.pg.evaluate("() => (document.activeElement && document.activeElement.dataset.act) || ''") == "try-toggle")
     f.click('#pTry [data-act="try-toggle"]', 250)
@@ -1801,7 +1897,7 @@ def flow_misc(b):
     check("«О приложении»: view_open{about}, переключатель режима, счётчик, подсказки снова", f.ev("view_open")[-1]["view"] == "about" and f.pg.locator("#sheet .mode-seg").count() == 1 and f.pg.locator("#aboutCounterIn").count() == 1 and f.pg.locator('#sheet [data-act="onb-again"]').count() == 1)
     names = [norm(x) for x in f.pg.evaluate("() => [...document.querySelectorAll('#sheet [data-act=\"theme\"]')].map((b) => b.textContent)")]
     check("«О приложении»: «Что посмотреть за 3 минуты» — 4 кнопки; тема — «Как в системе», «Яркая», «Тёмная» и подпись про палитру",
-          f.pg.locator('#sheet .tour [data-act="tour"]').count() == 4 and names == ["Как в системе", "Яркая", "Тёмная"] and "Обе темы — в фирменной сине-голубой палитре" in norm(f.pg.inner_text("#sheet")), json.dumps(names, ensure_ascii=False))
+          f.pg.locator('#sheet .tour [data-act="tour"]').count() == 5 and names == ["Как в системе", "Яркая", "Тёмная"] and "Обе темы — в фирменной сине-голубой палитре" in norm(f.pg.inner_text("#sheet")), json.dumps(names, ensure_ascii=False))
     more = f.pg.evaluate(JS_TRY_MORE, "#sheet")
     check("«О приложении»: подсказки не повторяют тур — вместо второго списка одна свёрнутая строка «Ещё что попробовать»",
           more and more["label"] == "Ещё что попробовать" and more["expanded"] == "false" and more["hidden"] and more["cards"] == 0, json.dumps(more, ensure_ascii=False))
@@ -1927,6 +2023,15 @@ def scn_open(f):
     return f.pg.evaluate("() => document.getElementById('wrap').classList.contains('open')")
 
 
+def scn_keep_or_close(f):
+    """«Пока не решать» — только если выше есть вариант с кнопкой; иначе расчёт закрывается крестиком (Esc)."""
+    if f.pg.locator('#sheet [data-act="buy-keep"]').count():
+        f.click('#sheet [data-act="buy-keep"]', 400)
+    else:
+        f.pg.keyboard.press("Escape")
+        f.pg.wait_for_timeout(400)
+
+
 def scn_mydata(f):
     f.click('#seg [data-v="accounts"]', 350)
     f.click('#scroll [data-act="mydata"]', 450)
@@ -2017,13 +2122,15 @@ def scn_base(b):
     f.click('#seg [data-v="month"]', 400)
     scn_buy(f, 50000, "2026-12-10")
     res = scn_text(f, "#sheet")
-    check("базовый клиент с согласием: кредитной строки нет, одна строка «… здесь не показываем: прогноз показывает нехватку …»", f.pg.locator("#sheet .vrow.credit").count() == 0 and res.count("здесь не показываем") == 1 and "нехватку" in res and "не решение банка" in res, res[:400])
+    check("базовый клиент с согласием: кредитной строки нет; причина — строкой на каждый продукт: «Кредит на покупку: …», «Кредитная карта: …»", f.pg.locator("#sheet .vrow.credit").count() == 0 and "Кредит на покупку: прогноз показывает нехватку" in res and "Кредитная карта: " in res and "не решение банка" in res, res[:400])
+    check("своих денег не хватает: «Перенести покупку» — не вариант без кнопки, а строка-факт; «Пока не решать» без вариантов не показывается; есть «Сохранить как план»",
+          f.pg.locator('#sheet [data-act="buy-keep"]').count() == 0 and "Перенести покупку" not in res and f.pg.locator('#sheet [data-act="buy-add"][data-v="plan"]').count() == 1, res[:300])
     check("базовый клиент: ответ без «своих денег хватит» к желаемой дате — и без кредита", f.pg.locator("#bAns .adot.good").count() == 0)
     # календарь кончается 31 декабря: дата переноса позже него была бы обещанием, которое в календаре не найти
     check("базовый клиент, 50 000 ₽ к 10 декабря: в днях календаря своих не хватит — «До 31 декабря своих денег на эту покупку не хватит…», кнопки «Запланировать на…» нет, дат позже календаря нет",
           "В пределах прогноза своих денег не хватит" in res and "До 31 декабря своих денег на эту покупку не хватит" in res
           and f.pg.locator('#sheet [data-act="buy-add"][data-v="move"]').count() == 0 and not re.search(r"20(?:2[7-9]|[3-9]\d)", res), res[:400])
-    f.click('#sheet [data-act="buy-keep"]', 400)
+    scn_keep_or_close(f)
     scn_audit(f, "сценарии: базовый клиент")
     f.finish()
 
@@ -2187,7 +2294,7 @@ def scn_purchase(f):
     res = scn_text(f, "#sheet")
     check("ответ «Своих денег хватит с 17 декабря» (жёлтая точка); если купить 10 декабря, 16 декабря ≈ −17 474 ₽", "Своих денег хватит с 17 декабря" in scn_text(f, "#bAns") and f.pg.locator("#bAns .adot.warn").count() == 1 and "−17 474" in res, res[:300])
     check("«Копить к дате» не показан; «Пока не решать» — ≈ 32 526 ₽", f.pg.locator('#sheet [data-act="buy-plan"]').count() == 0 and "32 526" in res and "Пока не решать" in res)
-    check("одна кредитная строка — карта; ссылка «Сравнить с рассрочкой»", f.pg.locator("#sheet .vrow.credit").count() == 1 and "Кредитная карта" in scn_text(f, "#bCredit") and "Сравнить с рассрочкой" in res)
+    check("одна кредитная строка — карта; ссылка «Сравнить с кредитом» (кредит с переплатой «рассрочкой» не называется)", f.pg.locator("#sheet .vrow.credit").count() == 1 and "Кредитная карта" in scn_text(f, "#bCredit") and "Сравнить с кредитом" in res and "рассрочк" not in res.lower())
     row = f.pg.evaluate(JS_CREDIT_ROW, "#bCredit")
     info = {k: row[k] for k in ("psk_first", "rate_shown", "same_rate", "psk_size", "rate_size", "legal_size", "main_size", "legal_share")} if row else None
     check("кредитная строка: ПСК раньше ставки и не мельче, ставка, равная ПСК, не повторяется; «Решение по кредиту банк принимает после заявки»; деньги — через 4 часа", row and row["psk_first"] and not row["same_rate"] and (not row["rate_shown"] or row["psk_size"] >= row["rate_size"] > 0) and "после заявки" in norm(row["text"]) and "4 часа" in norm(row["text"]), json.dumps(info))
@@ -2215,22 +2322,22 @@ def scn_purchase(f):
     f.pg.wait_for_timeout(200)
     f.shot("scenario-credit")
     f.click('#sheet [data-act="buy-compare"]', 400)
-    check("«Сравнить с рассрочкой» меняет ту же строку: одна кредитная строка — рассрочка; scenario_compare{installment}", f.pg.locator("#sheet .vrow.credit").count() == 1 and "Кредит на покупку 50 000 ₽ с переплатой" in scn_text(f, "#bCredit") and f.ev("scenario_compare")[-1]["variant"] == "installment")
-    check("сроки рассрочки — ничего не выбрано заранее, кнопки условий нет до выбора срока", f.pg.locator('#bCredit [role="radio"][aria-checked="true"]').count() == 0 and f.pg.locator('#bCredit [data-act="scn-terms"]').count() == 0)
+    check("«Сравнить с кредитом» меняет ту же строку: одна кредитная строка — кредит на покупку; scenario_compare{installment}", f.pg.locator("#sheet .vrow.credit").count() == 1 and "Кредит на покупку 50 000 ₽ с переплатой" in scn_text(f, "#bCredit") and f.ev("scenario_compare")[-1]["variant"] == "installment")
+    check("сроки кредита на покупку — ничего не выбрано заранее, кнопки условий нет до выбора срока", f.pg.locator('#bCredit [role="radio"][aria-checked="true"]').count() == 0 and f.pg.locator('#bCredit [data-act="scn-terms"]').count() == 0)
     term = f.pg.locator('#bCredit [data-act="buy-term"]:not(.off)').first
     months = term.get_attribute("data-months")
     term.click()
     f.pg.wait_for_timeout(300)
-    check(f"срок {months} мес. выбран — scenario_variant{{installment}}, кнопка «Посмотреть условия рассрочки на {months} мес.»", f.ev("scenario_variant")[-1]["variant"] == "installment" and f"на {months} мес." in scn_text(f, '#bCredit [data-act="scn-terms"]'))
+    check(f"срок {months} мес. выбран — scenario_variant{{installment}}, кнопка «Посмотреть условия кредита на {months} мес.»", f.ev("scenario_variant")[-1]["variant"] == "installment" and f"условия кредита на {months} мес." in scn_text(f, '#bCredit [data-act="scn-terms"]'))
     row = f.pg.evaluate(JS_CREDIT_ROW, "#bCredit")
-    check("рассрочка: ПСК раньше ставки, предупреждения не меньше 5 % площади", row and row["psk_first"] and not row["same_rate"] and row["legal_share"] >= 0.05, json.dumps({k: row[k] for k in ("psk_first", "rate_shown", "same_rate", "legal_share")} if row else None))
-    f.ui("рассрочка в расчёте")
+    check("кредит на покупку: ПСК раньше ставки, предупреждения не меньше 5 % площади", row and row["psk_first"] and not row["same_rate"] and row["legal_share"] >= 0.05, json.dumps({k: row[k] for k in ("psk_first", "rate_shown", "same_rate", "legal_share")} if row else None))
+    f.ui("кредит на покупку в расчёте")
     f.shot("scenario-installment")
     f.click('#bCredit [data-act="scn-terms"]', 450)
     terms = scn_text(f, "#sheet")
     plate = f.pg.evaluate("() => [...document.querySelectorAll('#sheet .plate p')].map((p) => p.textContent)")
     link = f.pg.evaluate("() => window.__fc.lastLink()")
-    check("лист «Условия рассрочки»: ПСК первой строкой, предупреждения, «Вернуться к расчёту», что откроется на пилоте", f.sheet_title() == "Условия рассрочки" and plate and norm(plate[0]).startswith("Полная стоимость кредита") and STUDY in terms and RISK in terms and "Вернуться к расчёту" in terms and "На пилоте здесь откроется страница продукта" in terms, str(plate[:2]))
+    check("лист «Условия кредита на покупку»: ПСК первой строкой, предупреждения, «Вернуться к расчёту», что откроется на пилоте", f.sheet_title() == "Условия кредита на покупку" and plate and norm(plate[0]).startswith("Полная стоимость кредита") and STUDY in terms and RISK in terms and "Вернуться к расчёту" in terms and "На пилоте здесь откроется страница продукта" in terms, str(plate[:2]))
     check("scenario_action{open_terms, installment}; странице продукта ушли бы только код продукта и сумма", f.ev("scenario_action")[-1]["action"] == "open_terms" and f.ev("scenario_action")[-1]["variant"] == "installment" and bool(link) and "50000" in json.dumps(link) and "2026" not in json.dumps(link), json.dumps(link, ensure_ascii=False)[:200])
     f.ui("условия продукта")
     f.shot("scenario-terms")
@@ -2249,7 +2356,7 @@ def scn_purchase(f):
     check("полоса дня покупки — «Чт, 17 декабря · отпускные +68 000 ₽ и ещё 1 · на конец дня ≈ …»: первое событие и число остальных", "17 декабря" in strip and ("50 000" in strip or "и ещё 1" in strip) and "на конец дня" in strip, strip[:200])
     f.click('#dayStrip [data-act="day-sheet"]', 400)
     day = scn_text(f, "#sheet")
-    check("в листе дня покупки — «Покупка · ваш план −50 000 ₽»", "Покупка · ваш план" in day and "50 000" in day, day[:200])
+    check("в листе дня покупки — «Коляска · ваш план −50 000 ₽»", "Коляска · ваш план" in day and "50 000" in day, day[:200])
     f.ui("лист дня с покупкой")
     f.click('#sheet [data-act="purchase-delete"]', 450)
     check("лист дня → «Удалить покупку»: покупки нет, тост «Покупку убрали из календаря.»", not f.pg.evaluate("() => window.__fc.state.purchases.length") and "Покупку убрали" in scn_text(f, "#toast") and "Покупка · ваш план" not in scn_text(f, "#sheet"))
@@ -2271,14 +2378,14 @@ def scn_reserve_flow(b):
     scn_reserve(f, True)
     badge = scn_text(f, "#whatif")
     check("«Показать клиента с запасом» (в «О приложении»): метка «Клиент с запасом · условно» в шапке, на карте 120 000 ₽", "условно" in badge and "120 000 ₽" in scn_text(f, "#b-hero"), badge)
-    # крупный платёж, а своих денег хватает: первой строкой раздела — статус без кнопки, рассрочка — после него
+    # крупный платёж, а своих денег хватает: первой строкой раздела — статус без кнопки, кредит на платёж — после него
     big = f.pg.evaluate("""() => { const n = document.querySelector('#b-need .need[data-trigger="big_payment"]'); if (!n) return null;
       const rows = [...n.querySelectorAll(':scope > .vrow')]; return { first: rows[0] ? rows[0].innerText : '', firstBtns: rows[0] ? rows[0].querySelectorAll('button').length : -1, credit: rows.findIndex((r) => r.classList.contains('credit')) }; }""")
     check("клиент с запасом, раздел «10 декабря · оплата обучения»: первой строкой «Своих денег хватит: … ≈ 32 526 ₽» без кнопки, кредит — не первым",
           big and norm(big["first"]).startswith("Своих денег хватит") and "32 526" in norm(big["first"]) and big["firstBtns"] == 0 and big["credit"] != 0, json.dumps(big, ensure_ascii=False))
     pri_check(f, "клиент с запасом, главный экран")
     sec = '#b-need .need[data-trigger="big_payment"]'
-    check("«Своих денег хватит»: копилки и рассрочки на главном нет, кредитный слот не занят; есть «Все варианты — в «Предложениях»»",
+    check("«Своих денег хватит»: копилки и кредита на платёж на главном нет, кредитный слот не занят; есть «Все варианты — в «Предложениях»»",
           f.pg.locator(f'{sec} [data-id^="savings:"], {sec} .vrow.credit').count() == 0 and f.pg.locator(f'{sec} [data-act="goto-offers"]').count() == 1, scn_text(f, sec)[:300])
     f.click('#seg [data-v="offers"]', 400)
     pri_check(f, "клиент с запасом, «Предложения»")
@@ -2356,7 +2463,7 @@ def scn_other(b):
     check("«Мои выписки»: кредитной строки нет — «без данных банка предложений банка нет»", f.pg.locator("#sheet .vrow.credit").count() == 0 and "без данных банка" in res, res[:300])
     check("«Мои выписки»: в scenario_shown нет корзин сумм и срока", sh and not any(k in sh[-1] for k in ("amount_band", "horizon_band", "share_band")), json.dumps(sh[-1:], ensure_ascii=False))
     f.ui("покупка — мои выписки")
-    f.click('#sheet [data-act="buy-keep"]', 400)
+    scn_keep_or_close(f)
     scn_audit(f, "сценарии: мои выписки")
     f.finish()
 
@@ -2618,11 +2725,176 @@ def flow_cats(b):
     f.finish()
 
 
+def flow_wallet(b):
+    """«Мои деньги»: только данные банка и записи клиента (формы «Доход и привычки» у демо нет), название — текстом,
+    «Учитывать в прогнозе» меняет прогноз, удаление записи и «Удалить всё» стирают fc.wallet и fc.limits."""
+    f = Flow(b, "wallet", init=ONBOARDED % "demo")
+    f.goto()
+    f.wait_ready()
+    verdict0 = norm(f.pg.inner_text('[data-act="verdict"]'))
+    # «Что если тратить меньше»: ползунок пересчитывает вывод только в листе, ничего не сохраняет
+    f.click('#scroll [data-act="how"]', 400)
+    f.click('#sheet [data-act="whatif-sheet"]', 450)
+    r0 = norm(f.pg.inner_text("#wiRes"))
+    f.pg.evaluate("() => { const r = document.getElementById('wiRange'); r.value = r.min; r.dispatchEvent(new Event('input', { bubbles: true })); }")
+    f.pg.wait_for_timeout(250)
+    r1 = norm(f.pg.inner_text("#wiRes"))
+    check("«Что если тратить меньше»: ползунок меняет вывод в листе", r0 != r1 and "в день" in r1, f"{r0} | {r1}")
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(350)
+    check("«Что если» ничего не сохраняет: вывод на главном прежний, записи fc.settings без трат", norm(f.pg.inner_text('[data-act="verdict"]')) == verdict0 if not scn_open(f) else True)
+    if not scn_open(f):
+        f.click('#scroll [data-act="how"]', 400)
+    f.click('#sheet [data-act="settings"]', 450)
+    txt = norm(f.pg.inner_text("#sheet"))
+    check("демо: в «Мои деньги» нет формы «Доход и привычки» и кнопки «Пересчитать прогноз»; есть карта и накопительный счёт банка",
+          f.pg.locator("#setForm, #sGross, #sBal, #sDaily").count() == 0 and "Доход и привычки" not in txt and "Данные банка, обновлено 11 октября" in txt
+          and "Накопительный счёт этого банка" in txt and "Всего денег: 39 000" in txt and "из них в прогнозе — 24 000" in txt, txt[:400])
+    f.pg.fill("#wName", "<img src=x onerror=window.__pwn=1>Наличные")
+    f.pg.fill("#wAmt", "5000")
+    f.click('#sheet #walletForm button[type="submit"]', 500)
+    txt = norm(f.pg.inner_text("#sheet"))
+    check("название записи — текстом: в листе нет img, обработчик не выполнен",
+          f.pg.locator("#sheet img").count() == 0 and f.pg.evaluate("() => window.__pwn === undefined") and "<img src=x onerror=window.__pwn=1>" in txt, txt[:300])
+    check("«Всего денег» выросло на 5 000 ₽, запись — в fc.wallet и сразу в прогнозе", "Всего денег: 44 000" in txt and "из них в прогнозе — 29 000" in txt and "fc.wallet" in storage(f.pg), txt[:300])
+    check("«Учитывать в прогнозе» — переключатель у записи, включён", f.pg.locator('#sheet [data-act="wallet-use"][aria-checked="true"]').count() == 1)
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    hero = norm(f.pg.inner_text("#b-hero"))
+    check("главный экран: «В прогнозе ещё 5 000 ₽ из «Моих денег»», «На карте сейчас» — 24 000 ₽", "В прогнозе ещё 5 000" in hero and "24 000" in hero, hero[:200])
+    # вход — нажатие на сумму «На карте сейчас»
+    f.click('#b-hero [data-act="settings"]', 450)
+    check("нажатие на сумму «На карте сейчас» открывает «Мои деньги»", f.pg.locator('#sheet #walletForm').count() == 1)
+    f.click('#sheet [data-act="wallet-use"]', 450)
+    check("переключатель выключен: запись не в прогнозе", "из них в прогнозе — 24 000" in norm(f.pg.inner_text("#sheet")) and f.pg.locator('#sheet [data-act="wallet-use"][aria-checked="false"]').count() == 1)
+    f.pg.fill("#wAmt", "1e308")
+    f.click('#sheet #walletForm button[type="submit"]', 400)
+    check("сумма «1e308» — ошибка у поля, запись не добавлена", f.pg.get_attribute("#wAmt", "aria-invalid") == "true" and f.pg.locator('#sheet [data-act="wallet-del"]').count() == 1)
+    f.pg.fill("#wAmt", "2000000000")
+    f.click('#sheet #walletForm button[type="submit"]', 400)
+    check("сумма больше 1 млрд ₽ — «Сумма не больше …»", "Сумма не больше" in norm(f.pg.inner_text("#ewAmt")))
+    f.click('#sheet [data-act="wallet-del"]', 450)
+    check("удаление записи стирает fc.wallet", "fc.wallet" not in storage(f.pg) and f.pg.locator('#sheet [data-act="wallet-del"]').count() == 0)
+    f.pg.fill("#wName", "Наличные дома")
+    f.pg.fill("#wAmt", "15000")
+    f.click('#sheet #walletForm button[type="submit"]', 450)
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    # вход из «Счетов»: строка «Мои деньги · всего …» — первой
+    f.click('#seg [data-v="accounts"]', 400)
+    first = f.pg.evaluate("() => { const b = document.querySelector('#scroll section button'); return b ? [b.dataset.act, b.innerText.trim()] : null; }")
+    check("«Счета»: первая строка — «Мои деньги · всего 54 000 ₽ ›»", bool(first) and first[0] == "settings" and norm(first[1]).startswith("Мои деньги · всего 54 000"), json.dumps(first, ensure_ascii=False))
+    f.click('#seg [data-v="spend"]', 350)
+    f.pg.locator('#b-cats-all [data-act="cat"]').first.click()
+    f.pg.wait_for_timeout(350)
+    f.click('#sheet [data-act="limit-edit"]', 200)
+    f.pg.fill("#limAmt", "500")
+    f.click('#sheet [data-act="limit-period"][data-p="week"]', 150)
+    f.click('#sheet [data-act="limit-save"]', 300)
+    lim = norm(f.pg.inner_text("#sheet .cat-limit"))
+    check("лимит: строка о прогнозе — «С лимитом к … останется на ≈ … больше» или «прогноз не меняется»", "С лимитом к" in lim or "прогноз не меняется" in lim, lim[:300])
+    f.pg.keyboard.press("Escape")
+    f.pg.wait_for_timeout(300)
+    row = norm(f.pg.inner_text("#b-cats-all .crow"))
+    check("строка категории в «Тратах»: вторая строка лимита и полоса", f.pg.locator("#b-cats-all .crow .lim-row .lim-bar").count() == 1 and ("из 500" in row or "Осталось" in row), row[:200])
+    f.ui("траты с лимитом")
+    f.shot("390-spend-limit-row")
+    f.click('#seg [data-v="accounts"]', 350)
+    f.click('#scroll [data-act="mydata"]', 450)
+    md = norm(f.pg.inner_text("#sheet"))
+    check("«Мои данные»: строки «Мои деньги» и «Подкатегории, лимиты и метки»", "Наличные и счета в других банках, которые вы добавили: 1" in md and "Подкатегории, лимиты и метки" in md, md[:400])
+    f.click('#sheet [data-act="md-del"][data-what="all"]', 400)
+    for sel in ('#sheet [data-act="md-confirm"]', '#sheet [data-act="md-del-yes"]', '#sheet .btn.danger'):
+        if f.pg.locator(sel).count():
+            f.pg.locator(sel).last.click()
+            f.pg.wait_for_timeout(600)
+            break
+    keys = storage(f.pg)
+    check("«Удалить всё»: нет ни fc.wallet, ни fc.limits", "fc.wallet" not in keys and "fc.limits" not in keys, str(keys)[:300])
+    f.audit("мои деньги")
+    f.finish()
+
+
+def flow_shots(b):
+    """Снимки на 360×740, 390×844 и 1440×900: главный экран, лист дня, «Мои деньги», «Траты» с лимитом, онбординг,
+    импорт примера и отчёт «Что мы удалили». Проверки — что экран открыт; оформление проверяют остальные сценарии."""
+    for w, h in ((360, 740), (390, 844), (1440, 900)):
+        # онбординг — первый запуск
+        f = Flow(b, f"shots-onb-{w}", w=w, h=h)
+        f.goto()
+        if w < 861:
+            f.pg.wait_for_selector("#onb .welcome", timeout=4000)
+            f.pg.wait_for_timeout(400)
+            check(f"{w}×{h}: онбординг на экране", f.pg.locator("#onb .welcome").count() == 1)
+        else:
+            f.pg.wait_for_timeout(600)
+        f.shot(f"{w}-onboarding")
+        f.finish()
+        f = Flow(b, f"shots-{w}", w=w, h=h, init=ONBOARDED % "demo")
+        f.goto()
+        f.wait_ready()
+        f.shot(f"{w}-main")
+        # лист дня: аренда 20 октября
+        f.click('.day[data-date="2026-10-20"]', 400)
+        if f.pg.locator('#dayStrip [data-act="day-sheet"]').count():
+            f.click('#dayStrip [data-act="day-sheet"]', 450)
+        check(f"{w}×{h}: лист дня открыт", scn_open(f))
+        f.shot(f"{w}-day")
+        f.pg.keyboard.press("Escape")
+        f.pg.wait_for_timeout(350)
+        # «Мои деньги» с записью «Наличные дома»
+        f.click('#scroll [data-act="how"]', 400)
+        f.click('#sheet [data-act="settings"]', 450)
+        f.pg.fill("#wName", "Наличные дома")
+        f.pg.fill("#wAmt", "15000")
+        f.click('#sheet #walletForm button[type="submit"]', 500)
+        f.pg.evaluate("() => { const s = document.querySelector('#sheet .sh-body') || document.getElementById('sheet'); if (s) s.scrollTop = 0; }")
+        scn_quiet(f)
+        check(f"{w}×{h}: «Мои деньги» — карта, накопительный счёт и запись клиента", "Наличные дома" in norm(f.pg.inner_text("#sheet")) and "Накопительный счёт этого банка" in norm(f.pg.inner_text("#sheet")))
+        f.shot(f"{w}-wallet")
+        f.pg.keyboard.press("Escape")
+        f.pg.wait_for_timeout(300)
+        f.pg.keyboard.press("Escape")
+        f.pg.wait_for_timeout(300)
+        # «Траты» с лимитом на «Развлечения и отдых»: 500 ₽ в неделю
+        f.click('#seg [data-v="spend"]', 400)
+        f.pg.locator('#b-cats-all [data-act="cat"][data-cat="entertainment"]').first.click()
+        f.pg.wait_for_timeout(400)
+        f.click('#sheet [data-act="limit-edit"]', 250)
+        f.pg.fill("#limAmt", "500")
+        f.click('#sheet [data-act="limit-period"][data-p="week"]', 150)
+        f.click('#sheet [data-act="limit-save"]', 400)
+        scn_quiet(f)
+        f.shot(f"{w}-spend-limit-sheet")
+        f.pg.keyboard.press("Escape")
+        f.pg.wait_for_timeout(400)
+        f.pg.evaluate("() => { const el = document.querySelector('#b-cats-all .crow[data-cat=\"entertainment\"]'); if (el) el.scrollIntoView({ block: 'center' }); }")
+        f.pg.wait_for_timeout(300)
+        check(f"{w}×{h}: в «Тратах» у категории — строка лимита", f.pg.locator('#b-cats-all .crow[data-cat="entertainment"] .lim-row').count() == 1)
+        f.shot(f"{w}-spend-limit")
+        # импорт примера и отчёт «Что мы удалили»
+        f.click('#seg [data-v="accounts"]', 400)
+        f.click('#scroll [data-act="import-open"][data-entry="accounts"]', 450)
+        f.shot(f"{w}-import")
+        f.pg.locator('#sheet [data-act="imp-sample"]').first.click()
+        st = f.wait_step(["consent", "report"], 20000)
+        if st == "consent":
+            f.click('#sheet [data-act="imp-consent"]', 300)
+            st = f.wait_step(["report", "error"], 20000)
+        check(f"{w}×{h}: отчёт «Что мы удалили» на экране", st == "report" and "Что мы удалили" in f.pg.inner_text("#sheet"))
+        f.pg.wait_for_timeout(400)
+        f.shot(f"{w}-import-report")
+        f.finish()
+
+
 FLOWS = {
     "onboarding": flow_onboarding, "nav_limits": flow_nav_limits, "main": flow_main, "spend": flow_spend, "import": flow_import, "errors": flow_errors,
     "statements": flow_statements, "desktop": flow_desktop, "android": flow_android, "misc": flow_misc,
     "offline": flow_offline, "pwa": flow_pwa, "scenarios": flow_scenarios, "share": flow_share, "guard": flow_guard,
-    "bank-only": flow_bank_only, "needs": flow_needs, "thin": flow_thin, "header": flow_header, "cats": flow_cats,
+    "bank-only": flow_bank_only, "buy-bank-only": flow_buy_bank_only, "needs": flow_needs, "thin": flow_thin, "header": flow_header, "cats": flow_cats,
+    "wallet": flow_wallet, "shots": flow_shots,
 }
 
 

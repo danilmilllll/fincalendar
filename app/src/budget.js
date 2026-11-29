@@ -6,6 +6,8 @@
 
 export const LIMITS_KEY = 'fc.limits';
 const MAX_LIMIT = 10000000;
+/** Верхняя граница суммы, которую вводит клиент («Мои деньги», платёж вручную): 1 млрд ₽, условно. */
+export const MAX_AMOUNT = 1000000000;
 
 const pad = (n) => String(n).padStart(2, '0');
 const toDate = (s) => new Date(`${s}T00:00:00Z`);

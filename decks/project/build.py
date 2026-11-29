@@ -9,7 +9,8 @@
   * ("md", "файл", "фрагмент источника", "текст на слайде", значение) — число из документа:
     сборка проверяет, что фрагмент по-прежнему есть в источнике;
   * ("raw", "файл#путь", множитель) — число без форматирования (для ширины полос в CSS);
-  * ("month", "файл#путь") — номер месяца модели → «август 2027» (старт — meta.start_month).
+  * ("month", "файл#путь") — номер месяца модели → «август 2027» (старт — meta.start_month);
+    month_prep / month_gen — то же в предложном и родительном падеже, span — пара месяцев → «январь–март 2027».
 После сборки пишется реестр чисел dist/numbers-deck.json.
 """
 import json
@@ -27,6 +28,7 @@ MD_APP = "docs/tech/app.md"
 MD_PARSER = "docs/tech/statement-parser.md"
 MD_ANDROID = "docs/tech/android.md"
 MD_METRICS = "docs/analytics/metrics.md"
+MD_EVID = "research/problem-evidence.md"
 
 MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь",
           "октябрь", "ноябрь", "декабрь"]
@@ -105,6 +107,31 @@ NUMS = {
     "m_rev2": ("json", FM + "#" + TL + "review2_month", 0, 1, False),
     "m_bridge": ("json", FM + "#" + TL + "bridge_for_all_month", 0, 1, False),
     "m_inst": ("json", FM + "#" + TL + "installment_for_all_month", 0, 1, False),
+    "m_pilot_end": ("json", FM + "#" + TL + "pilot_months[1]", 0, 1, False),
+    "m_mvp_end": ("json", FM + "#" + TL + "mvp_phase_months[1]", 0, 1, False),
+    "m_mvp_span": ("span", FM + "#" + TL + "mvp_phase_months"),
+    "m_prep_date": ("month", FM + "#" + TL + "mvp_phase_months[1]"),
+    "m_pilot_span": ("span", FM + "#" + TL + "pilot_months"),
+    "m_scale_gen": ("month_gen", FM + "#" + TL + "scale_start_month"),
+    "m_rev1_date": ("month", FM + "#" + TL + "review1_month"),
+    "m_rev2_date": ("month", FM + "#" + TL + "review2_month"),
+    "m_bridge_gen": ("month_gen", FM + "#" + TL + "bridge_for_all_month"),
+    "m_inst_gen": ("month_gen", FM + "#" + TL + "installment_for_all_month"),
+    "m_gate_scratch_date": ("month", FM + "#" + TL + "from_scratch.gate_month"),
+    # ценность сделанной работы: старт с MVP v3 против «С нуля»
+    "wv_price_scratch": ("json", FM + "#work_value.base.from_scratch.pilot_price_mln_rub", 1, 1, False),
+    "wv_price_notshort": ("json", FM + "#work_value.if_phase_not_shortened.mvp_v3.pilot_price_mln_rub", 1, 1, False),
+    "wv_npv3_scratch": ("json", FM + "#work_value.base.from_scratch.npv_3y_mln_rub", 1, 1, True),
+    "wv_pb_scratch": ("json", FM + "#work_value.base.from_scratch.payback_month", 0, 1, False),
+    "wv_lo": ("json", FM + "#work_value.value_range_base.pilot_price_lower_mln_rub[0]", 1, 1, False),
+    "wv_hi": ("json", FM + "#work_value.value_range_base.pilot_price_lower_mln_rub[1]", 1, 1, False),
+    "wv_npv_lo": ("json", FM + "#work_value.value_range_base.npv_3y_higher_mln_rub[0]", 1, 1, False),
+    "wv_npv_hi": ("json", FM + "#work_value.value_range_base.npv_3y_higher_mln_rub[1]", 1, 1, False),
+    "wv_team_v3": ("json", FM + "#work_value.packages_total.team_fte_months_mvp_v3", 1, 1, False),
+    "wv_team_scratch": ("json", FM + "#work_value.packages_total.team_fte_months_from_scratch", 0, 1, False),
+    # запас по подключению (FJ-4)
+    "be_5y": ("json", FM + "#summary.break_even_connection_share_5y", 1, 100, False),
+    "be_3y": ("json", FM + "#summary.break_even_connection_share_3y", 1, 100, False),
     # рычаги банка
     "lev_rate": ("json", FM + "#slide.levers[0].delta_npv_3y_mln_rub", 1, 1, True),
     "lev_fast": ("json", FM + "#slide.levers[3].delta_npv_3y_mln_rub", 1, 1, True),
@@ -125,19 +152,22 @@ NUMS = {
     # проблема (research/sources.md, docs/analytics/market.md)
     "pr_hard": ("md", MD_SOURCES, "28&nbsp;% — «хватало, но с", "28", 28),
     "pr_lack": ("md", MD_SOURCES, "15&nbsp;% — «не хватало»", "15", 15),
-    "pr_mfo": ("md", MD_SOURCES, "56,9 → 47,6&nbsp;%", "47,6", 47.6),
+    "pr_young": ("md", MD_EVID, "таких 47–56&nbsp;%", "47–56", 47),
+    "pr_unst": ("md", MD_SOURCES, "выросла с 56,4 до 65,0&nbsp;%", "65", 65),
+    "pr_unst0": ("md", MD_SOURCES, "выросла с 56,4 до 65,0&nbsp;%", "56,4", 56.4),
+    "pr_late": ("md", MD_SOURCES, "задержка зарплаты — 34&nbsp;%", "34", 34),
+    "pr_forgot": ("md", MD_SOURCES, "«забыл оплатить» — 11&nbsp;%", "11", 11),
     "pr_one": ("md", MD_SOURCES, "нком пользуются 14&nbsp;% клиентов", "14", 14),
-    "pr_out": ("md", MD_MARKET, "в среднем 44&nbsp;% фонда оплаты труда", "44", 44),
+    "pr_cash": ("md", MD_SOURCES, "Наличными в повседневных расчётах пользуются 27&nbsp;%", "27", 27),
     # техника
     "t_ops": ("md", MD_ARCH, "26 операций OpenAPI 3.0", "26", 26),
     "t_cpu": ("md", MD_ARCH, "7,8&nbsp;ч (365 дней)", "7,8", 7.8),
     "t_rps": ("md", MD_ARCH, "3,0 в секунду", "3", 3),
     "t_disk": ("md", MD_ARCH, "≈&nbsp;66&nbsp;ГБ (365 дней)", "66", 66),
     "t_scale": ("md", MD_ARCH, "40 потоков на ночь", "40", 40),
-    "t_tests": ("md", "README.md", "245&nbsp;автотестов в 15&nbsp;файлах", "245", 245),
-    "t_ui": ("md", MD_APP, "710 проверок в 18 сценария", "710", 710),
-    "t_ui_sc": ("md", MD_APP, "710 проверок в 18 сценария", "18", 18),
-    "t_apk": ("md", MD_ANDROID, "935&nbsp;251 байт (0,94&nbsp;", "0,94", 0.94),
+    "t_tests": ("md", "README.md", "249&nbsp;автотестов в 15&nbsp;файлах", "249", 249),
+    "t_ui": ("md", "README.md", "854 проверки интерфейса в Chrome (прогон 29.11.2026)", "854", 854),
+    "t_apk": ("md", MD_ANDROID, "байт (0,94&nbsp;МБ); веб-часть", "0,94", 0.94),
     "p_checks": ("md", MD_PARSER, "всего 569 проверок и 41&nbsp;355 операций без расхожд", "569", 569),
     "p_ops": ("md", MD_PARSER, "всего 569 проверок и 41&nbsp;355 операций без расхожд", "41&nbsp;355", 41355),
     "pilot_n": ("md", MD_METRICS, "320&nbsp;000 зарплатных клиентов", "320&nbsp;000", 320000),
@@ -147,7 +177,7 @@ NUMS = {
 TORNADO = ["Доля подключивших", "Снижение оттока", "Потери по кредитным картам", "Доля активных",
            "Ставка накопительного счёта", "Траты по карте", "Зарплата команды"]
 TORNADO_WHO = ["гейт 1", "раскатка", "модель риска", "гейт 1", "казначейство", "раскатка", "бюджет"]
-TORNADO_LO, TORNADO_HI = -90.0, -10.0
+TORNADO_LO, TORNADO_HI = -90.0, -4.0
 
 
 def load(rel, cache={}):
@@ -209,9 +239,16 @@ def build_values():
         elif kind == "raw":
             _, ref, scale = spec
             vals[key] = f"{resolve(ref) * scale:.3f}"
-        elif kind in ("month", "month_prep"):
+        elif kind in ("month", "month_prep", "month_gen"):
             _, ref = spec
-            vals[key] = month_of(resolve(ref), MONTHS if kind == "month" else MONTHS_PREP)
+            forms = {"month": MONTHS, "month_prep": MONTHS_PREP, "month_gen": MONTHS_GEN}[kind]
+            vals[key] = month_of(resolve(ref), forms)
+        elif kind == "span":
+            _, ref = spec
+            a, b = resolve(ref)
+            ya, yb = month_of(a).split()[1], month_of(b).split()[1]
+            vals[key] = (f"{month_of(a).split()[0]}–{month_of(b)}" if ya == yb
+                         else f"{month_of(a)} – {month_of(b)}")
         elif kind == "md":
             _, rel, frag, text, value = spec
             if frag not in load(rel):
@@ -243,6 +280,39 @@ def build_values():
     registry.append({"text": vals["tor_base"], "value": round(base, 1),
                      "source": FM + "#" + S.format("base") + "npv_3y_mln_rub", "round": 1})
     return vals, registry, problems
+
+
+def context_fragment(out, text):
+    """Фрагмент видимого текста слайда вокруг числа: от ближайшего «>» до «<», не длиннее ±48 знаков.
+    Число не должно быть частью другого числа; фрагмент должен встречаться в index.html один раз."""
+    body = out[out.find("<body"):] if "<body" in out else out
+    base = len(out) - len(body)
+    start = 0
+    while True:
+        i = body.find(text, start)
+        if i < 0:
+            return text if text in out and len(text) > 12 else None
+        start = i + 1
+        before = body[i - 1] if i else " "
+        after = body[i + len(text):i + len(text) + 2]
+        if before.isdigit() or before in ",." or (after[:1].isdigit()) or (after[:1] in ",." and after[1:2].isdigit()):
+            continue
+        lt, gt = body.rfind("<", 0, i), body.rfind(">", 0, i)
+        if lt > gt:          # внутри тега или атрибута
+            continue
+        a = max(gt + 1, i - 48)
+        nxt = body.find("<", i + len(text))
+        b = min(nxt if nxt >= 0 else len(body), i + len(text) + 48)
+        frag = body[a:b]
+        # не резать сущность &nbsp; и слова пополам
+        while frag and frag[0] not in " >" and a > gt + 1 and a < i:
+            a += 1
+            frag = body[a:b]
+        frag = frag.strip()
+        if text in frag and out.count(frag) == 1:
+            return frag
+        if text in frag and len(frag) > len(text):
+            return frag
 
 
 def render():
@@ -279,11 +349,16 @@ def main():
         sys.exit(1)
     idx.write_text(out, encoding="utf-8", newline="\n")
     reg = ROOT / "dist" / "numbers-deck.json"
-    # в реестр — только фрагменты, которые реально есть в index.html
+    # в реестр — только фрагменты, которые реально есть в index.html; короткое число («81», «7»)
+    # записываем вместе с соседним текстом слайда, чтобы сверка нашла именно это место
     seen, items = set(), []
     for it in registry:
+        ctx = context_fragment(out, it["text"])
+        if ctx is None:
+            continue
+        it = dict(it, text=ctx)
         key = (it["text"], it["source"])
-        if key in seen or it["text"] not in out:
+        if key in seen:
             continue
         seen.add(key)
         items.append(it)

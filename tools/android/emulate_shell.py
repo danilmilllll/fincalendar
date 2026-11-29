@@ -31,7 +31,8 @@
                  меняется, лист и страница при этом не прокручиваются, событий сценариев при движении нет;
                  «Как посчитали» касанием, «Назад» — снова «Выбрать сумму» с той же суммой, затем к карточке
   покупка        «Планирую покупку» касанием: экран во весь рост, что покупаете, сумма и дата, одна кредитная строка, «Сравнить
-                 с рассрочкой», срок; «Условия продукта» (карта и рассрочка) — лист внутри приложения: ни одного
+                 с кредитом» (продукт с переплатой — «Кредит на покупку», тексты из app/copy.md), срок; «Условия
+                 продукта» (кредитная карта и кредит на покупку) — лист внутри приложения: ни одного
                  запроса, ни одного перехода и нового окна (во внешнем браузере оболочка адреса не открывает,
                  см. check_shell.py), window.open не вызывается; «Назад» — к расчёту, затем к календарю
   во время       файл из «Поделиться» приходит, пока разбирается другая выписка: тост очереди, байты забраны один
@@ -611,8 +612,15 @@ def terms_isolated(rep: Report, ph: Phone, before: dict, label: str, shots: path
     ph.shot(shots, shot)
 
 
-def scenario_purchase(rep: Report, ph: Phone, shots: pathlib.Path | None) -> None:
-    """«Планирую покупку» касаниями: расчёт, одна кредитная строка, «Сравнить с рассрочкой», «Условия продукта», «Назад»."""
+def scenario_purchase(rep: Report, ph: Phone, shots: pathlib.Path | None, texts: dict[str, str] | None = None) -> None:
+    """«Планирую покупку» касаниями: расчёт, одна кредитная строка, «Сравнить с кредитом», «Условия продукта», «Назад».
+
+    Продукт с переплатой интерфейс называет кредитом («Кредит на покупку {amount} ₽ с переплатой»), слово
+    «рассрочка» — только без переплаты; название и кнопка берутся из app/copy.md (scn.inst.title,
+    scn.credit.compare_inst), как их встраивает сборка."""
+    texts = texts or {}
+    inst_name = (texts.get("scn.inst.title") or "Кредит на покупку").split("{")[0].strip()
+    compare_btn = texts.get("scn.credit.compare_inst") or "Сравнить с кредитом"
     before = ph.isolation()
     bank_calls = ph.calls("openBankApps")
     ph.page.evaluate(JS_SCROLL_TO, '#b-fc [data-act="buy-open"]')
@@ -636,11 +644,11 @@ def scenario_purchase(rep: Report, ph: Phone, shots: pathlib.Path | None) -> Non
            "«Назад» с листа условий — к расчёту покупки")
     ph.tap('#sheet [data-act="buy-compare"]', 450)
     credit = plain(ph.text("#bCredit"))
-    rep.ok(ph.count("#sheet .vrow.credit") == 1 and "Рассрочка" in credit,
-           "«Сравнить с рассрочкой» меняет ту же строку: кредитная строка по-прежнему одна", credit[:80])
+    rep.ok(ph.count("#sheet .vrow.credit") == 1 and inst_name in credit,
+           f"«{compare_btn}» меняет ту же строку на «{inst_name} …»: кредитная строка по-прежнему одна", credit[:80])
     ph.tap('#bCredit [data-act="buy-term"]:not(.off)', 350)
     ph.tap('#bCredit [data-act="scn-terms"]', 500)
-    terms_isolated(rep, ph, before, "«Посмотреть условия рассрочки»", None, "")
+    terms_isolated(rep, ph, before, "«Посмотреть условия кредита на покупку»", None, "")
     rep.ok(ph.calls("openBankApps") == bank_calls, "в расчёте покупки оболочку не просят открыть другие приложения",
            ph.calls("openBankApps") - bank_calls)
     back_calc = ph.back() is True and (ph.page.wait_for_timeout(350) or True) and ph.count("#sheet #bAns") == 1
@@ -942,7 +950,7 @@ def main() -> int:
         if reserve_client(rep, r, texts):
             scenario_payday(rep, r, args.shots, texts)
             rep.section("«Планирую покупку» и «Условия продукта»: без сети, переходов и внешнего браузера")
-            scenario_purchase(rep, r, args.shots)
+            scenario_purchase(rep, r, args.shots, texts)
         r.finish(rep, "клиент с запасом")
 
         # ---------------- второй файл во время разбора ----------------

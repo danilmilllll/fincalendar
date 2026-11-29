@@ -385,7 +385,7 @@ test('ТС-15: ссылка на продукт — только код прод
   assert.deepEqual(S.productLink(pd, 'save', 12000).params, { product: 'savings_account', amount: 12000 });
   assert.equal(S.productLink(purchase(rich(), 30000, '2026-11-20'), 'credit_card'), null, 'скрытый вариант — без ссылки');
   const inp = S.purchaseScenarioInput(rich(), { amount: 60000, date: '2026-11-20' });
-  const allowedKeys = ['today', 'amount', 'date', 'purpose', 'balance', 'days', 'horizonEnd', 'bankBalance', 'bankDays', 'spendHistory', 'savings', 'useSavings', 'products', 'risk', 'history', 'consent', 'mode', 'basis', 'statementOffers', 'rules'];
+  const allowedKeys = ['today', 'amount', 'date', 'purpose', 'balance', 'days', 'horizonEnd', 'bankBalance', 'bankDays', 'spendHistory', 'savings', 'useSavings', 'products', 'risk', 'history', 'consent', 'mode', 'basis', 'statementOffers', 'ownExtra', 'rules'];
   assert.deepEqual(Object.keys(inp).filter((k) => !allowedKeys.includes(k)), []);
   assert.ok(['purchase', 'subscription'].includes(inp.purpose));
   for (const k of ['name', 'title', 'what', 'category', 'merchant', 'goal']) assert.equal(p[k], undefined);
@@ -549,8 +549,8 @@ test('ТС-7: матрица СЦ-27 — при всех условиях кар
     ['no_offers_consent', clean({ consent: { offers: false } })],
     ['no_offers_consent', clean({ consent: { offers: true, version: 1 } })],
     ['not_bank_data', clean({ mode: 'statements' })],
-    ['statement_basis', clean({ basis: 'bank_statement' })],
-    ['statement_basis', clean({ basis: 'bank_statement', bankBalance: 40000, bankDays: synth() })],
+    ['no_bank_forecast', clean({ basis: 'bank_statement' })],
+    ['statement_basis', clean({ basis: 'bank_statement', bankBalance: 200000, bankDays: synth({ start: 200000 }) })],
     ['subscription', clean({ purpose: 'subscription' })],
     ['small_amount', clean({ amount: 30000 })],
     ['own_enough', clean({ date: '2026-12-15' })],
@@ -572,7 +572,7 @@ test('ТС-7: матрица СЦ-27 — при всех условиях кар
     assert.ok(sc.credit.hidden.includes('credit_card'));
     assert.deepEqual(S.checkScenario(sc), [], code);
     assert.deepEqual(Object.keys(card).sort(), ['id', 'kind', 'none', 'reasons'], 'у скрытого варианта нет ни продукта, ни условий');
-    if (['no_offers_consent', 'not_bank_data', 'statement_basis'].includes(code)) assert.deepEqual(card.reasons, [code], 'причина одна (СЦ-39)');
+    if (['no_offers_consent', 'not_bank_data', 'statement_basis', 'no_bank_forecast'].includes(code)) assert.deepEqual(card.reasons, [code], 'причина одна (СЦ-39)');
     if (code === 'no_offers_consent') assert.equal(card.none, null);
     else assert.equal(card.none.reasonLine, S.CREDIT_NONE_LINES[code], 'строка scenario.credit.none называет первую причину');
   }
@@ -603,21 +603,42 @@ test('С согласием «Учитывать выписки и мои пла
   assert.equal(sc.ok, true);
   assert.ok(!sc.credit.reasons.includes('statement_basis'), 'выписка с согласием кредит не убирает');
   if (sc.credit.offered) assert.equal(sc.credit.preliminary, true, 'расчёт по выписке — предварительный');
+  assert.ok(sc.lines.includes('scenario.why.statement_on') && !sc.lines.includes('scenario.why.statement'), '«Почему я это вижу»: учитываются выписки, «Мои деньги» и план — расчёт предварительный');
   assert.ok(variant(sc, 'own') || variant(sc, 'move') || sc.variants.some((v) => v.kind !== 'credit'), 'бесплатный вариант рядом');
   assert.deepEqual(S.checkScenario(sc), []);
-  // без согласия — как прежде: кредитных вариантов с выпиской нет
+  assert.notEqual(sc.credit.bankOnly, true);
+  // без согласия кредит считается только по данным банка: не предварительный, с пометкой «по данным банка»
   const off = S.purchaseScenario(clean({ basis: 'bank_statement', bankBalance: 40000, bankDays: synth(), statementOffers: false }));
-  assert.deepEqual(off.credit.reasons, ['statement_basis']);
+  assert.equal(off.credit.offered, true);
+  assert.equal(off.credit.bankOnly, true);
+  assert.notEqual(off.credit.preliminary, true);
+  assert.deepEqual(S.checkScenario(off), []);
 });
 
-test('СЦ-30, без согласия на учёт выписок: расчёт покупки с выпиской другого банка — без кредитных вариантов (statement_basis); свои деньги остаются', () => {
-  assert.ok(variant(S.purchaseScenario(clean()), 'credit_card'), 'без выписки карта есть — убирает её именно выписка');
+test('СЦ-30, без согласия на учёт выписок: кредит под покупку считается только по данным банка; по ним своих хватает — кредита нет (statement_basis)', () => {
+  assert.ok(variant(S.purchaseScenario(clean()), 'credit_card'), 'без выписки карта есть');
   const worse = synth({ extra: [{ date: '2027-01-05', amount: -100000 }] });
+  // прогноз без выписок такой же, как без выписки: кредит тот же, с пометкой «по данным банка»
+  const plain = S.purchaseScenario(clean());
   for (const inp of [
     clean({ basis: 'bank_statement', bankBalance: 40000, bankDays: synth() }),
-    clean({ basis: 'bank_statement', bankBalance: 40000, bankDays: synth({ advance: 0 }) }),
+    // с выпиской в прогнозе клиента минус глубже, а кредит считается по данным банка — условия те же, что без выписки
     clean({ basis: 'bank_statement', days: worse, bankBalance: 40000, bankDays: synth() }),
-    clean({ basis: 'bank_statement' }),
+  ]) {
+    const sc = S.purchaseScenario(inp);
+    assert.equal(sc.ok, true);
+    assert.equal(sc.credit.offered, true);
+    assert.equal(sc.credit.bankOnly, true);
+    assert.notEqual(sc.credit.preliminary, true);
+    assert.deepEqual(variant(sc, 'installment').options.map((o) => [o.months, o.monthly, o.overpay]), variant(plain, 'installment').options.map((o) => [o.months, o.monthly, o.overpay]), 'условия — по данным банка');
+    assert.ok(sc.lines.includes('scenario.why.statement'));
+    assert.ok(variant(sc, 'own') || variant(sc, 'move'), 'бесплатный вариант рядом');
+    assert.deepEqual(S.checkScenario(sc), []);
+  }
+  // по данным банка своих денег к дате хватает — кредита нет, причина одна; свои деньги — по прогнозу со всеми данными
+  for (const inp of [
+    clean({ basis: 'bank_statement', bankBalance: 200000, bankDays: synth({ start: 200000 }) }),
+    clean({ basis: 'bank_statement', days: worse, bankBalance: 200000, bankDays: synth({ start: 200000 }) }),
   ]) {
     const sc = S.purchaseScenario(inp);
     assert.equal(sc.ok, true, 'расчёт на свои деньги остаётся');
@@ -630,12 +651,13 @@ test('СЦ-30, без согласия на учёт выписок: расчё�
       assert.deepEqual(hidden(sc, id).reasons, ['statement_basis'], id);
       assert.equal(hidden(sc, id).none.reasonLine, 'scenario.credit.none.statement', id);
     }
-    assert.ok(sc.lines.includes('scenario.why.statement'));
     assert.ok(sc.lines.includes('scenario.credit.none'));
     assert.ok(variant(sc, 'own') || variant(sc, 'move'));
     assert.deepEqual(S.checkScenario(sc), []);
     assert.deepEqual(S.scenarioShownEvents(sc).filter((e) => e.name === 'scenario_card_hidden').map((e) => e.params.reason), ['statement', 'statement']);
   }
+  // прогноза только по данным банка нет — кредит не считается
+  assert.deepEqual(S.purchaseScenario(clean({ basis: 'bank_statement' })).credit.reasons, ['no_bank_forecast']);
 });
 
 test('ТС-4 и ТС-8: строки карты и рассрочки, ПСК раньше ставки, одна строка стоимости, переплата, свободные деньги по месяцам', () => {
@@ -911,7 +933,7 @@ test('Минус в прогнозе на 45 дней, мало свободны
   assert.equal(low.show, false);
 });
 
-test('ТС-11 и СЦ-30: с выпиской «можно отложить» не больше, чем без неё; в расчёте покупки с выпиской кредита нет (mvp-v3-spec, И-4)', () => {
+test('ТС-11 и СЦ-30: с выпиской «можно отложить» не больше, чем без неё; кредит под покупку без согласия на учёт выписок — по данным банка', () => {
   const st = M.addStatement(rich(), storyCsv);
   assert.equal(M.basisOf(st), 'bank_statement');
   for (const d of ['2026-11-10', '2026-11-25', '2026-12-17', '2026-12-25']) {
@@ -931,12 +953,17 @@ test('ТС-11 и СЦ-30: с выпиской «можно отложить» н
   assert.deepEqual(S.payoutSavingsScenario({ ...pure, basis: 'bank_statement' }).reasons, ['no_bank_forecast']);
   for (const [amount, date] of [[60000, '2026-11-20'], [80000, '2027-01-15'], [150000, '2026-11-20']]) {
     const a = purchase(st, amount, date);
+    const plain = purchase(rich(), amount, date);
     assert.equal(a.basis, 'bank_statement');
-    assert.deepEqual(a.variants.filter((v) => v.kind === 'credit'), [], `${amount}: кредитных вариантов нет`);
-    assert.deepEqual(a.credit.reasons, ['statement_basis']);
+    // без согласия на учёт выписок кредит тот же, что без выписки: считается по данным банка, с пометкой
+    const ids = (sc) => sc.variants.filter((v) => v.kind === 'credit').map((v) => [v.id, v.overpay]);
+    assert.deepEqual(ids(a), ids(plain), `${amount}: кредит — по данным банка`);
+    if (a.credit.offered) assert.equal(a.credit.bankOnly, true, `${amount}: пометка «по данным банка»`);
+    assert.notEqual(a.credit.preliminary, true);
+    assert.ok(!a.credit.reasons.includes('statement_basis') || !plain.credit.offered);
   }
-  // без выписки тот же клиент кредитные варианты видит — их убирает выписка, а не условия рамки
   assert.ok(purchase(rich(), 60000, '2026-11-20').variants.some((v) => v.kind === 'credit'));
+  assert.ok(purchase(st, 60000, '2026-11-20').variants.some((v) => v.kind === 'credit'), 'с выпиской без согласия кредит по данным банка остаётся');
 });
 
 // ---------------------------------------------------------------------
