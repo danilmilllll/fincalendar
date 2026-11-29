@@ -508,7 +508,7 @@ def number_checks(d: dict) -> list[tuple[str, str]]:
     pp, po = g["pilot_price_pess_opt_mln_rub"]
     add("цена пилота, пессимистичный и оптимистичный", f"в пессимистичном сценарии — {_mln(pp, False)}, в оптимистичном — {_mln(po, False)}")
     add("порог гейта 1", f"не ниже {_pct(s['gate1_threshold_active_users_share_of_test_group'], 2)}{NB}%")
-    add("порог гейта 1 через активность", f"{_pct(s['gate1_threshold_active_users_share_via_r1'], 2)}{NB}%, когда ниже базы активность")
+    add("порог гейта 1 через активность", f"{_pct(s['gate1_threshold_active_users_share_via_r1'], 2)}{NB}%, когда активность ниже базы")
     add("база гейта 1", f"в базе — {_pct(g['base_values']['active_users_share_of_test_group'], 2)}{NB}%")
     add("порог u", f"| {_pct(s['gate1_threshold_u'])}{NB}% | 1,7 п.{NB}п. |")
     add("безубыточность по подключению", f"| {_pct(s['break_even_connection_share_2029_annual'])}{NB}% |")

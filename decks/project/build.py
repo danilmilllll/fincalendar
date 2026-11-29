@@ -129,7 +129,11 @@ NUMS = {
     "wv_npv_hi": ("json", FM + "#work_value.value_range_base.npv_3y_higher_mln_rub[1]", 1, 1, False),
     "wv_team_v3": ("json", FM + "#work_value.packages_total.team_fte_months_mvp_v3", 1, 1, False),
     "wv_team_scratch": ("json", FM + "#work_value.packages_total.team_fte_months_from_scratch", 0, 1, False),
-    # запас по подключению (FJ-4)
+    "wv_team_saved": ("json", FM + "#work_value.base.delta.team_fte_months_mvp", 1, -1, False),
+    "wv_npv3_notshort": ("json", FM + "#work_value.if_phase_not_shortened.mvp_v3.npv_3y_mln_rub", 1, 1, True),
+    # гейт 2: объём когорты продукта
+    "cohort_n": ("json", FM + "#metrics_handoff.gate2.cohort_needed", 0, 1, False),
+    # запас по подключению: NPV за 5 лет = 0 и годовая безубыточность
     "be_5y": ("json", FM + "#summary.break_even_connection_share_5y", 1, 100, False),
     "be_3y": ("json", FM + "#summary.break_even_connection_share_3y", 1, 100, False),
     # рычаги банка

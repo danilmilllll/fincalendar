@@ -37,6 +37,7 @@
   .seg i{display:block;height:100%}
   .card-n{font-size:64px;font-weight:800;line-height:1.05;letter-spacing:-2px}
   .card-t{font-size:25px;line-height:1.32}
+  .lead-line{font-size:25px;line-height:1.3;color:var(--mut);margin:-16px 0 -6px;font-weight:600}
   /* воронка рынка */
   .funnel{display:flex;align-items:stretch;gap:0}
   .funnel .glass{flex:1 1 0;display:flex;flex-direction:column;gap:12px;padding:34px 34px}
@@ -155,8 +156,8 @@
       <div class="glass dash"><span class="big">1,5<span class="u">&nbsp;млн</span></span><p class="card-t">подключат календарь за первый год раскатки <span class="cond">допущение: верх ряда 10–15&nbsp;%</span></p></div>
     </div>
     <div class="row reveal" style="gap:24px">
-      <div class="flat grow card-t">Формула: 56,2&nbsp;млн × 74&nbsp;% с мобильным банком × 43&nbsp;% с нехваткой (прокси, допущение)</div>
-      <div class="flat grow card-t">Банк-лидер: 30,4 → 4,6&nbsp;млн · импорт выписок: +0,2 / +0,7&nbsp;млн клиентов <span class="cond">допущение</span></div>
+      <div class="flat card-t" style="flex:0 0 640px;font-size:22px">Формула: 56,2&nbsp;млн × 74&nbsp;% с мобильным банком × 43&nbsp;% с нехваткой (прокси, допущение)</div>
+      <div class="flat grow card-t" style="font-size:22px">Банк-лидер: 30,4&nbsp;млн зарплатных клиентов в приложении → 4,6&nbsp;млн подключат за год · импорт выписок добавит клиентов без зарплаты в этом банке: +0,2&nbsp;млн (банк из топ-10) / +0,7&nbsp;млн (банк-лидер) <span class="cond">допущение</span></div>
     </div>
     <div class="plate reveal">Пилот на 320&nbsp;000 клиентов — <b>3,3&nbsp;%</b> зарплатных клиентов приложения банка из топ-10. Запас: NPV за 5 лет обнуляется при подключении <b>13,0&nbsp;%</b> вместо 15&nbsp;%, годовая безубыточность — при 7,2&nbsp;%; поэтому решение — на гейте 1</div>
     <p class="sources">Frank RG, 2026 — frankrg.com · АЦ НАФИ, 2024 — nbj.ru · ВЦИОМ, 2025 — wciom.ru · аудитория приложений банков, 2026 — eastrussia.ru, abnews.ru · 10–15&nbsp;% за первый год у похожих функций — открытые данные банков США и Бразилии · подключение, импорт и пороги — расчёт команды на допущениях · проверено 22–29&nbsp;ноября 2026</p>
@@ -195,7 +196,7 @@
             <tr><td>Выписка другого банка</td><td>разбор на телефоне, личные данные удаляются</td><td><span class="chip in">сделано</span></td></tr>
             <tr><td>После показа MVP</td><td>«Мои деньги», лимиты в «Тратах», план покупки</td><td><span class="chip in">сделано</span></td></tr>
             <tr><td>Финмодель</td><td>банк стартует с готового MVP v3, а не с нуля</td><td><span class="chip in">сделано</span></td></tr>
-            <tr><td>CJM и SUS</td><td>CJM, тест на 10 задач, цель SUS ≥ 68</td><td><span class="chip accent">на пилоте</span></td></tr>
+            <tr><td>CJM и SUS</td><td>CJM, тест на 10 задач, цель SUS&nbsp;≥&nbsp;68</td><td><span class="chip accent">на пилоте</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -212,7 +213,7 @@
       <figure class="phone" style="--w:262px"><img src="img/app-import-added.png" alt="Календарь со вторым банком"></figure>
       <div class="col grow" style="gap:22px">
         <div class="row" style="gap:22px">
-          <div class="glass tight grow"><h4>Удаляем до сохранения</h4><p class="card-t t-muted" style="margin-top:8px">ФИО, паспорт, дату рождения, адрес, ИНН, СНИЛС, телефоны, e-mail, полные номера карт и счетов</p></div>
+          <div class="glass tight grow"><h4>Удаляем до сохранения</h4><p class="card-t t-muted" style="margin-top:8px">ФИО, паспорт, дату рождения, адрес, ИНН, СНИЛС, телефоны, <span style="white-space:nowrap">e-mail</span>, полные номера карт и счетов</p></div>
           <div class="glass tight grow"><h4>Оставляем</h4><p class="card-t t-muted" style="margin-top:8px">даты, суммы, магазины, последние 4 цифры счёта — этого хватает для прогноза</p></div>
         </div>
         <div class="glass accent tight" style="display:flex;gap:28px;align-items:center">
@@ -243,7 +244,7 @@
         <p class="caption">Выписки, «Мои деньги» и планы влияют на предложения банка только с отдельным согласием: по умолчанию выключено, отзывается в один шаг</p>
         <div class="glass warn tight" style="display:flex;gap:24px;align-items:center">
           <span class="card-n" style="font-size:56px;white-space:nowrap">−7,4<span style="font-size:28px">&nbsp;млн&nbsp;₽</span></span>
-          <p class="card-t">Сценарный канал — эксперимент: NPV за 3 года; сценарий выплаты окупается при доле новых денег от 63,5&nbsp;%</p>
+          <p class="card-t">NPV сценариев за 3 года: навязывать их банку невыгодно, поэтому это ячейка эксперимента. Карточка дня выплаты окупается, если от 63,5&nbsp;% отложенного иначе ушло бы в другие банки</p>
         </div>
       </div>
     </div>
@@ -278,7 +279,8 @@
 
   <!-- 9. Ценность -->
   <section class="slide light" data-section="ценность" data-orbs="b">
-    <h2 class="reveal">Клиенту — 450&nbsp;₽ в год; банку — 81,2&nbsp;₽ на активного, окупаемость — июль 2030</h2>
+    <h2 class="reveal">Клиенту — 450&nbsp;₽ в год; банку — 81,2&nbsp;₽ на активного, простая окупаемость — июль 2030</h2>
+    <p class="lead-line reveal">Базовый сценарий: за 3 года −41,7&nbsp;млн&nbsp;₽ (подключение не успевает), за 5 лет +23,2&nbsp;млн&nbsp;₽</p>
     <div class="row reveal" style="gap:32px;align-items:stretch">
       <div class="col" style="width:620px;flex:none;gap:24px">
         <div class="glass tight" style="display:flex;flex-direction:column;gap:10px">
@@ -289,7 +291,7 @@
         <div class="glass tight bank-bars">
           <h4>Банку, на активного в 2029</h4>
           <div class="bank-bar"><span>доход</span><i style="--v:179.751"></i><b>179,8&nbsp;₽</b></div>
-          <div class="bank-bar"><span>маржинальный доход</span><i style="--v:166.087"></i><b>166,1&nbsp;₽</b></div>
+          <div class="bank-bar"><span style="white-space:nowrap">марж. доход</span><i style="--v:166.087"></i><b>166,1&nbsp;₽</b></div>
           <div class="bank-bar"><span>прибыль</span><i style="--v:81.235"></i><b>81,2&nbsp;₽</b></div>
         </div>
       </div>
@@ -301,7 +303,7 @@
               <tr><td>Пессимистичный</td><td class="r">−140,2</td><td class="r">−179,0</td><td class="r">−99,7&nbsp;%</td><td class="r">после 60-го мес.</td></tr>
               <tr class="hl"><td class="hl"><b>Базовый</b></td><td class="r hl"><b>−41,7</b></td><td class="r hl"><b>+23,2</b></td><td class="r hl"><b>−20,6&nbsp;%</b></td><td class="r hl"><b>мес. 43</b></td></tr>
               <tr><td>Оптимистичный</td><td class="r">+315,0</td><td class="r">+806,3</td><td class="r">+326,0&nbsp;%</td><td class="r">мес. 17</td></tr>
-              <tr><td>Банк-лидер <span class="cond">запас 51&nbsp;%</span></td><td class="r">+90,8</td><td class="r">+357,2</td><td class="r">+75,7&nbsp;%</td><td class="r">мес. 25</td></tr>
+              <tr><td>Банк-лидер <span class="cond">выдержит рост затрат на 51&nbsp;%</span></td><td class="r">+90,8</td><td class="r">+357,2</td><td class="r">+75,7&nbsp;%</td><td class="r">мес. 25</td></tr>
             </tbody>
           </table>
         </div>
@@ -317,15 +319,15 @@
         </div>
       </div>
     </div>
-    <div class="finik" data-mood="think" data-day="25" style="position:absolute;left:600px;top:228px;width:150px"></div>
-    <p class="sources">Базовый сценарий — банк стартует с готового MVP v3 · NPV и окупаемость — млн&nbsp;₽, месяцы от старта в январе 2027 (допущение); простая окупаемость базового сценария — в июле 2030; подключение в базе 15&nbsp;% (допущение): NPV за 5 лет обнуляется при 13,0&nbsp;%, годовая безубыточность — при 7,2&nbsp;% · NPV после налога, ставка 22,6&nbsp;%; ROI — до налога · расчёт команды на допущениях; финансовая модель проекта — книга Excel с формулами</p>
+    <div class="finik at-tr" data-mood="think" data-day="25" style="width:150px;top:56px;right:90px"></div>
+    <p class="sources">NPV — млн&nbsp;₽, окупаемость — месяцы от старта в январе 2027 (допущение); база — старт с готового MVP v3, подключение 15&nbsp;% (допущение): NPV за 5 лет обнуляется при 13,0&nbsp;%, годовая безубыточность — при 7,2&nbsp;% · NPV после налога, ставка 22,6&nbsp;%; ROI — до налога · расчёт команды на допущениях; финмодель — книга Excel с формулами</p>
   </section>
 
   <!-- 10. Риск и гейт -->
-  <section class="slide light" data-section="ценность: риск и решение" data-orbs="a" style="gap:26px">
+  <section class="slide light" data-section="ценность: риск и решение" data-orbs="a" style="gap:18px">
     <h2 class="reveal">До гейта банк рискует 46,8&nbsp;млн&nbsp;₽, дальше решает по правилу гейта</h2>
     <div class="row reveal" style="gap:36px;align-items:stretch">
-      <div class="col" style="width:660px;flex:none;gap:22px">
+      <div class="col" style="width:720px;flex:none;gap:18px">
         <div>
           <span class="num sm">46,8<span class="u">&nbsp;млн&nbsp;₽</span></span>
           <p class="caption">MVP и пилот до гейта 1 в июле 2027, до налога; пессимистично 73,1, оптимистично 42,1; при старте с нуля&nbsp;— 52,6&nbsp;млн&nbsp;₽</p>
@@ -334,14 +336,14 @@
           <h4>Раскатить календарь на всех, если</h4>
           <ul class="rule" style="margin-top:10px">
             <li>разрывов в тесте меньше, чем в контроле</li>
-            <li>активных ≥ 6,01&nbsp;% теста (в базе 6,75&nbsp;%)</li>
+            <li>активных&nbsp;≥&nbsp;6,01&nbsp;% теста (в базе 6,75&nbsp;%)</li>
             <li>стоп-правила не сработали</li>
           </ul>
           <p class="caption" style="margin-top:8px">Рост кредитных выдач — не условие</p>
-          <p class="card-t" style="margin-top:10px"><b class="pos">+12,0&nbsp;млн&nbsp;₽</b> — NPV после гейта, 3 года раскатки</p>
+          <p class="card-t" style="margin-top:10px">Если гейт пройден, раскатка даёт <b class="pos">+12,0&nbsp;млн&nbsp;₽</b> NPV за 3 года: 46,8 на пилот уже потрачены и сюда не входят</p>
         </div>
       </div>
-      <div class="glass grow" style="padding:50px 34px 20px">
+      <div class="glass grow" style="padding:50px 18px 20px 30px">
         <div class="tor">
           <div class="tor-axis" style="left:calc(348px + (100% - 348px) * 56.18 / 100)"><span>база −41,7</span></div>
           <div class="tor-row"><span class="tor-name">Доля подключивших<small>гейт 1</small></span><span class="tor-track"><i class="tor-bar" style="left:27.12%;width:58.11%"></i><b class="tor-v l" style="left:27.12%">−66,7</b><b class="tor-v r" style="left:85.23%">−16,7</b></span></div>
@@ -369,23 +371,23 @@
       <div class="stage glass tight"><span class="when">2 недели</span><h4>Отчёт</h4></div>
       <div class="gate"><i></i><span>гейт 1 · июль 2027</span></div>
     </div>
-    <div class="grid g3 kv reveal" style="gap:18px">
+    <div class="grid g3 kv reveal" style="gap:18px;grid-template-columns:1fr 1fr 1.4fr">
       <div class="flat"><small>Выборка</small><span>160&nbsp;000 тест + 160&nbsp;000 контроль; ячейки сценариев по 80&nbsp;000</span></div>
       <div class="flat"><small>Главная метрика</small><span>доля активных пользователей без кассового разрыва за месяц</span></div>
-      <div class="flat"><small>Что проверяем</small><span>разрывов меньше; кредит не вредит; SUS ≥ 68; утечек нет</span></div>
+      <div class="flat"><small>Что проверяем</small><span>разрывов меньше; кредит не вредит; SUS&nbsp;≥&nbsp;68; утечек нет</span></div>
       <div class="flat"><small>16 стоп-правил, главные два</small><span>жалоб на навязывание вдвое больше базы — кредит на паузу; утечка — полный стоп</span></div>
-      <div class="flat"><small>Гейт 1 · июль 2027</small><span>раскатить календарь без кредита на всех: разрывов меньше, активных ≥ 6,01&nbsp;%</span></div>
-      <div class="flat"><small>Гейт 2 · кредит по продуктам</small><span>лимит до зарплаты — всем с февраля 2029, кредит на крупный платёж — с октября 2031</span></div>
+      <div class="flat"><small>Гейт 1 · июль 2027</small><span>раскатить календарь без кредита на всех: разрывов меньше, активных&nbsp;≥&nbsp;6,01&nbsp;%</span></div>
+      <div class="flat"><small>Гейт 2 · кредит по продуктам</small><span>лимит до зарплаты — всем с февраля 2029, кредит на крупный платёж — с октября 2031: когда у продукта наберётся 3&nbsp;563 выдачи и они проживут 6 месяцев</span></div>
     </div>
     <div class="glass warn tight reveal card-t"><b>Пилот не измерит 82,1&nbsp;% дохода модели</b> — удержание, траты и потери по картам. Их проверяет раскатка с постоянной контрольной группой 10&nbsp;% <span class="cond">условно</span>: мощность по удержанию 61&nbsp;%, при группе 20&nbsp;% — 87&nbsp;%</div>
     <p class="sources">Цели и пороги — гипотезы команды; выборку уточняет расчёт мощности банка; мощность — расчёт команды на допущениях · кредит на крупный платёж — в модели рассрочка с переплатой · даты — месяцы модели от старта в январе 2027 (допущение) · SUS 68 — measuringu.com</p>
   </section>
 
   <!-- 12. Внедрение -->
-  <section class="slide light" data-section="внедрение" data-orbs="d" style="gap:18px">
+  <section class="slide light" data-section="внедрение" data-orbs="d" style="gap:12px">
     <h2 class="reveal" style="max-width:1440px">Банк стартует с готового MVP v3: пилот дешевле на 1,8–5,8&nbsp;млн&nbsp;₽</h2>
     <div class="roadmap reveal">
-      <div class="stage glass tight"><span class="when">январь–март 2027</span><h4>MVP на данных банка</h4></div>
+      <div class="stage glass tight"><span class="when">январь–март 2027 · 3&nbsp;мес. — гипотеза</span><h4>MVP на данных банка</h4></div>
       <div class="gate" style="width:48px"></div>
       <div class="stage glass tight"><span class="when">апрель–июнь 2027</span><h4>Пилот</h4></div>
       <div class="gate" style="width:220px"><i></i><span>гейт 1 · июль 2027</span></div>
@@ -393,19 +395,19 @@
     </div>
     <div class="grid g3 reveal" style="gap:24px;grid-template-columns:1fr 1fr 1.3fr">
       <div class="glass tight"><h4>Уже сделано: MVP v3</h4><ul class="caption" style="margin-top:10px"><li>приложение: браузер, ПК, Android</li><li>разбор выписок на телефоне</li><li>контракт API: 26 операций</li><li>дизайн пилота, метрики, финмодель</li></ul></div>
-      <div class="glass tight"><h4>Банку остаётся</h4><ul class="caption" style="margin-top:10px"><li>сервис календаря в своём контуре</li><li>интеграции с АБС и процессингом</li><li>встраивание в приложение банка</li><li>песочница, проверки ИБ и юриста</li></ul></div>
+      <div class="glass tight"><h4>Банку остаётся</h4><ul class="caption" style="margin-top:10px"><li>сервис календаря в своём контуре</li><li>интеграции с АБС и процессингом</li><li>встраивание в приложение банка</li><li>мост для iOS</li><li>песочница, проверки ИБ и юриста</li></ul></div>
       <div class="glass tight"><h4>Что решает банк · ΔNPV 3&nbsp;года</h4>
         <div class="col" style="gap:8px;margin-top:10px">
           <div class="lev"><b class="pos">+21,5</b><span>раскатить за 6 месяцев, а не за 12</span></div>
           <div class="lev"><b class="neg">−34,9</b><span>платить по накопительному счёту 13,81&nbsp;%, а не 8,26&nbsp;%</span></div>
-          <div class="lev"><b class="neg">−22,6</b><span>ждать 6-го месяца жизни кредитов пилота</span></div>
+          <div class="lev"><b class="neg">−22,6</b><span>отложить раскатку до января 2028, пока кредиты пилота не проживут 6 месяцев</span></div>
           <div class="lev"><b class="neg">−5,1</b><span>держать контрольную группу 20&nbsp;%, а не 10&nbsp;%</span></div>
         </div>
       </div>
     </div>
-    <div class="plate reveal" style="font-size:23px;padding:18px 28px"><b>Старт с MVP v3, а не с нуля:</b> цена пилота 46,8 вместо 52,6&nbsp;млн&nbsp;₽, NPV за 3 года −41,7 вместо −47,8, гейт 1 — июль 2027, а не август 2027 <span class="cond">оценка команды</span></div>
+    <div class="plate reveal" style="font-size:23px;padding:18px 28px"><b>Старт с MVP v3, а не с нуля:</b> 12,5 FTE-месяца работы команды уже вложены, цена пилота 46,8 вместо 52,6&nbsp;млн&nbsp;₽, гейт 1 на месяц раньше. Если фаза MVP не сократится — 50,9&nbsp;млн&nbsp;₽ и NPV за 3 года −46,5 <span class="cond">оценка команды</span></div>
     <div class="finik at-tr" data-mood="happy" data-day="10" style="width:170px;top:60px;right:90px"></div>
-    <p class="sources">Месяцы модели от старта в январе 2027 (допущение); фаза MVP 3 месяца вместо 4 — гипотеза; если не сократится, цена пилота — 50,9&nbsp;млн&nbsp;₽ · NPV — млн&nbsp;₽, после налога, ставка 22,6&nbsp;%; цена пилота — до налога; расчёт команды на допущениях · ставки накопительных счетов — Финуслуги, октябрь 2026, finuslugi.ru</p>
+    <p class="sources">Месяцы модели от старта в январе 2027 (допущение); фаза MVP 3 месяца вместо 4 — гипотеза, срок проверим после доступа к песочнице · NPV — млн&nbsp;₽, после налога, ставка 22,6&nbsp;%; цена пилота — до налога; расчёт команды на допущениях · ставки накопительных счетов — Финуслуги, октябрь 2026, finuslugi.ru</p>
   </section>
 
 </main>
